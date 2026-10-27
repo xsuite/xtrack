@@ -1670,3 +1670,28 @@ def test_knob_teardown_keeps_a_dependence_that_starts_at_second_order():
     assert line['quad']._tpsa_enabled
     assert not line['quad'].k1.is_constant()
     knobs_b.teardown()
+
+
+def test_tpsa_map_lost_at_global_aperture():
+    # The orbit of the map (its constant part) is checked against the global
+    # aperture after thick elements, as for a scalar particle
+    line = xt.Line(elements=[xt.Drift(length=10.0)], element_names=['d'])
+    line.build_tracker()
+
+    part = xt.Particles(px=0.2, p0c=7e12, mass0=xt.PROTON_MASS_EV)
+    line.track(part)
+    assert part.state[0] == -1
+
+    m = xtpsa.ParticlesTpsa(
+        order=1,
+        x=0.0,
+        px=0.2,
+        y=0.0,
+        py=0.0,
+        zeta=0.0,
+        delta=0.0,
+        p0c=7e12,
+        mass0=xt.PROTON_MASS_EV,
+    )
+    with pytest.raises(RuntimeError, match='TPSA map lost at element index 0'):
+        line.track(m)
