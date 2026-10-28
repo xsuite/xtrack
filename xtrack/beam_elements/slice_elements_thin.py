@@ -1,5 +1,6 @@
 import xobjects as xo
 
+from ..base_element import BeamElement
 from ..general import _pkg_root
 from ._common import SynchrotronRadiationRecord
 from .slice_base import _SliceBase, _ThinSliceHasKnlKsl, COMMON_SLICE_XO_FIELDS
@@ -11,7 +12,13 @@ from .octupole import Octupole
 from .quadrupole import Quadrupole
 from .rbend import RBend
 from .sextupole import Sextupole
-from ..base_element import BeamElement
+from .slice_base import (
+    COMMON_SLICE_XO_FIELDS,
+    ID_RADIATION_FROM_PARENT,
+    _raise_if_parent_has_transverse_rotation,
+    _SliceBase,
+)
+
 
 class _ThinSliceElementBase(_SliceBase):
 
@@ -25,6 +32,7 @@ class _ThinSliceElementBase(_SliceBase):
 
 class ThinSliceQuadrupole(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Quadrupole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -34,6 +42,7 @@ class ThinSliceQuadrupole(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElemen
 
 class ThinSliceSextupole(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Sextupole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -43,6 +52,7 @@ class ThinSliceSextupole(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement
 
 class ThinSliceOctupole(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Octupole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -70,6 +80,7 @@ class ThinSliceCrabCavity(_ThinSliceElementBase, BeamElement):
 
 class ThinSliceBend(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Bend), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -79,6 +90,7 @@ class ThinSliceBend(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
 class ThinSliceRBend(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(RBend), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -91,6 +103,7 @@ class ThinSliceRBend(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
 class ThinSliceMultipole(_ThinSliceHasKnlKsl, _ThinSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
