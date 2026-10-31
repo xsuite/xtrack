@@ -4,6 +4,7 @@ import xobjects as xo
 from ..base_element import BeamElement
 from .slice_base import _SliceBase, COMMON_SLICE_XO_FIELDS
 from .bend import Bend
+from .multipole import Multipole
 from .octupole import Octupole
 from .quadrupole import Quadrupole
 from .rbend import RBend
@@ -100,6 +101,27 @@ class ThinSliceOctupoleExit(_ThinSliceEdgeBase, BeamElement):
 
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/thin_slice_octupole_exit.h"'
+    ]
+
+class ThinSliceMultipoleEntry(
+    _ThinSliceEdgeBase, BeamElement
+):
+    _magnet_plan = True
+    _face = 'entry'
+    _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_multipole_entry.h"'
+    ]
+
+
+class ThinSliceMultipoleExit(
+    _ThinSliceEdgeBase, BeamElement
+):
+    _magnet_plan = True
+    _face = 'exit'
+    _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_multipole_exit.h"'
     ]
 
 
