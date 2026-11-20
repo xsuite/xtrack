@@ -5,6 +5,7 @@ from enum import Enum
 from xdeps.refs import MadxFormatter, is_ref
 from xtrack.functions import Functions
 from .beam_elements._common import _get_expr as _ge
+from .beam_elements.cavity import _RF_FIELD_MODELS
 
 
 LUA_VARS_PER_CHUNK = 200
@@ -196,6 +197,9 @@ def cavity_to_mad_str(eref, mad_type=MadType.MADX, substituted_vars=None,
     if hasattr(_ge(eref), '_parent'):
         weight = _ge(eref.weight)
         eref = eref._parent
+
+    if _ge(eref)._model in _RF_FIELD_MODELS:
+        raise NotImplementedError(f'Conversion of Cavity model {_ge(eref).model} to MAD not supported')
 
     tokens = []
     tokens.append('rfcavity')

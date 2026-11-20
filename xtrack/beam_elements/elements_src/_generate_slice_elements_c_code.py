@@ -112,9 +112,10 @@ for td in to_do:
             ln_parent_radiation_flag = ln_parent_radiation_flag.split('0')[0]
             out_lines[i_parent_line] = ln_parent_radiation_flag + generated_data_class + "_get__parent_radiation_flag(el),"
 
-        # Disable edges where needed
+        # Disable edges where needed. An element without edge slices keeps its
+        # faces in its slices, which apply them at the element's ends.
         for i, line in enumerate(out_lines):
-            if "edge_entry" in line or "edge_exit" in line:
+            if parent_class not in no_edge_for and ("edge_entry" in line or "edge_exit" in line):
                 if generating == 'entry_slice' and 'edge_entry' in line:
                     continue # leave untouched
                 if generating == 'exit_slice' and 'edge_exit' in line:
@@ -152,6 +153,12 @@ for td in to_do:
                 done_weight = True
         assert done_weight, "Did not find weight line to modify"
 
+        # pass the slice's position in its parent
+        for i, line in enumerate(out_lines):
+            if "/*slice_offset*/" in line:
+                assert line.rstrip().endswith('0.'), "Expected '0.' in slice_offset line"
+                out_lines[i] = line.rstrip()[:-2] + generated_data_class + "_get_slice_offset(el)"
+
         found_integrator = False
         found_model = False
         found_num_multipole_kicks = False
@@ -186,7 +193,12 @@ for td in to_do:
                     ll = ll.split('-2')[0]
                 else:
                     raise ValueError
-                if generating == "thin_slice":
+                if generating == "thin_slice" and parent_class in ["Cavity",
+                                                                   "MagnetOverlappedCavity"]:
+                    # An RF model, set after slicing, has no thin slices.
+                    ll += ("(" + generated_data_class + "_get__parent_model(el) >= "
+                           "RF_MODEL_PHASE_RESOLVED ? RF_MODEL_THIN_SLICE : -1), // kick only")
+                elif generating == "thin_slice":
                     ll += "-1, // kick only"
                 elif generating == "entry_slice" or generating == "exit_slice":
                     ll += "0, // unused"
@@ -260,6 +272,16 @@ for td in to_do:
         generated_class_snake = generated_class_snake.replace("_r_bend", "_rbend")
 
         out_content = "\n".join(out_lines)
+
+        if generating == "thick_slice" and parent_class == "Cavity":
+            out_content = out_content.replace(
+                f"GPUFUN\nvoid {generated_class}_track_local_particle(",
+                f"GPUFUN\ndouble {generated_data_class}_get_slice_offset("
+                f"{generated_data_class} el) {{\n"
+                f"    return {generated_data_class}_get__slice_offset_fraction(el)\n"
+                f"        * {generated_data_class}_get__parent_length(el);\n"
+                "}\n\n"
+                f"GPUFUN\nvoid {generated_class}_track_local_particle(")
 
         # Save
         out_file = os.path.join(current_directory, f"{generated_class_snake}.h")

@@ -1,6 +1,7 @@
 import pathlib
 from decimal import Decimal, localcontext
 import numpy as np
+import pytest
 
 import xobjects as xo
 import xtrack as xt
@@ -10,6 +11,80 @@ from scipy.constants import c as clight
 
 test_data_folder = pathlib.Path(
     __file__).parent.joinpath('../test_data').absolute()
+
+@pytest.mark.parametrize('model', ['_phase-resolved'])
+def test_cavity_rf_model_absolute_time_clock(model):
+    cavity = xt.Cavity(model=model, length=1., frequency=1.3e9, voltage=0.,
+                       absolute_time=True, counter_wave_amplitude=0., num_kicks=16)
+    reference = xt.Particles(p0c=1e9, x=1e-3, px=1e-4, zeta=1e-3, s=.13)
+    drift = reference.copy()
+    xt.Drift(length=1.).track(drift)
+    gains = []
+    for voltage, time_s in ((0., 0.), (1e6, 2.**-18),
+                            (1e6, 2.**-18 + 2.**-31)):
+        cavity.voltage = voltage
+        # Both time offsets are binary fractions and the frequency is an
+        # integer, so reducing the number of periods is exact here.
+        phase = 2 * np.pi * ((cavity.frequency * time_s) % 1.
+                            + cavity.frequency * reference.s[0]
+                            / (reference.beta0[0] * clight))
+        relative = cavity.copy()
+        relative.absolute_time = False
+        relative.phase += phase
+        expected = reference.copy()
+        relative.track(expected)
+        assert expected.state[0] == 1
+        exits = []
+        for t in (time_s, time_s + 1e6):
+            particles = reference.copy()
+            particles.time_s = t
+            cavity.track(particles)
+            assert particles.state[0] == 1
+            exits.append(particles)
+        for particles in exits:
+            for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+                xo.assert_allclose(getattr(particles, name), getattr(expected, name),
+                                   rtol=0, atol=1e-13)
+        if voltage == 0.:
+            xo.assert_allclose(exits[1].zeta, drift.zeta, rtol=0, atol=1e-13)
+        else:
+            gains.append(exits[0].delta[0])
+    assert abs(gains[0] - gains[1]) > 1e-5
+
+
+@for_all_test_contexts
+def test_cavity_rf_model_absolute_phase_precision(test_context):
+    cavity = xt.Cavity(_context=test_context, model='_phase-resolved',
+                       length=1., frequency=400780313.0016023, voltage=1e6,
+                       absolute_time=True, counter_wave_amplitude=0., num_kicks=16)
+    reference = xt.Particles(_context=test_context, p0c=1e9, x=1e-3,
+                              px=1e-4, zeta=1e-3, s=.13)
+    ctx2np = test_context.nparray_from_context_array
+    beta0 = ctx2np(reference.beta0)[0]
+    s = ctx2np(reference.s)[0]
+    time_s = 86400.12345
+    for time_s_error in (-1e-12, 0., 1e-12):
+        assert time_s + time_s_error == time_s
+        with localcontext() as ctx:
+            ctx.prec = 50
+            cycles = Decimal.from_float(cavity.frequency) * (
+                Decimal.from_float(time_s) + Decimal.from_float(time_s_error)
+                + Decimal.from_float(s / (beta0 * clight)))
+            phase = 2 * np.pi * float(cycles % 1)
+        relative = cavity.copy()
+        relative.absolute_time = False
+        relative.phase += phase
+        expected = reference.copy()
+        relative.track(expected)
+        particles = reference.copy()
+        particles.time_s = time_s
+        particles.time_s_error = time_s_error
+        cavity.track(particles)
+        assert ctx2np(particles.state)[0] == ctx2np(expected.state)[0] == 1
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+            xo.assert_allclose(ctx2np(getattr(particles, name)),
+                               ctx2np(getattr(expected, name)), rtol=0, atol=1e-13)
+
 
 @for_all_test_contexts
 def test_cavity_absolute_time(test_context):

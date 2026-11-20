@@ -1,0 +1,503 @@
+// copyright ############################### //
+// This file is part of the Xtrack Package.  //
+// Copyright (c) CERN, 2026.                 //
+// ######################################### //
+#ifndef XTRACK_TRACK_RF_FIELD_H
+#define XTRACK_TRACK_RF_FIELD_H
+
+// The RF field of the RF cavity models, as a potential, and what every
+// model shares: its calibration, the scalar operations of ordinary and TPSA
+// tracking, and the fields and rotation that turn the spin.
+//
+// Coordinates are q = (X, Y, T, Px, Py, E): lengths scaled by k = omega / c,
+// momenta by m c and the energy by m c^2. T and E are a conjugate pair with a
+// negative sign. Z = k z runs along the element, from -half_span to half_span.
+//
+// The field is two waves over the element, travelling forward and backward at
+// the cells' wave number k_z = carrier k: on axis, in the temporal gauge,
+//     E_z = forward cos(T - carrier Z) + backward cos(T + carrier Z + counter_phase)
+// in units of m c^2 k per unit charge, with T the phase.
+#include <math.h>
+#include <stdint.h>
+#include "xtrack/headers/track.h"
+#include "xtrack/headers/constants.h"
+
+enum RFStatus {
+    RF_MODEL_OK = 1,
+    // The state (possibly a trial iterate) cannot support forward longitudinal momentum.
+    RF_MODEL_DOMAIN = -1,
+    RF_MODEL_ITERATIONS = -2,
+    RF_MODEL_NONFINITE = -3,
+    RF_MODEL_ARGUMENT = -4
+};
+
+enum RFModel {
+    // A thin slice of an RF model, which has none: its particles are lost.
+    RF_MODEL_THIN_SLICE = -10,
+    RF_MODEL_PHASE_RESOLVED = 10
+};
+
+// Integrators, as indexed in beam_elements/_common.py.
+#define RF_INTEGRATOR_YOSHIDA6 2
+#define RF_INTEGRATOR_YOSHIDA8 5
+
+// The radial series keep E_z to r^radial_order: M = radial_order / 2 terms in
+// r^2, from the profile's jets 0 to 2M, and 2M + 1 for the fields.
+#define RF_MODEL_MAX_RADIAL_ORDER 8
+#define RF_MODEL_JETS (RF_MODEL_MAX_RADIAL_ORDER + 2)
+
+typedef struct {
+    // omega = c k is the clock's scale. Without RF, k = 1/m is only a unit.
+    xt_float_or_tpsa k, omega, half_span, length;
+    xt_float_or_tpsa forward, backward, carrier, counter_phase, clock_origin;
+    int64_t radial_order;
+    // Coordinates frozen by a Line analysis, frozen in every stage so that the
+    // implicit solves see the constrained flow.
+    int freeze_energy, freeze_zeta, freeze_x, freeze_px, freeze_y, freeze_py;
+    double reference_beta;
+} RFSource;
+
+typedef struct {
+    // Potential (A_x, A_y, A_z, phi) and its derivatives along (X, Y, T).
+    xt_float_or_tpsa a[4];
+    xt_float_or_tpsa d[4][3];
+} RFPotential;
+
+// Scalar operations shared by ordinary and TPSA tracking.
+GPUFUN
+double track_rf_scalar_norm(xt_float_or_tpsa_arg value) {
+#ifdef XTRACK_TPSA_TRACK
+    return mad_tpsa_nrm(value.ptr());
+#else
+    return fabs(value);
+#endif
+}
+
+GPUFUN
+int track_rf_scalar_finite(xt_float_or_tpsa_arg value) {
+    return isfinite(track_rf_scalar_norm(value));
+}
+
+GPUFUN
+int track_rf_scalar_constant(xt_float_or_tpsa_arg value) {
+#ifdef XTRACK_TPSA_TRACK
+    // Well defined for a constant infinity too: subtracting the constant part
+    // would turn it into NaN instead of testing for a Taylor dependence.
+    return mad_tpsa_isval(value.ptr());
+#else
+    return 1;
+#endif
+}
+
+// The constant part keeps the scalar solver's scale; each Taylor coefficient
+// uses its own scale so a large high-order coefficient cannot mask a small one.
+GPUFUN
+double track_rf_residual(xt_float_or_tpsa_arg residual, xt_float_or_tpsa_arg reference,
+                         double scale) {
+    const double value = xt_float_or_tpsa_const_part(residual);
+    if (!isfinite(value)) return INFINITY;
+    double norm = fabs(value) / scale;
+#ifdef XTRACK_TPSA_TRACK
+    const int64_t count = mad_tpsa_len(residual.ptr(), 0);
+    for (int64_t i = 1; i < count; ++i) {
+        const double coefficient = mad_tpsa_geti(residual.ptr(), i);
+        const double ref = mad_tpsa_geti(reference.ptr(), i);
+        if (!isfinite(coefficient) || !isfinite(ref)) return INFINITY;
+        norm = fmax(norm, fabs(coefficient) / (1. + fabs(ref)));
+    }
+#endif
+    return norm;
+}
+
+// TPSA has exp and log but not expm1 and log1p: their derivatives, with the
+// accurate constant part.
+GPUFUN
+xt_float_or_tpsa track_rf_expm1(xt_float_or_tpsa_arg x) {
+    xt_float_or_tpsa value = exp(x);
+    return value - xt_float_or_tpsa_const_part(value) + expm1(xt_float_or_tpsa_const_part(x));
+}
+
+GPUFUN
+xt_float_or_tpsa track_rf_log1p(xt_float_or_tpsa_arg x) {
+    xt_float_or_tpsa value = log(1. + x);
+    return value - xt_float_or_tpsa_const_part(value) + log1p(xt_float_or_tpsa_const_part(x));
+}
+
+GPUFUN
+int track_rf_vector_finite(const xt_float_or_tpsa* value, int count) {
+    for (int i = 0; i < count; ++i)
+        if (!track_rf_scalar_finite(value[i])) return 0;
+    return 1;
+}
+
+GPUFUN
+xt_float_or_tpsa track_rf_sinc(xt_float_or_tpsa_arg angle) {
+#ifdef XTRACK_TPSA_TRACK
+    return mad::sinc(angle);
+#else
+    if (angle == 0.) return 1.;
+    return sin(angle) / angle;
+#endif
+}
+
+// The source of a cavity, scaled so that `voltage` is the crest energy gain at
+// the fixed speed calibration_beta, as hardware is rated: the amplitude does not
+// follow each particle's speed. `wave_number` is the cells' spatial wave number
+// [1/m]; `q0` the reference charge, whose sign sets the crest's phase so that
+// either sign gains `voltage` on crest, as in track_rf.h.
+GPUFUN
+int track_rf_field_prepare(
+    xt_float_or_tpsa_arg frequency,
+    xt_float_or_tpsa_arg voltage,
+    double length,
+    xt_float_or_tpsa_arg phase,
+    xt_float_or_tpsa_arg counter_amplitude,
+    xt_float_or_tpsa_arg counter_phase,
+    xt_float_or_tpsa_arg calibration_beta,
+    xt_float_or_tpsa_arg wave_number,
+    double mass0,
+    double q0,
+    RFSource* source
+) {
+    const double f = xt_float_or_tpsa_const_part(frequency);
+    const double beta = xt_float_or_tpsa_const_part(calibration_beta);
+    const double mixture = xt_float_or_tpsa_const_part(counter_amplitude);
+    if (!isfinite(f) || f < 0. || !isfinite(length) || length <= 0. || !isfinite(mass0)
+        || mass0 <= 0. || !isfinite(q0) || q0 == 0. || !track_rf_scalar_finite(voltage)
+        || !track_rf_scalar_finite(phase) || !track_rf_scalar_finite(counter_phase)
+        || !track_rf_scalar_finite(wave_number) || !isfinite(beta) || beta <= 0.
+        || beta > 1. || !isfinite(mixture) || mixture < 0.)
+        return RF_MODEL_ARGUMENT;
+
+    source->k = 1.;
+    if (f > 0.) source->k = 2. * PI * frequency / C_LIGHT;
+    source->omega = C_LIGHT * source->k;
+    source->length = length;
+    source->half_span = source->k * length * .5;
+    source->carrier = wave_number / source->k;
+    source->counter_phase = counter_phase;
+    source->clock_origin = phase - copysign(PI * .5, q0);
+    source->radial_order = 6;
+    source->freeze_energy = source->freeze_zeta = 0;
+    source->freeze_x = source->freeze_px = source->freeze_y = source->freeze_py = 0;
+    source->reference_beta = 1.;
+    source->forward = source->backward = 0.;
+    if (xt_float_or_tpsa_is_zero(voltage)) return RF_MODEL_OK;
+    if (f <= 0.) return RF_MODEL_ARGUMENT;
+
+    // Gain phasor of each unit wave at calibration_beta: 2H sinc((1/beta -+ carrier) H).
+    const xt_float_or_tpsa forward_weight = 1. / (1. + counter_amplitude);
+    const xt_float_or_tpsa backward_weight = counter_amplitude / (1. + counter_amplitude);
+    const xt_float_or_tpsa H = source->half_span;
+    const xt_float_or_tpsa slow = forward_weight * 2. * H
+        * track_rf_sinc((1. / calibration_beta - source->carrier) * H);
+    xt_float_or_tpsa fast = 0.;
+    if (!xt_float_or_tpsa_is_zero(backward_weight))
+        fast = backward_weight * 2. * H
+               * track_rf_sinc((1. / calibration_beta + source->carrier) * H);
+    const xt_float_or_tpsa real = slow + fast * cos(counter_phase);
+    const xt_float_or_tpsa imag = fast * sin(counter_phase);
+    const xt_float_or_tpsa magnitude_square = real * real + imag * imag;
+
+    // A crest gain cancelled to rounding cannot be calibrated.
+    const double threshold = 64. * DBL_EPSILON
+        * (fabs(xt_float_or_tpsa_const_part(slow)) + fabs(xt_float_or_tpsa_const_part(fast)));
+    if (!track_rf_scalar_finite(magnitude_square)
+        || xt_float_or_tpsa_const_part(magnitude_square) <= threshold * threshold)
+        return RF_MODEL_ARGUMENT;
+    const xt_float_or_tpsa amplitude = voltage / (mass0 * sqrt(magnitude_square));
+    source->forward = amplitude * forward_weight;
+    source->backward = amplitude * backward_weight;
+
+    // The crest gain's phase sets the origin of `phase`.
+    const xt_float_or_tpsa angle = H / calibration_beta;
+    source->clock_origin -= atan2(real * sin(angle) + imag * cos(angle),
+                                  real * cos(angle) - imag * sin(angle));
+    return RF_MODEL_OK;
+}
+
+// Jets 0 to orders - 1 of the on-axis profile in Z, as real and imaginary parts
+// of P(Z) e^{-iT}'s amplitude: forward e^{i carrier Z} + backward
+// e^{-i (carrier Z + counter_phase)}; each derivative turns a wave by i nu.
+GPUFUN
+void track_rf_field_profile(
+    xt_float_or_tpsa_arg z,
+    const RFSource* source,
+    xt_float_or_tpsa real[],
+    xt_float_or_tpsa imag[],
+    int orders
+) {
+    const xt_float_or_tpsa phases[2] = {source->carrier * z,
+                                        -source->carrier * z - source->counter_phase};
+    const xt_float_or_tpsa strengths[2] = {source->forward, source->backward};
+    for (int j = 0; j < orders; ++j) real[j] = imag[j] = 0.;
+    for (int wave = 0; wave < 2; ++wave) {
+        const xt_float_or_tpsa nu = (wave ? -1. : 1.) * source->carrier;
+        xt_float_or_tpsa term_re = strengths[wave] * cos(phases[wave]);
+        xt_float_or_tpsa term_im = strengths[wave] * sin(phases[wave]);
+        for (int j = 0; j < orders; ++j) {
+            real[j] += term_re;
+            imag[j] += term_im;
+            const xt_float_or_tpsa turned = term_re;
+            term_re = -nu * term_im;
+            term_im = nu * turned;
+        }
+    }
+}
+
+// The RF potential in the temporal gauge, to radial_order / 2 terms in r^2, and
+// its first derivatives. From Maxwell's equations, with P_n = (1 + d_Z^2)^n of
+// the on-axis profile: A_z = -sum_{n<=M} (-1/4)^n / n!^2 r^2n P_n and
+// A_perp = r_perp sum_{n<M} (-1/4)^n / (2 n! (n+1)!) r^2n P_n'.
+GPUFUN
+void track_rf_field_potential(
+    const xt_float_or_tpsa q[6],
+    xt_float_or_tpsa_arg z,
+    const RFSource* source,
+    RFPotential* potential
+) {
+    const int num_terms = (int)(source->radial_order / 2);
+    const int num_jets = 2 * num_terms + 1;
+    xt_float_or_tpsa real[RF_MODEL_JETS], imag[RF_MODEL_JETS];
+    xt_float_or_tpsa profile_sin[RF_MODEL_JETS], profile_cos[RF_MODEL_JETS];
+    track_rf_field_profile(z, source, real, imag, num_jets);
+    const xt_float_or_tpsa sine = sin(q[2]), cosine = cos(q[2]);
+    for (int j = 0; j < num_jets; ++j) {
+        profile_sin[j] = real[j] * sine - imag[j] * cosine;
+        profile_cos[j] = real[j] * cosine + imag[j] * sine;
+    }
+
+    const xt_float_or_tpsa x = q[0], y = q[1], r2 = x * x + y * y;
+    xt_float_or_tpsa axial = 0., axial_d_time = 0., axial_d_r2 = 0.;
+    xt_float_or_tpsa radial = 0., radial_d_time = 0., radial_d_r2 = 0.;
+    xt_float_or_tpsa r2_power = 1., r2_power_d_r2 = 0.;   // r2^n and n r2^(n-1)
+    double axial_coefficient = 1.;                       // (-1/4)^n / n!^2
+    double radial_coefficient = .5;                      // (-1/4)^n / (2 n! (n+1)!)
+    for (int n = 0; n <= num_terms; ++n) {
+        axial += axial_coefficient * r2_power * profile_sin[0];
+        axial_d_time += axial_coefficient * r2_power * profile_cos[0];
+        axial_d_r2 += axial_coefficient * r2_power_d_r2 * profile_sin[0];
+        if (n < num_terms) {
+            radial += radial_coefficient * r2_power * profile_sin[1];
+            radial_d_time += radial_coefficient * r2_power * profile_cos[1];
+            radial_d_r2 += radial_coefficient * r2_power_d_r2 * profile_sin[1];
+        }
+        // The jets become those of P_(n+1), in place.
+        for (int j = 0; j + 2 < num_jets - 2 * n; ++j) {
+            profile_sin[j] += profile_sin[j + 2];
+            profile_cos[j] += profile_cos[j + 2];
+        }
+        r2_power_d_r2 = (double)(n + 1) * r2_power;
+        r2_power = r2_power * r2;
+        axial_coefficient *= -.25 / ((n + 1.) * (n + 1.));
+        radial_coefficient *= -.25 / ((n + 1.) * (n + 2.));
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        potential->a[i] = 0.;
+        for (int j = 0; j < 3; ++j) potential->d[i][j] = 0.;
+    }
+    potential->a[0] = x * radial;
+    potential->a[1] = y * radial;
+    potential->a[2] = -axial;
+    potential->d[0][0] = radial + 2. * x * x * radial_d_r2;
+    potential->d[0][1] = 2. * x * y * radial_d_r2;
+    potential->d[0][2] = x * radial_d_time;
+    potential->d[1][0] = potential->d[0][1];
+    potential->d[1][1] = radial + 2. * y * y * radial_d_r2;
+    potential->d[1][2] = y * radial_d_time;
+    potential->d[2][0] = -2. * x * axial_d_r2;
+    potential->d[2][1] = -2. * y * axial_d_r2;
+    potential->d[2][2] = -axial_d_time;
+}
+
+// What a particle carries through the models besides its orbit: its spin, NULL
+// when it is not tracked, and its anomalous magnetic moment.
+typedef struct {
+    double* spin;
+    double anomaly;
+} RFEffects;
+
+// Rotation of the spin by the vector (ax, ay, az), its length the angle.
+GPUFUN
+void track_rf_spin_rotate(double spin[3], double ax, double ay, double az) {
+    const double angle = sqrt(ax * ax + ay * ay + az * az);
+    if (angle == 0.) return;
+    const double n[3] = {ax / angle, ay / angle, az / angle};
+    const double c = cos(angle), s = sin(angle);
+    const double dot = n[0] * spin[0] + n[1] * spin[1] + n[2] * spin[2];
+    const double cross[3] = {n[1] * spin[2] - n[2] * spin[1],
+                             n[2] * spin[0] - n[0] * spin[2],
+                             n[0] * spin[1] - n[1] * spin[0]};
+    for (int i = 0; i < 3; ++i)
+        spin[i] = spin[i] * c + cross[i] * s + n[i] * dot * (1. - c);
+}
+
+#ifndef XTRACK_TPSA_TRACK
+// The fields that turn the spin, per unit charge in the scaled units, with their
+// derivatives along T, X, Y and Z (rows).
+typedef struct {
+    double E[3], B[3], dE[4][3], dB[4][3];
+} RFSpinField;
+
+GPUFUN
+void track_rf_cross(const double a[3], const double b[3], double c[3]) {
+    c[0] = a[1] * b[2] - a[2] * b[1];
+    c[1] = a[2] * b[0] - a[0] * b[2];
+    c[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// Jets of the on-axis field e^{iT} conj(P^(n)) as S + i C, for the two waves.
+// The field continues past the faces as the orbit's profile does: a
+// composition's substeps reach beyond them, and the faces act at the planes.
+GPUFUN
+int track_rf_spin_profile(
+    double T,
+    double z,
+    const RFSource* source,
+    int jets,
+    double S[],
+    double C[]
+) {
+    const double nu = xt_float_or_tpsa_const_part(source->carrier);
+    const double amplitude[2] = {xt_float_or_tpsa_const_part(source->forward),
+                                 xt_float_or_tpsa_const_part(source->backward)};
+    const double counter_phase = xt_float_or_tpsa_const_part(source->counter_phase);
+    double sine[2], cosine[2];
+    for (int wave = 0; wave < 2; ++wave) {
+        const double w = wave ? nu : -nu, spatial = w * z + (wave ? counter_phase : 0.);
+        sine[wave] = sin(T + spatial);
+        cosine[wave] = cos(T + spatial);
+    }
+    for (int n = 0; n < jets; ++n) {
+        S[n] = C[n] = 0.;
+        // d^n/dZ^n of each wave turns it by (i w)^n: a power and a quarter turn.
+        for (int wave = 0; wave < 2; ++wave) {
+            const double w = wave ? nu : -nu, factor = amplitude[wave] * pow(w, n);
+            const int quadrant = n % 4;
+            const double s = quadrant == 0 ? sine[wave] : quadrant == 1 ? cosine[wave]
+                           : quadrant == 2 ? -sine[wave] : -cosine[wave];
+            const double c = quadrant == 0 ? cosine[wave] : quadrant == 1 ? -sine[wave]
+                           : quadrant == 2 ? -cosine[wave] : sine[wave];
+            S[n] += factor * s;
+            C[n] += factor * c;
+        }
+        if (!isfinite(S[n]) || !isfinite(C[n])) return RF_MODEL_NONFINITE;
+    }
+    return RF_MODEL_OK;
+}
+
+// The radial sums of the fields from jets 0 to 2M of a profile F, with
+// P_n = (1 + d_Z^2)^n F: E_z's sum_{n<=M} (-1/4)^n / n!^2 r^2n P_n, then
+// sum_{n<M} (-1/4)^n / (2 n! (n+1)!) r^2n of P_n and of P_n', each followed by
+// its derivative along r^2.
+GPUFUN
+void track_rf_spin_series(const double F[], int M, double r2, double sums[6]) {
+    double P[RF_MODEL_JETS];
+    for (int j = 0; j <= 2 * M; ++j) P[j] = F[j];
+    for (int i = 0; i < 6; ++i) sums[i] = 0.;
+    double r2_power = 1., r2_power_d_r2 = 0.;
+    double axial_coefficient = 1., radial_coefficient = .5;
+    for (int n = 0; n <= M; ++n) {
+        sums[0] += axial_coefficient * r2_power * P[0];
+        sums[1] += axial_coefficient * r2_power_d_r2 * P[0];
+        if (n < M) {
+            sums[2] += radial_coefficient * r2_power * P[0];
+            sums[3] += radial_coefficient * r2_power_d_r2 * P[0];
+            sums[4] += radial_coefficient * r2_power * P[1];
+            sums[5] += radial_coefficient * r2_power_d_r2 * P[1];
+        }
+        for (int j = 0; j + 2 <= 2 * (M - n); ++j) P[j] += P[j + 2];
+        r2_power_d_r2 = (double)(n + 1) * r2_power;
+        r2_power *= r2;
+        axial_coefficient *= -.25 / ((n + 1.) * (n + 1.));
+        radial_coefficient *= -.25 / ((n + 1.) * (n + 2.));
+    }
+}
+
+// The RF fields and their derivatives at q, to the source's radial order.
+GPUFUN
+int track_rf_spin_fields(
+    const double q[6],
+    double z,
+    const RFSource* source,
+    RFSpinField* field
+) {
+    const int M = (int)(source->radial_order / 2);
+    double S[RF_MODEL_JETS], C[RF_MODEL_JETS];
+    const int status = track_rf_spin_profile(q[2], z, source, 2 * M + 2, S, C);
+    if (status != RF_MODEL_OK) return status;
+    const double x = q[0], y = q[1], r2 = x * x + y * y;
+    double sine[6], cosine[6];
+    track_rf_spin_series(S, M, r2, sine);
+    track_rf_spin_series(C, M, r2, cosine);
+    const double K = cosine[4], L = sine[2];
+    field->E[0] = -x * K;
+    field->E[1] = -y * K;
+    field->E[2] = cosine[0];
+    field->B[0] = y * L;
+    field->B[1] = -x * L;
+    field->B[2] = 0.;
+    for (int axis = 0; axis < 4; ++axis) {
+        const double dx = axis == 1, dy = axis == 2, dr = 2. * (x * dx + y * dy);
+        double ds[RF_MODEL_JETS] = {0.}, dc[RF_MODEL_JETS] = {0.};
+        for (int j = 0; j <= 2 * M; ++j) {
+            if (axis == 0) {   // along T
+                ds[j] = C[j];
+                dc[j] = -S[j];
+            }
+            if (axis == 3) {   // along Z
+                ds[j] = S[j + 1];
+                dc[j] = C[j + 1];
+            }
+        }
+        double dsine[6], dcosine[6];
+        track_rf_spin_series(ds, M, r2, dsine);
+        track_rf_spin_series(dc, M, r2, dcosine);
+        const double dK = dr * cosine[5] + dcosine[4], dL = dr * sine[3] + dsine[2];
+        field->dE[axis][0] = -dx * K - x * dK;
+        field->dE[axis][1] = -dy * K - y * dK;
+        field->dE[axis][2] = dr * cosine[1] + dcosine[0];
+        field->dB[axis][0] = dy * L + y * dL;
+        field->dB[axis][1] = -dx * L - x * dL;
+        field->dB[axis][2] = 0.;
+    }
+    for (int j = 0; j < 3; ++j) {
+        if (!isfinite(field->E[j]) || !isfinite(field->B[j])) return RF_MODEL_NONFINITE;
+        for (int axis = 0; axis < 4; ++axis)
+            if (!isfinite(field->dE[axis][j]) || !isfinite(field->dB[axis][j]))
+                return RF_MODEL_NONFINITE;
+    }
+    return RF_MODEL_OK;
+}
+
+// Thomas-BMT precession rate at kinetic momentum u, per unit time in the scaled
+// units: omega = -Q [(a + 1/gamma) B - a gamma / (gamma + 1) (beta.B) beta
+// - (a + 1 / (gamma + 1)) beta x E].
+GPUFUN
+int track_rf_spin_precession(
+    const double u[3],
+    double Q,
+    double anomaly,
+    const RFSpinField* field,
+    double omega[3]
+) {
+    const double gamma = sqrt(1. + u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    if (!(u[2] > 0.) || !isfinite(gamma)) return RF_MODEL_DOMAIN;
+    double beta[3], beta_x_E[3], beta_B = 0.;
+    for (int j = 0; j < 3; ++j) {
+        beta[j] = u[j] / gamma;
+        beta_B += beta[j] * field->B[j];
+    }
+    track_rf_cross(beta, field->E, beta_x_E);
+    for (int j = 0; j < 3; ++j) {
+        omega[j] = -Q * ((anomaly + 1. / gamma) * field->B[j]
+                         - anomaly * gamma / (gamma + 1.) * beta_B * beta[j]
+                         - (anomaly + 1. / (gamma + 1.)) * beta_x_E[j]);
+        if (!isfinite(omega[j])) return RF_MODEL_NONFINITE;
+    }
+    return RF_MODEL_OK;
+}
+#endif  // !XTRACK_TPSA_TRACK
+
+#endif

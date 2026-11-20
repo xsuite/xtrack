@@ -10,10 +10,232 @@
 #include "xtrack/beam_elements/elements_src/track_magnet_drift.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_configure.h"
 #include "xtrack/beam_elements/elements_src/integrator.h"
+#include "xtrack/beam_elements/elements_src/track_rf_field.h"
+#include "xtrack/beam_elements/elements_src/track_rf_edge.h"
+#include "xtrack/beam_elements/elements_src/track_rf_phase_resolved.h"
 
 #ifndef VSWAP
     #define VSWAP(a, b) { double tmp = a; a = b; b = tmp; }
 #endif
+
+// The settings of an RF element, or of a slice of it, for an RF model:
+// filled field by field by track_rf_particles.
+typedef struct {
+    double weight, slice_offset;
+    double length;
+    double voltage, frequency, harmonic;
+    // phase + lag + phase_taper + lag_taper, in radians.
+    double phase;
+    double counter_wave_amplitude, counter_wave_phase;
+    int64_t n_cells, radial_order;
+    int64_t edge_entry_active, edge_exit_active;
+    int64_t absolute_time, num_kicks, model, integrator;
+} RFSettings;
+
+// Cells of an RF model without `num_kicks`, per half wavelength of the RF
+// or of the cells if shorter, as measured on smooth envelopes: phase-resolved 16,
+// at least 64.
+GPUFUN
+int64_t track_rf_model_cells(const RFSettings* el, double frequency, double inverse_beta_z) {
+    if (el->num_kicks > 0) return el->num_kicks;
+    const double half_wave = frequency > 0. ? .5 * C_LIGHT / frequency : 0.;
+    double half_waves = fmax(half_wave > 0. ? el->length / half_wave : 0., (double)el->n_cells);
+    if (half_wave > 0.)
+        half_waves = fmax(half_waves, el->length / half_wave * (inverse_beta_z - 1.));
+    return (int64_t)fmax(64., ceil(16. * half_waves));
+}
+
+// One particle through an RF model, forward or backtracking. A slice tracks
+// its interval of the parent's field, with the parent's faces at the parent's
+// ends only. The coordinates are written once, at the end; a particle the field
+// stops is lost, and one the model cannot track is killed.
+GPUFUN
+void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part) {
+    int status = RF_MODEL_OK;
+    const double mass0 = LocalParticle_get_mass0(part);
+    const double q0 = LocalParticle_get_q0(part);
+    const double beta0 = LocalParticle_get_beta0(part);
+    const double chi = LocalParticle_get_chi(part);
+    // Momenta and energy are in the particle's own m c and m c^2. Xtrack scales
+    // another species' momenta by its mass ratio, so p0 is kappa of them whatever
+    // the species, and its charge over its mass is the reference's times chi.
+    const double kappa = LocalParticle_get_p0c(part) / mass0;
+    const double Q = q0 * chi;
+    const double charge_ratio = LocalParticle_get_charge_ratio(part);
+    const double mass_ratio = chi != 0. ? charge_ratio / chi : -1.;
+    const int neutral_species = chi == 0. && charge_ratio == 0.;
+    if (!(isfinite(mass0) && mass0 > 0. && isfinite(q0) && isfinite(kappa)
+          && kappa > 0. && isfinite(beta0) && beta0 > 0. && beta0 <= 1. && isfinite(Q)
+          && (neutral_species || (isfinite(mass_ratio) && mass_ratio > 0.))))
+        status = RF_MODEL_ARGUMENT;
+    const xt_float_or_tpsa one_plus_delta = 1. + LocalParticle_get_delta(part);
+    if (status == RF_MODEL_OK && !track_rf_scalar_finite(one_plus_delta))
+        status = RF_MODEL_NONFINITE;
+    if (status == RF_MODEL_OK && xt_float_or_tpsa_const_part(one_plus_delta) <= 0.)
+        status = RF_MODEL_DOMAIN;
+
+    // A harmonic sets the frequency from the line's revolution time, as for the
+    // longitudinal maps.
+    double frequency = el->frequency;
+    if (el->harmonic != 0.) {
+        if (!(part->line_length > 0.)) status = RF_MODEL_ARGUMENT;
+        else frequency += el->harmonic * beta0 * C_LIGHT / part->line_length;
+    }
+
+    // Cells are pi-mode cells of fixed length: they set the spatial wave number,
+    // and `voltage` is the crest gain at their synchronous speed, at most c.
+    double wave_number = 2. * PI * frequency / C_LIGHT, calibration_beta = 1.;
+    if (el->n_cells > 0) {
+        wave_number = PI * (double)el->n_cells / el->length;
+        const double synchronous = frequency * 2. * el->length / (C_LIGHT * (double)el->n_cells);
+        if (synchronous < 1. && el->voltage != 0.) calibration_beta = synchronous;
+    }
+
+    RFSource source;
+    if (status == RF_MODEL_OK)
+        status = track_rf_field_prepare(frequency, el->voltage, el->length, el->phase,
+                                        el->counter_wave_amplitude, el->counter_wave_phase,
+                                        calibration_beta, wave_number, mass0, q0, &source);
+
+    const int reverse = LocalParticle_check_track_flag(part, XS_FLAG_BACKTRACK);
+    const double direction = reverse ? -1. : 1.;
+    // A slice's share of the cells and its interval from the parent's entry, to
+    // the rounding of weights and offsets.
+    int64_t cells = 1;
+    if (status == RF_MODEL_OK) {
+        double inverse_beta_z = 1. / beta0;
+        if (el->num_kicks == 0 && !XT_LP_IS_FROZEN(zeta)) {
+            const double slow = fmax(sqrt(1. + .95 * .95 * kappa * kappa)
+                                      - fabs(Q * el->voltage / mass0),
+                                      sqrt(1. + .25 * .25 * kappa * kappa));
+            if (slow > 1.)
+                inverse_beta_z = fmax(inverse_beta_z, slow / sqrt((slow - 1.) * (slow + 1.)));
+        }
+        cells = (int64_t)fmax(1., ceil(el->weight * (double)track_rf_model_cells(
+            el, frequency, inverse_beta_z) - 1e-9));
+    }
+    const double start = el->slice_offset, end = el->slice_offset + el->weight * el->length;
+    const int entry_face = el->edge_entry_active && start <= 1e-9 * el->length;
+    const int exit_face = el->edge_exit_active && end >= (1. - 1e-9) * el->length;
+    xt_float_or_tpsa q[6], clock_base = 0., z = 0., z_start = 0., z_end = 0.;
+    double anomaly = 0., spin[3] = {0., 0., 0.};
+    RFEffects effects = {NULL, 0.};
+
+    if (status == RF_MODEL_OK) {
+        source.radial_order = el->radial_order;
+        source.reference_beta = beta0;
+        source.freeze_energy = LocalParticle_check_track_flag(part, XS_FLAG_KILL_CAVITY_KICK)
+                               || XT_LP_IS_FROZEN(delta) || XT_LP_IS_FROZEN(pzeta);
+        source.freeze_zeta = XT_LP_IS_FROZEN(zeta);
+        source.freeze_x = XT_LP_IS_FROZEN(x);
+        source.freeze_px = XT_LP_IS_FROZEN(px);
+        source.freeze_y = XT_LP_IS_FROZEN(y);
+        source.freeze_py = XT_LP_IS_FROZEN(py);
+
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        // Spin is turned as by the magnets, for particles whose spin is not zero.
+        spin[0] = LocalParticle_get_spin_x(part);
+        spin[1] = LocalParticle_get_spin_y(part);
+        spin[2] = LocalParticle_get_spin_z(part);
+        if (spin[0] != 0. || spin[1] != 0. || spin[2] != 0.) {
+            anomaly = LocalParticle_get_anomalous_magnetic_moment(part);
+            if (!isfinite(anomaly) || !isfinite(spin[0]) || !isfinite(spin[1])
+                || !isfinite(spin[2]))
+                status = RF_MODEL_ARGUMENT;
+            effects.spin = spin;
+            effects.anomaly = anomaly;
+        }
+#endif
+
+        // The RF phase T at the particle's arrival; the reference crosses the
+        // parent's centre at T = clock_origin, or with absolute time as for the
+        // longitudinal maps.
+        z_start = source.k * (reverse ? end : start) - source.half_span;
+        z_end = source.k * (reverse ? start : end) - source.half_span;
+        z = z_start;
+        clock_base = source.clock_origin;
+        if (el->absolute_time) {
+            const xt_float_or_tpsa entry_s = LocalParticle_get_s(part)
+                                             - (reverse ? end : start);
+            const double entry_s0 = xt_float_or_tpsa_const_part(entry_s);
+            const double absolute_phase0 = absolute_rf_phase(part, frequency,
+                entry_s0 / (beta0 * C_LIGHT));
+            const double origin0 = xt_float_or_tpsa_const_part(source.clock_origin);
+            source.clock_origin = (source.clock_origin - origin0) + atan2(sin(origin0), cos(origin0));
+            clock_base = source.clock_origin + source.k * (entry_s - entry_s0) / beta0
+                         + atan2(sin(absolute_phase0), cos(absolute_phase0));
+        }
+        q[0] = source.k * LocalParticle_get_x(part);
+        q[1] = source.k * LocalParticle_get_y(part);
+        q[2] = clock_base + (z + source.half_span) / beta0
+               - source.k * LocalParticle_get_zeta(part) / beta0;
+        q[3] = kappa * LocalParticle_get_px(part);
+        q[4] = kappa * LocalParticle_get_py(part);
+        const xt_float_or_tpsa momentum = kappa * one_plus_delta;
+        q[5] = sqrt(1. + momentum * momentum);
+    }
+
+    const RFEffects* turn = effects.spin ? &effects : NULL;
+    // A hard face is the flow of its generator; at an open plane the field
+    // continues and the kinetic momentum with it.
+    if (status == RF_MODEL_OK) {
+        if (reverse ? exit_face : entry_face)
+            status = track_rf_edge_hard(q, &source, Q, z, direction, direction, turn);
+        else
+            track_rf_edge_open(q, &source, Q, z, 1);
+    }
+
+    if (status == RF_MODEL_OK) {
+        status = track_rf_phase_resolved_body(q, &z, (z_end - z_start) / cells, cells,
+                                              el->integrator, Q, &source, turn);
+    }
+
+    // The last plane at the interval's end, not at the summed steps, which can
+    // stop a few ulps short.
+    xt_float_or_tpsa result[6];
+    if (status == RF_MODEL_OK) {
+        z = z_end;
+        if (reverse ? entry_face : exit_face)
+            status = track_rf_edge_hard(q, &source, Q, z, -direction, direction, turn);
+        else
+            track_rf_edge_open(q, &source, Q, z, 0);
+    }
+    if (status == RF_MODEL_OK) {
+        const xt_float_or_tpsa square = (q[5] - 1.) * (q[5] + 1.) - q[3] * q[3] - q[4] * q[4];
+        if (!(xt_float_or_tpsa_const_part(q[5]) > 1.)
+            || !(xt_float_or_tpsa_const_part(square) > 0.))
+            status = RF_MODEL_DOMAIN;
+    }
+    if (status == RF_MODEL_OK) {
+        result[0] = q[0] / source.k;
+        result[1] = q[3] / kappa;
+        result[2] = q[1] / source.k;
+        result[3] = q[4] / kappa;
+        result[4] = beta0 / source.k * (clock_base + (z + source.half_span) / beta0 - q[2]);
+        result[5] = sqrt((q[5] - 1.) * (q[5] + 1.)) / kappa - 1.;
+        if (!track_rf_vector_finite(result, 6)) status = RF_MODEL_NONFINITE;
+    }
+
+    if (status == RF_MODEL_OK) {
+        LocalParticle_set_x(part, result[0]);
+        LocalParticle_set_px(part, result[1]);
+        LocalParticle_set_y(part, result[2]);
+        LocalParticle_set_py(part, result[3]);
+        LocalParticle_set_zeta(part, result[4]);
+        LocalParticle_update_delta(part, result[5]);
+        LocalParticle_add_to_s(part, direction * el->weight * el->length);
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        if (effects.spin) {
+            LocalParticle_set_spin_x(part, spin[0]);
+            LocalParticle_set_spin_y(part, spin[1]);
+            LocalParticle_set_spin_z(part, spin[2]);
+        }
+#endif
+    }
+    // Failure to resolve a forward trajectory does not prove a physical turning point.
+    else
+        LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
+}
 
 
 GPUFUN
@@ -271,8 +493,45 @@ void track_rf_particles(
     double phase_taper,
     int64_t body_active,
     int64_t edge_entry_active,
-    int64_t edge_exit_active
+    int64_t edge_exit_active,
+    double counter_amplitude,
+    double counter_phase,
+    int64_t n_cells,
+    int64_t radial_order,
+    double slice_offset
 ) {
+
+    if (model == RF_MODEL_THIN_SLICE) {
+        START_PER_PARTICLE_BLOCK(part0, part);
+            LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
+        END_PER_PARTICLE_BLOCK;
+        return;
+    }
+    if (model >= RF_MODEL_PHASE_RESOLVED) {
+        RFSettings rf;
+        rf.weight = weight;
+        rf.slice_offset = slice_offset;
+        rf.length = length;
+        rf.voltage = voltage;
+        rf.frequency = frequency;
+        rf.harmonic = harmonic;
+        // The taper phases always apply, as the taper sets them for these models.
+        rf.phase = phase + phase_taper + DEG2RAD * (lag + lag_taper);
+        rf.counter_wave_amplitude = counter_amplitude;
+        rf.counter_wave_phase = counter_phase;
+        rf.n_cells = n_cells;
+        rf.radial_order = radial_order;
+        rf.edge_entry_active = edge_entry_active;
+        rf.edge_exit_active = edge_exit_active;
+        rf.absolute_time = absolute_time;
+        rf.num_kicks = num_kicks;
+        rf.model = model;
+        rf.integrator = integrator;
+        START_PER_PARTICLE_BLOCK(part0, part);
+            track_rf_model_single_particle(&rf, part);
+        END_PER_PARTICLE_BLOCK;
+        return;
+    }
 
     double factor_knl_ksl = 1.0;
     uint8_t kill_energy_kick = LocalParticle_check_track_flag(

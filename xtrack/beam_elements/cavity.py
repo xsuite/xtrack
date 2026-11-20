@@ -5,16 +5,33 @@
 
 from ..base_element import BeamElement
 from ..general import DEPRECATION_INFO_PREP_1_0
+from math import isfinite
 from warnings import warn
+import numpy as np
+from scipy.constants import c as clight
 import xobjects as xo
 import xtrack as xt
 from ._common import (
     _HasIntegrator,
     _HasModelRF,
+    _INDEX_TO_MODEL_RF,
     _NOEXPR_FIELDS,
     _docstring_general_notes,
     _for_docstring_alignment,
 )
+
+# The RF model is experimental, hence the underscore.
+_PHASE_RESOLVED = 10
+_RF_FIELD_MODELS = (_PHASE_RESOLVED,)
+_CAVITY_MODELS = {**_INDEX_TO_MODEL_RF, _PHASE_RESOLVED: '_phase-resolved'}
+_CAVITY_MODEL_IDS = {name: index for index, name in _CAVITY_MODELS.items()}
+_RADIAL_ORDERS = (2, 4, 6, 8)
+
+
+def _thin_slice_class(element, cls):
+    if element is not None and element._model in _RF_FIELD_MODELS:
+        return None
+    return cls
 
 class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
 
@@ -53,14 +70,69 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         - 2*pi*frequency(time_s)*time_s, where Phi is the integrated RF phase.
         This linearizes Phi within each frame;
         changing frequency alone does not integrate the RF phase.
+    model : str
+        Model used for the element. The longitudinal models, "adaptive" (default),
+        "drift-kick-drift-exact", "drift-kick-drift-expanded",
+        "rot-kick-rot-low-order" and "rot-kick-rot-high-order", apply the RF energy
+        kick between drifts. The RF model "_phase-resolved" (experimental)
+        integrates the particle's motion in the cavity's field, ends included.
+    integrator : str
+        Integrator used for the element. Available integrators are: "adaptive",
+        "teapot", "yoshida-4", "yoshida-6", "yoshida-8", "uniform". Default is
+        "adaptive". For the RF models "teapot" does not apply, and "yoshida-4",
+        "yoshida-6" and "yoshida-8" compose their step to fourth, sixth and eighth
+        order.
+    num_kicks : int
+        Number of kicks, or of cells for the RF models. Default is ``0``: one kick
+        for the longitudinal models, and for the RF models cells set from the RF
+        wavelength and voltage.
+    counter_wave_amplitude : float
+        RF models only. Amplitude of the backward wave relative to the forward one:
+        ``0`` for a travelling wave, ``1`` for a standing wave and values between
+        for a partly reflected one. Default is ``1``.
+    counter_wave_phase : float
+        RF models only. Phase of the backward wave in radians. Default is ``0``.
+    n_cells : int
+        RF models only. Number of pi-mode cells, each ``length / n_cells`` long.
+        They set the wave number to ``pi * n_cells / length``, and `voltage` is the
+        crest energy gain at their synchronous speed, or at c if that is faster.
+        Default is ``0``: waves travelling at c and `voltage` the crest gain at c.
+    radial_order : int
+        "_phase-resolved" only. Order in the transverse offset r to which the field
+        off axis is kept: E_z to r**radial_order, one of 2, 4, 6 or 8. Default is
+        ``6``.
+    '''.strip()
+
+    _docstring_rf_models = '''
+    The RF models
+        At the calibration speed, `voltage` is the integrated crest energy gain
+        in eV per unit of absolute reference charge (not a peak field), in the
+        constant-speed, on-axis limit. `phase` is the phase of this integrated
+        gain for zero entrance zeta; it need not be the local field's phase at
+        the centre. The gain is proportional to abs(q0) * charge_ratio, and its
+        crest is at pi/2 in this limit (with the entrance time offset added for
+        absolute_time).
+
+        The body fields are expanded radially, and a hard RF face is the
+        symplectic flow of the first-order fringe generator, not an exact
+        arbitrary-strength fringe. See xtrack._temp.lorentz_reference for the
+        derivation. Check convergence in radial_order where available, and in
+        num_kicks, particularly for large offsets, large phase slip or energy
+        change per step, and strongly varying static fields.
+
+        Thin slicing raises an error; each thick slice tracks its interval of the
+        field, with a rounded share of the parent cell count. A particle the model
+        cannot track is killed with state -61 (XT_RF_MODEL_NOT_SUPPORTED),
+        including failures of numerical convergence or the longitudinal momentum
+        domain. Such a failure does not establish that the field physically
+        stopped the particle. The experimental `_rf_edge_entry_active` and
+        `_rf_edge_exit_active` remove an end, the field then continuing past its
+        plane.
     '''.strip()
 
     __doc__ = '\n    '.join([_docstring_start,
-        _HasModelRF._for_docstring,
-        _HasIntegrator._for_docstring.replace(
-            'num_multipole_kicks', 'num_kicks').replace('multipole kicks', 'kicks'),
         _for_docstring_alignment, '\n',
-        _docstring_general_notes, '\n\n'])
+        _docstring_general_notes + '\n\n    ' + _docstring_rf_models, '\n\n'])
 
     isthick = True
     has_backtrack = True
@@ -79,6 +151,12 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         'num_kicks': xo.Int64,
         'model': xo.Int64,
         'integrator': xo.Int64,
+        'counter_wave_amplitude': xo.Field(xo.Float64, default=1.),
+        'counter_wave_phase': xo.Float64,
+        'n_cells': xo.Int64,
+        'radial_order': xo.Field(xo.Int64, default=6),
+        '_rf_edge_entry_active': xo.Field(xo.Int64, default=1),
+        '_rf_edge_exit_active': xo.Field(xo.Int64, default=1),
     }
 
     _extra_c_sources = [
@@ -93,6 +171,8 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         'frequency': '_frequency',
         'harmonic': '_harmonic',
         'lag': '_lag',
+        'n_cells': '_n_cells',
+        'radial_order': '_radial_order',
     }
 
     _default_frequency = 0.0
@@ -111,16 +191,13 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         frequency = kwargs.pop('frequency', None)
         harmonic = kwargs.pop('harmonic', None)
         lag = kwargs.pop('lag', None)
+        n_cells = kwargs.pop('n_cells', None)
+        radial_order = kwargs.pop('radial_order', None)
 
         self.xoinitialize(**kwargs)
 
-        # Trigger properties
-        if model is not None:
-            self.model = model
-
-        if integrator is not None:
-            self.integrator = integrator
-
+        # Trigger properties; the model after the settings it checks, the
+        # integrator after the model it depends on.
         if frequency is not None:
             self.frequency = frequency
 
@@ -129,6 +206,18 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
 
         if lag is not None:
             self.lag = lag
+
+        if n_cells is not None:
+            self.n_cells = n_cells
+
+        if radial_order is not None:
+            self.radial_order = radial_order
+
+        if model is not None:
+            self.model = model
+
+        if integrator is not None:
+            self.integrator = integrator
 
     def track(self, particles, *args, **kwargs):
 
@@ -177,8 +266,99 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         self._harmonic = value
 
     @property
+    def model(self):
+        return _CAVITY_MODELS[self._model]
+
+    @model.setter
+    def model(self, value):
+        if value not in _CAVITY_MODEL_IDS:
+            raise ValueError(f'Invalid RF model: {value}')
+        if _CAVITY_MODEL_IDS[value] == _PHASE_RESOLVED:
+            self._check_rf_model_settings(value)
+        self._model = _CAVITY_MODEL_IDS[value]
+
+    @staticmethod
+    def get_available_models():
+        return list(_CAVITY_MODEL_IDS)
+
+    @_HasIntegrator.integrator.setter
+    def integrator(self, value):
+        if value == 'teapot' and self._model == _PHASE_RESOLVED:
+            raise ValueError(f'{self.model} has symmetric cells: "teapot" does not apply')
+        _HasIntegrator.integrator.fset(self, value)
+
+    def _check_rf_model_settings(self, model):
+        """Raise for settings the RF model cannot track, as it is chosen.
+        Settings changed later are checked by their own setters, as for the
+        other elements; the kernel kills a particle it cannot track."""
+        if not (isfinite(self.length) and self.length > 0.):
+            raise ValueError(f'{model} needs a positive length that is finite')
+        for name in ('voltage', 'frequency', 'harmonic', 'lag', 'phase', 'lag_taper',
+                     'phase_taper', 'counter_wave_amplitude', 'counter_wave_phase'):
+            if not isfinite(getattr(self, name)):
+                raise ValueError(f'{name} must be finite for {model}')
+        if self.frequency < 0.:
+            raise ValueError('frequency must be non-negative')
+        if self.voltage != 0. and self.frequency == 0. and self.harmonic == 0.:
+            raise ValueError(f'{model} needs a frequency or a harmonic')
+        if self.counter_wave_amplitude < 0.:
+            raise ValueError('counter_wave_amplitude must be non-negative')
+        if self.num_kicks < 0:
+            raise ValueError('num_kicks must be non-negative')
+        if self.integrator == 'teapot':
+            raise ValueError(f'{model} has symmetric cells: "teapot" does not apply')
+
+    @property
+    def radial_order(self):
+        return self._radial_order
+
+    @radial_order.setter
+    def radial_order(self, value):
+        if value not in _RADIAL_ORDERS:
+            raise ValueError(f'radial_order must be one of {_RADIAL_ORDERS}')
+        self._radial_order = value
+
+    @property
+    def n_cells(self):
+        return self._n_cells
+
+    @n_cells.setter
+    def n_cells(self, value):
+        if not (isinstance(value, (int, float, np.integer, np.floating)) and isfinite(value)
+                and value >= 0 and int(value) == value):
+            raise ValueError('n_cells must be a non-negative integer')
+        self._n_cells = int(value)
+
+    @property
+    def cell_length(self):
+        """Length of a cell [m], or None without cells."""
+        return self.length / self.n_cells if self.n_cells else None
+
+    @property
+    def wave_number(self):
+        """Cell or vacuum wave number [1/m], or None when the frequency requires a line."""
+        if self.n_cells:
+            return np.pi * self.n_cells / self.length
+        if self.harmonic:
+            return None
+        return 2 * np.pi * self.frequency / clight
+
+    @property
+    def synchronous_beta(self):
+        """Cell geometry's synchronous speed over c, or 1 for vacuum geometry.
+
+        None when the cell speed requires a line's harmonic frequency. The
+        frozen model's moving synchronous wave is not this vacuum geometry.
+        """
+        if not self.n_cells:
+            return 1.
+        if self.harmonic:
+            return None
+        return 2 * self.frequency * self.cell_length / clight
+
+    @property
     def _thin_slice_class(self):
-        return xt.ThinSliceCavity
+        return _thin_slice_class(self, xt.ThinSliceCavity)
 
     @property
     def _thick_slice_class(self):
@@ -186,4 +366,4 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
 
     @property
     def _drift_slice_class(self):
-        return xt.DriftSliceCavity
+        return _thin_slice_class(self, xt.DriftSliceCavity)
