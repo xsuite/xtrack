@@ -50,6 +50,10 @@ namespace xt_tpsa {
     struct tpsa : public mad::tpsa {
         inline static thread_local tpsa_t* default_proto = nullptr;
 
+        // Zero at the active descriptor, so that arrays can be declared.
+        tpsa()
+            : tpsa(0.0) {}
+
         // Promote scalar constants using the active descriptor at first order only.
         tpsa(double value)
             : mad::tpsa(mad::tpsa_ref(default_proto)) {
