@@ -4,6 +4,7 @@ import pytest
 
 import xobjects as xo
 import madng_tpsa
+from scipy.constants import c as clight
 import xtrack as xt
 import xtrack.tpsa as xtpsa
 from xobjects.test_helpers import allow_kernel_compilation
@@ -260,6 +261,49 @@ def test_tpsa_element_track_matches_scalar_const_part():
         rtol=0,
         atol=1e-15,
     )
+
+
+# Slow protons over five cells at 1.3 GHz.
+_CELLS = 5 * np.sqrt(1 - 1 / 1.3**2) * clight / 1.3e9 / 2
+# Each case: the element, the protons' gamma and the settings.
+TPSA_RF_CASES = [
+    pytest.param('Cavity', 1.3,
+                 dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
+                      phase=1.2, n_cells=5, counter_wave_amplitude=ratio,
+                      _rf_edge_entry_active=faces, _rf_edge_exit_active=faces),
+                 id=f'Cavity-{model}-{wave}-{edge}')
+    for model in ['_phase-resolved']
+    for ratio, wave in [(0., 'travelling'), (1., 'standing')]
+    for faces, edge in [(1, 'hard'), (0, 'open')]]
+
+
+@pytest.mark.parametrize('element_class, gamma, settings', TPSA_RF_CASES)
+def test_tpsa_rf_matches_scalar_tracking(element_class, gamma, settings):
+    """Protons 1 cm off axis through an RF model's map, whose steps and faces solve
+    implicit equations: the map's constant part is the scalar orbit, and its
+    linear part the Jacobian of scalar tracking, by central differences refined
+    by Richardson to 1e-9."""
+    p0c = MASS0 * np.sqrt(gamma**2 - 1)
+    start = dict(x=8e-3, px=1e-3, y=-6e-3, py=2e-3, zeta=1e-3, delta=2e-3)
+    element_scalar = getattr(xt, element_class)(**settings)
+
+    def scalar(**shift):
+        particles = xt.Particles(mass0=MASS0, p0c=p0c,
+                                 **{n: v + shift.get(n, 0.) for n, v in start.items()})
+        element_scalar.track(particles)
+        assert particles.state[0] == 1
+        return np.array([getattr(particles, n)[0] for n in COORDS])
+
+    m = xtpsa.ParticlesTpsa(order=1, mass0=MASS0, p0c=p0c, **start)
+    getattr(xt, element_class)(**settings).track(m)
+
+    def central(h):
+        return np.array([(scalar(**{n: h}) - scalar(**{n: -h})) / (2 * h) for n in COORDS]).T
+
+    jacobian = (4 * central(5e-6) - central(1e-5)) / 3
+    np.testing.assert_allclose(m.const_part, scalar(), rtol=0, atol=1e-15)
+    assert np.max(abs(jacobian - np.eye(6))) > 1e-3
+    np.testing.assert_allclose(m.jacobian(), jacobian, rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize('change_time', [False, True])

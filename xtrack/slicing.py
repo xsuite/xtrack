@@ -401,6 +401,9 @@ class Slicer:
 
         if chosen_slicing.mode == 'thin' or is_drift_slice:
             if getattr(slice_parent, '_drift_slice_class', None) is None:
+                # An element refusing thin slicing raises its reason from the property.
+                if isinstance(getattr(type(slice_parent), '_drift_slice_class', None), property):
+                    slice_parent._drift_slice_class
                 raise NotImplementedError(
                     f"{type(slice_parent).__name__} only supports thick slicing; "
                     "use mode='thick'")

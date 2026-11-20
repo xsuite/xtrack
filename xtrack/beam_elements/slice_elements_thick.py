@@ -167,11 +167,26 @@ class ThickSliceOctupole(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceCavity(_ThickSliceElementBase, BeamElement):
 
-    _xofields = {'_parent': xo.Ref(Cavity), **COMMON_SLICE_XO_FIELDS}
+    _xofields = {
+        '_parent': xo.Ref(Cavity),
+        **COMMON_SLICE_XO_FIELDS,
+        '_slice_offset_fraction': xo.Float64,
+    }
+    del _xofields['slice_offset']
 
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/thick_slice_cavity.h"'
     ]
+
+    def __init__(self, slice_offset=None, **kwargs):
+        if slice_offset is not None:
+            parent = kwargs['_parent']
+            kwargs['_slice_offset_fraction'] = slice_offset / parent.length
+        super().__init__(**kwargs)
+
+    @property
+    def slice_offset(self):
+        return self._slice_offset_fraction * self._parent.length
 
 class ThickSliceCrabCavity(_ThickSliceElementBase, BeamElement):
 

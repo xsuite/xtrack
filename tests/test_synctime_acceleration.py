@@ -867,3 +867,22 @@ def test_synctime_sliced_rf_cavity_on_ramp(mode, element_type, voltage_attr):
     assert results[1][1] < 0
     assert results[1][2] == 1
     xo.assert_allclose(results[0], results[1], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('element_type, kwargs', [
+    (xt.Cavity, dict(model='_phase-resolved')),
+    (xt.Cavity, dict(model='adaptive')),
+])
+def test_synctime_installation_before_sliced_rf_field_models(element_type, kwargs):
+    line = xt.Line(elements={
+        'd0': xt.Drift(length=1.),
+        'rf': element_type(length=.3, frequency=1e9, voltage=1e6, **kwargs),
+        'd1': xt.Drift(length=1.),
+    })
+    line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'),
+                                            element_type=element_type)],
+                              with_progress=False)
+    st.install_sync_time_at_collective_elements(line, with_progress=False)
+    for name in ('rf..0', 'rf..1'):
+        before = line.element_names[line.element_names.index(name) - 1]
+        assert isinstance(line[before], st.SyncTime)

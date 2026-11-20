@@ -45,7 +45,12 @@ void ThickSliceCrabCavity_track_local_particle(ThickSliceCrabCavityData el, Loca
         /*phase_taper*/           ThickSliceCrabCavityData_get__parent_phase_taper(el),
         /*body_active*/           1,
         /*edge_entry_active*/     0, // not used here
-        /*edge_exit_active*/      0  // not used here
+        /*edge_exit_active*/      0, // not used here
+        /*counter_wave_amplitude*/ 0., // not used here
+        /*counter_wave_phase*/    0., // not used here
+        /*n_cells*/               0, // not used here
+        /*radial_order*/          0, // not used here
+        /*slice_offset*/          ThickSliceCrabCavityData_get_slice_offset(el)
     );
 
 }
