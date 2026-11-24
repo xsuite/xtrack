@@ -20,11 +20,14 @@ from ._common import (
     _for_docstring_alignment,
 )
 
-# The RF model is experimental, hence the underscore.
+# The RF models are experimental, hence the underscores.
 _PHASE_RESOLVED = 10
-_RF_FIELD_MODELS = (_PHASE_RESOLVED,)
-_CAVITY_MODELS = {**_INDEX_TO_MODEL_RF, _PHASE_RESOLVED: '_phase-resolved'}
+_PHASE_AVERAGED = 11
+_RF_FIELD_MODELS = (_PHASE_RESOLVED, _PHASE_AVERAGED)
+_CAVITY_MODELS = {**_INDEX_TO_MODEL_RF, _PHASE_RESOLVED: '_phase-resolved',
+                  _PHASE_AVERAGED: '_phase-averaged'}
 _CAVITY_MODEL_IDS = {name: index for index, name in _CAVITY_MODELS.items()}
+_RADIAL_ORDER = 6
 _RADIAL_ORDERS = (2, 4, 6, 8)
 
 
@@ -33,7 +36,7 @@ def _thin_slice_class(element, cls):
     None (as the tracker asks to compile the slice kernels). An RF model
     has no thin slices: an AttributeError, which the tracker passes over and the
     slicer reports."""
-    if element is not None and element._model == _PHASE_RESOLVED:
+    if element is not None and element._model in _RF_FIELD_MODELS:
         raise AttributeError(f'Thin slicing is not supported for the {element.model} '
                              "model; use mode='thick'")
     return cls
@@ -78,8 +81,9 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         Model used for the element. The longitudinal models, "adaptive" (default),
         "drift-kick-drift-exact", "drift-kick-drift-expanded",
         "rot-kick-rot-low-order" and "rot-kick-rot-high-order", apply the RF energy
-        kick between drifts. The RF model "_phase-resolved" (experimental)
-        integrates the particle's motion in the cavity's field, ends included.
+        kick between drifts. The RF models (experimental) track the particle's
+        motion in the cavity's field, ends included: "_phase-resolved" integrates it
+        in full; "_phase-averaged" averages it over the RF phase, as Sagan's map.
     integrator : str
         Integrator used for the element. Available integrators are: "adaptive",
         "teapot", "yoshida-4", "yoshida-6", "yoshida-8", "uniform". Default is
@@ -158,7 +162,7 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         'counter_wave_amplitude': xo.Field(xo.Float64, default=1.),
         'counter_wave_phase': xo.Float64,
         'n_cells': xo.Int64,
-        'radial_order': xo.Field(xo.Int64, default=6),
+        'radial_order': xo.Field(xo.Int64, default=_RADIAL_ORDER),
         '_rf_edge_entry_active': xo.Field(xo.Int64, default=1),
         '_rf_edge_exit_active': xo.Field(xo.Int64, default=1),
     }
@@ -201,7 +205,7 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         self.xoinitialize(**kwargs)
 
         # Trigger properties; the model after the settings it checks, the
-        # integrator after the model it depends on.
+        # radial order and the integrator after the model they depend on.
         if frequency is not None:
             self.frequency = frequency
 
@@ -214,11 +218,11 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         if n_cells is not None:
             self.n_cells = n_cells
 
-        if radial_order is not None:
-            self.radial_order = radial_order
-
         if model is not None:
             self.model = model
+
+        if radial_order is not None:
+            self.radial_order = radial_order
 
         if integrator is not None:
             self.integrator = integrator
@@ -277,7 +281,11 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
     def model(self, value):
         if value not in _CAVITY_MODEL_IDS:
             raise ValueError(f'Invalid RF model: {value}')
-        if _CAVITY_MODEL_IDS[value] == _PHASE_RESOLVED:
+        index = _CAVITY_MODEL_IDS[value]
+        if index != _PHASE_RESOLVED and self.radial_order != _RADIAL_ORDER:
+            raise ValueError('radial_order applies to "_phase-resolved" only: the other models '
+                             'keep their own radial order')
+        if index in _RF_FIELD_MODELS:
             self._check_rf_model_settings(value)
         self._model = _CAVITY_MODEL_IDS[value]
 
@@ -287,7 +295,7 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
 
     @_HasIntegrator.integrator.setter
     def integrator(self, value):
-        if value == 'teapot' and self._model == _PHASE_RESOLVED:
+        if value == 'teapot' and self._model in _RF_FIELD_MODELS:
             raise ValueError(f'{self.model} has symmetric cells: "teapot" does not apply')
         _HasIntegrator.integrator.fset(self, value)
 
@@ -320,6 +328,9 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
     def radial_order(self, value):
         if value not in _RADIAL_ORDERS:
             raise ValueError(f'radial_order must be one of {_RADIAL_ORDERS}')
+        if value != _RADIAL_ORDER and self._model != _PHASE_RESOLVED:
+            raise ValueError('radial_order applies to "_phase-resolved" only: the other models '
+                             'keep their own radial order')
         self._radial_order = value
 
     @property

@@ -10,7 +10,7 @@ import xtrack as xt
 
 FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
-MODELS = ('_phase-resolved',)
+MODELS = ('_phase-resolved', '_phase-averaged')
 
 
 @pytest.mark.parametrize('model', MODELS)
@@ -78,6 +78,28 @@ def test_cavity_rf_model_thick_slices(num_slices, faces, model):
     for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
         xo.assert_allclose(getattr(through_slices, name), getattr(start, name),
                            rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize('model, rtol', [('_phase-averaged', 5e-4)])
+@pytest.mark.parametrize('counter_wave_amplitude', [0., 1.], ids=['travelling', 'standing'])
+def test_cavity_rf_model_kinetic_coordinates_between_slices(counter_wave_amplitude, model,
+                                                            rtol):
+    """At mid cavity, mid cell, a reduced model's coordinates are the
+    phase-resolved ones to its level of approximation."""
+    middle = []
+    for name in ('_phase-resolved', model):
+        cavity = xt.Cavity(model=name, length=5 * HALF_WAVE, voltage=5e6,
+                           frequency=FREQUENCY, phase=1.2, n_cells=5,
+                           counter_wave_amplitude=counter_wave_amplitude)
+        line = xt.Line(elements={'rf': cavity})
+        line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))])
+        line.particle_ref = xt.Particles('electron', gamma0=20.)
+        second = [n for n in line.element_names if isinstance(line[n], xt.ThickSliceCavity)][1]
+        particles = xt.Particles('electron', gamma0=20., x=1e-3)
+        line.track(particles, ele_start=0, ele_stop=second)
+        middle.append(particles)
+    xo.assert_allclose(middle[1].px, middle[0].px, rtol=rtol, atol=0)
+    xo.assert_allclose(middle[1].delta, middle[0].delta, rtol=rtol, atol=0)
 
 
 @pytest.mark.parametrize('element_type, extra', [

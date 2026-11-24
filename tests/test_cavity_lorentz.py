@@ -22,7 +22,7 @@ FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
 LAUNCHES = dict(x=[1e-3, -2e-3, 5e-4], px=[1e-4, -2e-4, 0.], y=[-1.5e-3, 1e-3, 0.],
                 py=[5e-5, 1e-4, 0.], zeta=[1e-3, -2e-3, 0.], delta=[1e-3, -1e-3, 0.])
-MODELS = ('_phase-resolved',)
+MODELS = ('_phase-resolved', '_phase-averaged')
 _REFERENCE_EXITS = {}
 
 
@@ -71,13 +71,21 @@ def test_cavity_rf_model_orbit(test_context, model, gamma, gradient, half_waves,
     cavity = xt.Cavity(_context=test_context, model=model, length=length,
                        voltage=gradient * length, frequency=FREQUENCY, phase=phase,
                        counter_wave_amplitude=amplitude, counter_wave_phase=counter_wave_phase,
-                       num_kicks=int(np.ceil(32 * half_waves)))
+                       num_kicks=int(np.ceil(32 * half_waves)) if model == '_phase-resolved'
+                       else 0)
     particles = xt.Particles('electron', _context=test_context, p0c=p0c, **LAUNCHES)
     cavity.track(particles)
     particles.move(_context=xo.ContextCpu())
     truth = reference(cavity, 'electron', p0c)
 
-    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8)}[model]
+    # The averaged map truncates at second order in the RF strength s; a counter
+    # wave's beat leaves up to s / 5 over whole cells and 3 s ending mid-cell.
+    s = gradient / (cavity.wave_number * p0c)
+    averaged = ((5e-7, s**2 + 1e-5, 1e-5) if amplitude == 0.
+                else (1e-6, s / 5 + 1e-5, 1e-5) if half_waves == int(half_waves)
+                else (1e-6, 3 * s, 2e-5))
+    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
+                              '_phase-averaged': averaged}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -94,18 +102,20 @@ def test_cavity_rf_model_orbit(test_context, model, gamma, gradient, half_waves,
 @allow_kernel_compilation
 def test_cavity_rf_model_slow_protons(model, gamma):
     """Cells of length beta lambda / 2 at the protons' speed: the waves are slower
-    than light."""
+    than light, and the averaged map drops the force's cubic term in the offset."""
     beta = np.sqrt(1 - 1 / gamma**2)
     length = 5 * beta * HALF_WAVE
     p0c = xt.PROTON_MASS_EV * np.sqrt(gamma**2 - 1)
     cavity = xt.Cavity(model=model, length=length, voltage=3e6 * length, frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=.5, n_cells=5, num_kicks=160)
+                       phase=1.2, counter_wave_amplitude=.5, n_cells=5,
+                       num_kicks=160 if model == '_phase-resolved' else 0)
     assert abs(cavity.synchronous_beta - beta) < 1e-12
     particles = xt.Particles('proton', p0c=p0c, **LAUNCHES)
     cavity.track(particles)
     truth = reference(cavity, 'proton', p0c)
 
-    position, kick, energy = {'_phase-resolved': (5e-12, 1e-8, 5e-10)}[model]
+    position, kick, energy = {'_phase-resolved': (5e-12, 1e-8, 5e-10),
+                              '_phase-averaged': (2e-6, 3e-3, 1e-5)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -128,11 +138,14 @@ def test_cavity_rf_model_charge(model, species):
     particles = xt.Particles(species, gamma0=40., **LAUNCHES)
     p0c = particles.p0c[0]
     cavity = xt.Cavity(model=model, length=length, voltage=10e6 * length, frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=1., num_kicks=160)
+                       phase=1.2, counter_wave_amplitude=1.,
+                       num_kicks=160 if model == '_phase-resolved' else 0)
     cavity.track(particles)
     truth = reference(cavity, species, p0c)
 
-    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8)}[model]
+    s = abs(particles.q0) * 10e6 / (cavity.wave_number * p0c)
+    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
+                              '_phase-averaged': (1e-6, s / 5 + 1e-5, 1e-5)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -150,16 +163,20 @@ def test_cavity_rf_model_charge(model, species):
 @allow_kernel_compilation
 def test_cavity_rf_model_other_species(model, mass_ratio, charge_ratio):
     """Particles of another mass and charge than the protons of the reference
-    particle, at the same momenta, follow the orbit of their own species."""
+    particle, at the same momenta, follow the orbit of their own species. They
+    are slower than the waves, so the averaged map misses by more than its
+    truncation at c."""
     length, p0c = 5 * HALF_WAVE, 2e9
     species = dict(mass_ratio=[mass_ratio] * 3, charge_ratio=[charge_ratio] * 3)
     cavity = xt.Cavity(model=model, length=length, voltage=10e6 * length, frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=0., num_kicks=640)
+                       phase=1.2, counter_wave_amplitude=0.,
+                       num_kicks=640 if model == '_phase-resolved' else 0)
     particles = xt.Particles('proton', p0c=p0c, **LAUNCHES, **species)
     cavity.track(particles)
     truth = reference(cavity, 'proton', p0c, **species)
 
-    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8)}[model]
+    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
+                              '_phase-averaged': (1e-6, 1e-3, 5e-5)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -180,7 +197,8 @@ def test_cavity_rf_model_spin(model, amplitude):
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(200.**2 - 1)
     spin = dict(spin_x=[.6, 0., .8], spin_y=[0., .6, 0.], spin_z=[.8, .8, .6])
     cavity = xt.Cavity(model=model, length=length, voltage=20e6 * length, frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=amplitude, num_kicks=480)
+                       phase=1.2, counter_wave_amplitude=amplitude,
+                       num_kicks=480 if model == '_phase-resolved' else 0)
     line = xt.Line(elements={'rf': cavity})
     line.particle_ref = xt.Particles('electron', p0c=p0c)
     line.configure_spin(True)
@@ -191,7 +209,7 @@ def test_cavity_rf_model_spin(model, amplitude):
     turn = max(np.max(abs(truth.spin_x - spin['spin_x'])),
                np.max(abs(truth.spin_y - spin['spin_y'])))
     assert turn > 1e-8
-    tolerance = {'_phase-resolved': 3e-6}[model] * turn
+    tolerance = {'_phase-resolved': 3e-6, '_phase-averaged': 1e-2}[model] * turn
     xo.assert_allclose(particles.spin_x, truth.spin_x, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_y, truth.spin_y, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_z, truth.spin_z, rtol=0, atol=tolerance)
@@ -204,13 +222,16 @@ def test_cavity_rf_model_misalignment(model):
     length, shift = 5 * HALF_WAVE, 4e-4
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(40.**2 - 1)
     cavity = xt.Cavity(model=model, length=length, voltage=10e6 * length, frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=0., num_kicks=160, shift_x=shift)
+                       phase=1.2, counter_wave_amplitude=0., shift_x=shift,
+                       num_kicks=160 if model == '_phase-resolved' else 0)
     particles = xt.Particles('electron', p0c=p0c, **LAUNCHES)
     cavity.track(particles)
     truth = reference(cavity, 'electron', p0c, x=np.array(LAUNCHES['x']) - shift)
     truth.x += shift
 
-    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8)}[model]
+    s = 10e6 / (cavity.wave_number * p0c)
+    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
+                              '_phase-averaged': (5e-7, s**2 + 1e-5, 1e-5)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -229,12 +250,14 @@ def test_cavity_rf_model_misalignment(model):
 def test_cavity_rf_model_open_ends(model, amplitude):
     """With the faces off the field continues past the planes and the particle
     crosses them with its kinetic momentum continuous, which differs from the
-    hard-faced orbit. A travelling wave at c kicks little without its faces, so
-    the kick errors are relative to the faced kick."""
+    hard-faced orbit; the averaged map changes gauge there and undoes its
+    averaging's boundary term. A travelling wave at c kicks little without its
+    faces, so the kick errors are relative to the faced kick."""
     length = 5.3 * HALF_WAVE
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(400.**2 - 1)
     cavity = xt.Cavity(model=model, length=length, voltage=20e6 * length, frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=amplitude, num_kicks=170,
+                       phase=1.2, counter_wave_amplitude=amplitude,
+                       num_kicks=170 if model == '_phase-resolved' else 0,
                        _rf_edge_entry_active=0, _rf_edge_exit_active=0)
     particles = xt.Particles('electron', p0c=p0c, **LAUNCHES)
     cavity.track(particles)
@@ -242,7 +265,10 @@ def test_cavity_rf_model_open_ends(model, amplitude):
     faced = reference(cavity, 'electron', p0c, faces=True)
     assert np.max(abs(faced.px - truth.px)) > 1e-7
 
-    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8)}[model]
+    s = 20e6 / (cavity.wave_number * p0c)
+    averaged = (5e-7, s**2 + 1e-5, 1e-5) if amplitude == 0. else (1e-6, 3 * s, 2e-5)
+    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
+                              '_phase-averaged': averaged}[model]
     largest_kick = max(np.max(abs(faced.px - LAUNCHES['px'])),
                        np.max(abs(faced.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -258,17 +284,21 @@ def test_cavity_rf_model_open_ends(model, amplitude):
 @pytest.mark.parametrize('phase', [.6, -1.2])
 @allow_kernel_compilation
 def test_cavity_rf_model_large_energy_change(model, phase):
-    """Electrons at gamma 5 changing their energy by up to 10 %."""
+    """Electrons at gamma 5 changing their energy by up to 10 %: the averaged map
+    reads its radial kicks at each step's mean energy, which read at one end
+    would miss by (dE/E per step) / 2, a few 1e-3 here."""
     length = 6.4 * HALF_WAVE
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(5.**2 - 1)
     voltage = .5 * xt.ELECTRON_MASS_EV
     cavity = xt.Cavity(model=model, length=length, voltage=voltage, frequency=FREQUENCY,
-                       phase=phase, counter_wave_amplitude=0., num_kicks=205)
+                       phase=phase, counter_wave_amplitude=0.,
+                       num_kicks=205 if model == '_phase-resolved' else 0)
     particles = xt.Particles('electron', p0c=p0c, **LAUNCHES)
     cavity.track(particles)
     truth = reference(cavity, 'electron', p0c)
 
-    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8)}[model]
+    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
+                              '_phase-averaged': (1e-6, 1e-3, 1e-4)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)

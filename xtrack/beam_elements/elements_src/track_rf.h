@@ -12,6 +12,7 @@
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_edge.h"
 #include "xtrack/beam_elements/elements_src/track_rf_phase_resolved.h"
+#include "xtrack/beam_elements/elements_src/track_rf_phase_averaged.h"
 
 #ifndef VSWAP
     #define VSWAP(a, b) { double tmp = a; a = b; b = tmp; }
@@ -33,7 +34,7 @@ typedef struct {
 
 // Cells of an RF model without `num_kicks`, per half wavelength of the RF
 // or of the cells if shorter, as measured on smooth envelopes: phase-resolved 16,
-// at least 64.
+// at least 64; phase-averaged 2, or 1 below half of one.
 GPUFUN
 int64_t track_rf_model_cells(const RFSettings* el, double frequency, double inverse_beta_z) {
     if (el->num_kicks > 0) return el->num_kicks;
@@ -41,6 +42,8 @@ int64_t track_rf_model_cells(const RFSettings* el, double frequency, double inve
     double half_waves = fmax(half_wave > 0. ? el->length / half_wave : 0., (double)el->n_cells);
     if (half_wave > 0.)
         half_waves = fmax(half_waves, el->length / half_wave * (inverse_beta_z - 1.));
+    if (el->model == RF_MODEL_PHASE_AVERAGED)
+        return half_waves > .5 ? (int64_t)ceil(2. * half_waves) : 1;
     return (int64_t)fmax(64., ceil(16. * half_waves));
 }
 
@@ -178,30 +181,42 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part) {
     }
 
     const RFEffects* turn = effects.spin ? &effects : NULL;
-    // A hard face is the flow of its generator; at an open plane the field
-    // continues and the kinetic momentum with it.
-    if (status == RF_MODEL_OK) {
-        if (reverse ? exit_face : entry_face)
+    const int first_face = reverse ? exit_face : entry_face;
+    const int last_face = reverse ? entry_face : exit_face;
+
+    if (status == RF_MODEL_OK && el->model == RF_MODEL_PHASE_AVERAGED) {
+        // The averaged map's generators move the transverse coordinates together,
+        // so none can be frozen.
+        if (source.freeze_x || source.freeze_px || source.freeze_y || source.freeze_py)
+            status = RF_MODEL_ARGUMENT;
+        else
+            status = track_rf_phase_averaged_body(q, z_start, z_end, cells, el->integrator,
+                                                  reverse, first_face, last_face, Q,
+                                                  &source, turn);
+        z = z_end;
+    }
+    else if (status == RF_MODEL_OK) {
+        // A hard face is the flow of its generator; at an open plane the field
+        // continues and the kinetic momentum with it.
+        if (first_face)
             status = track_rf_edge_hard(q, &source, Q, z, direction, direction, turn);
         else
             track_rf_edge_open(q, &source, Q, z, 1);
+        if (status == RF_MODEL_OK)
+            status = track_rf_phase_resolved_body(q, &z, (z_end - z_start) / cells, cells,
+                                                  el->integrator, Q, &source,
+                                                  turn);
+        // The last plane at the interval's end, not at the summed steps, which
+        // can stop a few ulps short.
+        if (status == RF_MODEL_OK) {
+            z = z_end;
+            if (last_face)
+                status = track_rf_edge_hard(q, &source, Q, z, -direction, direction, turn);
+            else
+                track_rf_edge_open(q, &source, Q, z, 0);
+        }
     }
-
-    if (status == RF_MODEL_OK) {
-        status = track_rf_phase_resolved_body(q, &z, (z_end - z_start) / cells, cells,
-                                              el->integrator, Q, &source, turn);
-    }
-
-    // The last plane at the interval's end, not at the summed steps, which can
-    // stop a few ulps short.
     xt_float_or_tpsa result[6];
-    if (status == RF_MODEL_OK) {
-        z = z_end;
-        if (reverse ? entry_face : exit_face)
-            status = track_rf_edge_hard(q, &source, Q, z, -direction, direction, turn);
-        else
-            track_rf_edge_open(q, &source, Q, z, 0);
-    }
     if (status == RF_MODEL_OK) {
         const xt_float_or_tpsa square = (q[5] - 1.) * (q[5] + 1.) - q[3] * q[3] - q[4] * q[4];
         if (!(xt_float_or_tpsa_const_part(q[5]) > 1.)
