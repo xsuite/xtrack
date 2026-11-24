@@ -10,7 +10,7 @@ import xtrack as xt
 
 FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
-MODELS = ('_phase-resolved', '_phase-averaged')
+MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial')
 
 
 @pytest.mark.parametrize('model', MODELS)
@@ -81,7 +81,8 @@ def test_cavity_rf_model_thick_slices(num_slices, faces, model):
                            rtol=0, atol=1e-14)
 
 
-@pytest.mark.parametrize('model, rtol', [('_phase-averaged', 5e-4)])
+@pytest.mark.parametrize('model, rtol', [('_phase-averaged', 5e-4),
+                                         ('_phase-resolved-paraxial', 5e-5)])
 @pytest.mark.parametrize('counter_wave_amplitude', [0., 1.], ids=['travelling', 'standing'])
 def test_cavity_rf_model_kinetic_coordinates_between_slices(counter_wave_amplitude, model,
                                                             rtol):

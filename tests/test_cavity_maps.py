@@ -11,8 +11,8 @@ import xtrack as xt
 
 FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
-MODELS = ('_phase-resolved', '_phase-averaged')
-REDUCED_MODELS = ('_phase-averaged',)
+MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial')
+REDUCED_MODELS = ('_phase-averaged', '_phase-resolved-paraxial')
 
 
 @pytest.mark.parametrize('model', MODELS)
@@ -28,6 +28,9 @@ def test_cavity_rf_model_stopped_particle_lost(model):
     ('_phase-resolved', 'electron', 400., 5., 5e6, 1.),
     ('_phase-averaged', 'electron', 400., 5., 5e6, 1.),
     ('_phase-averaged', 'electron', 400., .2, 5e6, 1.),
+    ('_phase-resolved-paraxial', 'electron', 400., 5., 5e6, 1.),
+    ('_phase-resolved-paraxial', 'electron', 400., 5., 5e6, 0.),
+    ('_phase-resolved-paraxial', 'electron', 5.9095, 2., 1.842e6, 1.),
 ])
 def test_cavity_rf_model_default_mesh_accuracy(model, species, gamma, half_waves,
                                                voltage, amplitude):
@@ -188,7 +191,7 @@ def test_cavity_rf_model_harmonic(model):
 
 @pytest.mark.parametrize('model', REDUCED_MODELS)
 def test_cavity_rf_model_frozen_coordinate_kills(model):
-    """The averaged map's generators move the transverse coordinates together: a
+    """The reduced maps' generators move the transverse coordinates together: a
     line analysis that freezes one kills the particle."""
     cavity = xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
                        phase=1.2)
@@ -199,3 +202,19 @@ def test_cavity_rf_model_frozen_coordinate_kills(model):
     particles = xt.Particles('proton', p0c=1e9, x=1e-3)
     line.track(particles)
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
+
+
+
+def test_cavity_paraxial_cache_per_species():
+    """The paraxial steps are prepared once per call for the particles' field:
+    in one bunch, a species of twice the charge tracks as it does alone."""
+    cavity = xt.Cavity(model='_phase-resolved-paraxial', length=5 * HALF_WAVE, voltage=5e6,
+                       frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.)
+    launch = dict(p0c=2e9, x=[1e-3, 1e-3], px=[1e-4, 1e-4])
+    bunch = xt.Particles('proton', charge_ratio=[1., 2.], mass_ratio=[1., 1.], **launch)
+    cavity.track(bunch)
+    for i, charge_ratio in enumerate((1., 2.)):
+        alone = xt.Particles('proton', charge_ratio=charge_ratio, mass_ratio=1., **launch)
+        cavity.track(alone)
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+            assert getattr(bunch, name)[i] == getattr(alone, name)[0], name

@@ -12,7 +12,7 @@ from scipy.constants import c as clight
 test_data_folder = pathlib.Path(
     __file__).parent.joinpath('../test_data').absolute()
 
-@pytest.mark.parametrize('model', ['_phase-resolved', '_phase-averaged'])
+@pytest.mark.parametrize('model', ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial'])
 def test_cavity_rf_model_absolute_time_clock(model):
     cavity = xt.Cavity(model=model, length=1., frequency=1.3e9, voltage=0.,
                        absolute_time=True, counter_wave_amplitude=0., num_kicks=16)

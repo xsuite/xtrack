@@ -22,7 +22,7 @@ FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
 LAUNCHES = dict(x=[1e-3, -2e-3, 5e-4], px=[1e-4, -2e-4, 0.], y=[-1.5e-3, 1e-3, 0.],
                 py=[5e-5, 1e-4, 0.], zeta=[1e-3, -2e-3, 0.], delta=[1e-3, -1e-3, 0.])
-MODELS = ('_phase-resolved', '_phase-averaged')
+MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial')
 _REFERENCE_EXITS = {}
 
 
@@ -78,14 +78,16 @@ def test_cavity_rf_model_orbit(test_context, model, gamma, gradient, half_waves,
     particles.move(_context=xo.ContextCpu())
     truth = reference(cavity, 'electron', p0c)
 
-    # The averaged map truncates at second order in the RF strength s; a counter
-    # wave's beat leaves up to s / 5 over whole cells and 3 s ending mid-cell.
+    # The reduced maps truncate at second order in the RF strength s; the
+    # averaged map's counter wave beat leaves up to s / 5 over whole cells and
+    # 3 s ending mid-cell.
     s = gradient / (cavity.wave_number * p0c)
     averaged = ((5e-7, s**2 + 1e-5, 1e-5) if amplitude == 0.
                 else (1e-6, s / 5 + 1e-5, 1e-5) if half_waves == int(half_waves)
                 else (1e-6, 3 * s, 2e-5))
     position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
-                              '_phase-averaged': averaged}[model]
+                              '_phase-averaged': averaged,
+                              '_phase-resolved-paraxial': (2e-7, 2 * s**2 + 1e-4, 5e-6)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -102,7 +104,7 @@ def test_cavity_rf_model_orbit(test_context, model, gamma, gradient, half_waves,
 @allow_kernel_compilation
 def test_cavity_rf_model_slow_protons(model, gamma):
     """Cells of length beta lambda / 2 at the protons' speed: the waves are slower
-    than light, and the averaged map drops the force's cubic term in the offset."""
+    than light, and the reduced maps drop the force's cubic term in the offset."""
     beta = np.sqrt(1 - 1 / gamma**2)
     length = 5 * beta * HALF_WAVE
     p0c = xt.PROTON_MASS_EV * np.sqrt(gamma**2 - 1)
@@ -115,7 +117,8 @@ def test_cavity_rf_model_slow_protons(model, gamma):
     truth = reference(cavity, 'proton', p0c)
 
     position, kick, energy = {'_phase-resolved': (5e-12, 1e-8, 5e-10),
-                              '_phase-averaged': (2e-6, 3e-3, 1e-5)}[model]
+                              '_phase-averaged': (2e-6, 3e-3, 1e-5),
+                              '_phase-resolved-paraxial': (1e-8, 3e-3, 5e-6)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -145,7 +148,8 @@ def test_cavity_rf_model_charge(model, species):
 
     s = abs(particles.q0) * 10e6 / (cavity.wave_number * p0c)
     position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
-                              '_phase-averaged': (1e-6, s / 5 + 1e-5, 1e-5)}[model]
+                              '_phase-averaged': (1e-6, s / 5 + 1e-5, 1e-5),
+                              '_phase-resolved-paraxial': (2e-7, 2 * s**2 + 1e-4, 5e-6)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -164,7 +168,7 @@ def test_cavity_rf_model_charge(model, species):
 def test_cavity_rf_model_other_species(model, mass_ratio, charge_ratio):
     """Particles of another mass and charge than the protons of the reference
     particle, at the same momenta, follow the orbit of their own species. They
-    are slower than the waves, so the averaged map misses by more than its
+    are slower than the waves, so the reduced maps miss by more than their
     truncation at c."""
     length, p0c = 5 * HALF_WAVE, 2e9
     species = dict(mass_ratio=[mass_ratio] * 3, charge_ratio=[charge_ratio] * 3)
@@ -176,7 +180,8 @@ def test_cavity_rf_model_other_species(model, mass_ratio, charge_ratio):
     truth = reference(cavity, 'proton', p0c, **species)
 
     position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
-                              '_phase-averaged': (1e-6, 1e-3, 5e-5)}[model]
+                              '_phase-averaged': (1e-6, 1e-3, 5e-5),
+                              '_phase-resolved-paraxial': (1e-6, 1e-3, 5e-5)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -209,7 +214,8 @@ def test_cavity_rf_model_spin(model, amplitude):
     turn = max(np.max(abs(truth.spin_x - spin['spin_x'])),
                np.max(abs(truth.spin_y - spin['spin_y'])))
     assert turn > 1e-8
-    tolerance = {'_phase-resolved': 3e-6, '_phase-averaged': 1e-2}[model] * turn
+    tolerance = {'_phase-resolved': 3e-6, '_phase-averaged': 1e-2,
+                 '_phase-resolved-paraxial': 3e-3}[model] * turn
     xo.assert_allclose(particles.spin_x, truth.spin_x, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_y, truth.spin_y, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_z, truth.spin_z, rtol=0, atol=tolerance)
@@ -231,7 +237,8 @@ def test_cavity_rf_model_misalignment(model):
 
     s = 10e6 / (cavity.wave_number * p0c)
     position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
-                              '_phase-averaged': (5e-7, s**2 + 1e-5, 1e-5)}[model]
+                              '_phase-averaged': (5e-7, s**2 + 1e-5, 1e-5),
+                              '_phase-resolved-paraxial': (2e-7, 2 * s**2 + 1e-4, 5e-6)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -250,9 +257,9 @@ def test_cavity_rf_model_misalignment(model):
 def test_cavity_rf_model_open_ends(model, amplitude):
     """With the faces off the field continues past the planes and the particle
     crosses them with its kinetic momentum continuous, which differs from the
-    hard-faced orbit; the averaged map changes gauge there and undoes its
-    averaging's boundary term. A travelling wave at c kicks little without its
-    faces, so the kick errors are relative to the faced kick."""
+    hard-faced orbit; the reduced maps change gauge there, and the averaged one
+    undoes its averaging's boundary term. A travelling wave at c kicks little
+    without its faces, so the kick errors are relative to the faced kick."""
     length = 5.3 * HALF_WAVE
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(400.**2 - 1)
     cavity = xt.Cavity(model=model, length=length, voltage=20e6 * length, frequency=FREQUENCY,
@@ -268,7 +275,8 @@ def test_cavity_rf_model_open_ends(model, amplitude):
     s = 20e6 / (cavity.wave_number * p0c)
     averaged = (5e-7, s**2 + 1e-5, 1e-5) if amplitude == 0. else (1e-6, 3 * s, 2e-5)
     position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
-                              '_phase-averaged': averaged}[model]
+                              '_phase-averaged': averaged,
+                              '_phase-resolved-paraxial': (2e-7, 2 * s**2 + 1e-4, 5e-6)}[model]
     largest_kick = max(np.max(abs(faced.px - LAUNCHES['px'])),
                        np.max(abs(faced.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)
@@ -284,8 +292,8 @@ def test_cavity_rf_model_open_ends(model, amplitude):
 @pytest.mark.parametrize('phase', [.6, -1.2])
 @allow_kernel_compilation
 def test_cavity_rf_model_large_energy_change(model, phase):
-    """Electrons at gamma 5 changing their energy by up to 10 %: the averaged map
-    reads its radial kicks at each step's mean energy, which read at one end
+    """Electrons at gamma 5 changing their energy by up to 10 %: the reduced maps
+    read their radial kicks at each step's mean energy, which read at one end
     would miss by (dE/E per step) / 2, a few 1e-3 here."""
     length = 6.4 * HALF_WAVE
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(5.**2 - 1)
@@ -298,7 +306,8 @@ def test_cavity_rf_model_large_energy_change(model, phase):
     truth = reference(cavity, 'electron', p0c)
 
     position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
-                              '_phase-averaged': (1e-6, 1e-3, 1e-4)}[model]
+                              '_phase-averaged': (1e-6, 1e-3, 1e-4),
+                              '_phase-resolved-paraxial': (1e-6, 1e-3, 1e-4)}[model]
     largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
                        np.max(abs(truth.py - LAUNCHES['py'])))
     assert np.all(particles.state == 1)

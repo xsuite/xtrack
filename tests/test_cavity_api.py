@@ -11,8 +11,8 @@ import xtrack as xt
 
 FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
-MODELS = ('_phase-resolved', '_phase-averaged')
-REDUCED_MODELS = ('_phase-averaged',)
+MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial')
+REDUCED_MODELS = ('_phase-averaged', '_phase-resolved-paraxial')
 
 
 @pytest.mark.parametrize('model', MODELS)
