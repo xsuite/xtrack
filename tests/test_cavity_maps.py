@@ -11,7 +11,8 @@ import xtrack as xt
 
 FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
-MODELS = ('_phase-resolved',)
+MODELS = ('_phase-resolved', '_phase-averaged')
+REDUCED_MODELS = ('_phase-averaged',)
 
 
 @pytest.mark.parametrize('model', MODELS)
@@ -25,6 +26,8 @@ def test_cavity_rf_model_stopped_particle_lost(model):
 
 @pytest.mark.parametrize('model, species, gamma, half_waves, voltage, amplitude', [
     ('_phase-resolved', 'electron', 400., 5., 5e6, 1.),
+    ('_phase-averaged', 'electron', 400., 5., 5e6, 1.),
+    ('_phase-averaged', 'electron', 400., .2, 5e6, 1.),
 ])
 def test_cavity_rf_model_default_mesh_accuracy(model, species, gamma, half_waves,
                                                voltage, amplitude):
@@ -181,3 +184,18 @@ def test_cavity_rf_model_harmonic(model):
         exits.append(particles)
     for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
         xo.assert_allclose(getattr(exits[0], name), getattr(exits[1], name), rtol=0, atol=1e-13)
+
+
+@pytest.mark.parametrize('model', REDUCED_MODELS)
+def test_cavity_rf_model_frozen_coordinate_kills(model):
+    """The averaged map's generators move the transverse coordinates together: a
+    line analysis that freezes one kills the particle."""
+    cavity = xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
+                       phase=1.2)
+    line = xt.Line(elements={'rf': cavity})
+    line.particle_ref = xt.Particles('proton', p0c=1e9)
+    line.build_tracker()
+    line.freeze_vars(['x'])
+    particles = xt.Particles('proton', p0c=1e9, x=1e-3)
+    line.track(particles)
+    assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED

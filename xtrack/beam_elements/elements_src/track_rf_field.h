@@ -34,11 +34,13 @@ enum RFStatus {
 enum RFModel {
     // A thin slice of an RF model, which has none: its particles are lost.
     RF_MODEL_THIN_SLICE = -10,
-    RF_MODEL_PHASE_RESOLVED = 10
+    RF_MODEL_PHASE_RESOLVED = 10,
+    RF_MODEL_PHASE_AVERAGED = 11
 };
 
 // Integrators, as indexed in beam_elements/_common.py.
 #define RF_INTEGRATOR_YOSHIDA6 2
+#define RF_INTEGRATOR_YOSHIDA4 4
 #define RF_INTEGRATOR_YOSHIDA8 5
 
 // The radial series keep E_z to r^radial_order: M = radial_order / 2 terms in
@@ -331,6 +333,52 @@ void track_rf_spin_rotate(double spin[3], double ax, double ay, double az) {
                              n[0] * spin[1] - n[1] * spin[0]};
     for (int i = 0; i < 3; ++i)
         spin[i] = spin[i] * c + cross[i] * s + n[i] * dot * (1. - c);
+}
+
+// The Thomas-BMT rotations of the compact factors of the reduced models, from
+// the constant parts of their kicks. A transverse kick (dpx, dpy) at energy E:
+// kind 0 an edge (radial electric field), kind 1 the ponderomotive kick.
+GPUFUN
+void track_rf_spin_kick(const RFEffects* effects, double dpx, double dpy, double energy,
+                        int kind) {
+    if (!effects || !effects->spin) return;
+    const double a = effects->anomaly, gamma = energy, beta = sqrt(1. - 1. / (gamma * gamma));
+    const double p = beta * gamma;
+    double factor;
+    if (kind == 1) {
+        const double radial =
+            ((a + 1. / gamma) + beta * (a + 1. / (gamma + 1.))) / (1. + beta);
+        factor = beta * gamma * (radial - 2. * (a + 1. / (gamma + 1.))) + 2.;
+    }
+    else
+        factor = gamma * beta * beta * (a + 1. / (gamma + 1.));
+    track_rf_spin_rotate(effects->spin, -factor * dpy / p, factor * dpx / p, 0.);
+}
+
+// Rotation from the longitudinal field of an energy kick d_energy, at
+// its mean energy, added to the transverse-field rotation vector.
+GPUFUN
+void track_rf_spin_energy(const RFEffects* effects, double px, double py, double energy,
+                          double d_energy, double ax, double ay, double az) {
+    if (!effects || !effects->spin) return;
+    const double E = energy + .5 * d_energy;
+    const double pz = sqrt(E * E - 1. - px * px - py * py);
+    const double factor = (effects->anomaly + 1. / (E + 1.)) * d_energy / (pz / E);
+    track_rf_spin_rotate(effects->spin, ax + factor * py / E, ay - factor * px / E, az);
+}
+
+// Precession in the forward wave's radial and longitudinal fields at their
+// common midpoint. Add their BMT rotation vectors before exponentiating.
+GPUFUN
+void track_rf_spin_carrier(const RFEffects* effects, double strength, double nu,
+                           double energy, double x, double y, double px, double py,
+                           double d_energy) {
+    if (!effects || !effects->spin) return;
+    const double E = energy + .5 * d_energy;
+    const double a = effects->anomaly, beta = sqrt(1. - 1. / (E * E));
+    const double factor = strength / (2. * beta)
+                          * ((a + 1. / E) - nu * beta * (a + 1. / (E + 1.)));
+    track_rf_spin_energy(effects, px, py, energy, d_energy, -factor * y, factor * x, 0.);
 }
 
 #ifndef XTRACK_TPSA_TRACK

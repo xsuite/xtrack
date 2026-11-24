@@ -272,7 +272,7 @@ TPSA_RF_CASES = [
                       phase=1.2, n_cells=5, counter_wave_amplitude=ratio,
                       _rf_edge_entry_active=faces, _rf_edge_exit_active=faces),
                  id=f'Cavity-{model}-{wave}-{edge}')
-    for model in ['_phase-resolved']
+    for model in ['_phase-resolved', '_phase-averaged']
     for ratio, wave in [(0., 'travelling'), (1., 'standing')]
     for faces, edge in [(1, 'hard'), (0, 'open')]]
 

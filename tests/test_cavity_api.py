@@ -11,7 +11,8 @@ import xtrack as xt
 
 FREQUENCY = 1.3e9
 HALF_WAVE = clight / FREQUENCY / 2
-MODELS = ('_phase-resolved',)
+MODELS = ('_phase-resolved', '_phase-averaged')
+REDUCED_MODELS = ('_phase-averaged',)
 
 
 @pytest.mark.parametrize('model', MODELS)
@@ -56,6 +57,18 @@ def test_cavity_rf_model_setters():
     particles = xt.Particles('proton', p0c=1e9, x=1e-3)
     cavity.track(particles)
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
+
+
+@pytest.mark.parametrize('model', REDUCED_MODELS)
+def test_cavity_rf_model_radial_order_refused(model):
+    """The other models keep their own radial order."""
+    settings = dict(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2)
+    with pytest.raises(ValueError, match='radial_order applies to "_phase-resolved" only'):
+        xt.Cavity(model=model, radial_order=4, **settings)
+    cavity = xt.Cavity(model='_phase-resolved', radial_order=4, **settings)
+    with pytest.raises(ValueError, match='radial_order applies to "_phase-resolved" only'):
+        cavity.model = model
+    assert cavity.model == '_phase-resolved'
 
 
 def test_cavity_rf_model_cells():
