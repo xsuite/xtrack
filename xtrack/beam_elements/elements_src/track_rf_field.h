@@ -35,7 +35,8 @@ enum RFModel {
     // A thin slice of an RF model, which has none: its particles are lost.
     RF_MODEL_THIN_SLICE = -10,
     RF_MODEL_PHASE_RESOLVED = 10,
-    RF_MODEL_PHASE_AVERAGED = 11
+    RF_MODEL_PHASE_AVERAGED = 11,
+    RF_MODEL_PARAXIAL = 12
 };
 
 // Integrators, as indexed in beam_elements/_common.py.

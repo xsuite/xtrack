@@ -13,6 +13,7 @@
 #include "xtrack/beam_elements/elements_src/track_rf_edge.h"
 #include "xtrack/beam_elements/elements_src/track_rf_phase_resolved.h"
 #include "xtrack/beam_elements/elements_src/track_rf_phase_averaged.h"
+#include "xtrack/beam_elements/elements_src/track_rf_paraxial.h"
 
 #ifndef VSWAP
     #define VSWAP(a, b) { double tmp = a; a = b; b = tmp; }
@@ -34,16 +35,24 @@ typedef struct {
 
 // Cells of an RF model without `num_kicks`, per half wavelength of the RF
 // or of the cells if shorter, as measured on smooth envelopes: phase-resolved 16,
-// at least 64; phase-averaged 2, or 1 below half of one.
+// at least 64; phase-averaged 2, or 1 below half of one; paraxial 2, or 4 with a
+// counter wave, at least 8 and one per 2 % of V/E, as its kick error is about
+// (dE/E per step)^2.
 GPUFUN
-int64_t track_rf_model_cells(const RFSettings* el, double frequency, double inverse_beta_z) {
+int64_t track_rf_model_cells(const RFSettings* el, double frequency,
+                             double voltage_over_energy, double inverse_beta_z) {
     if (el->num_kicks > 0) return el->num_kicks;
     const double half_wave = frequency > 0. ? .5 * C_LIGHT / frequency : 0.;
     double half_waves = fmax(half_wave > 0. ? el->length / half_wave : 0., (double)el->n_cells);
     if (half_wave > 0.)
         half_waves = fmax(half_waves, el->length / half_wave * (inverse_beta_z - 1.));
-    if (el->model == RF_MODEL_PHASE_AVERAGED)
-        return half_waves > .5 ? (int64_t)ceil(2. * half_waves) : 1;
+    if (el->model == RF_MODEL_PHASE_AVERAGED || el->model == RF_MODEL_PARAXIAL) {
+        const double per_half =
+            el->model == RF_MODEL_PARAXIAL && el->counter_wave_amplitude > 0. ? 4. : 2.;
+        const int64_t cells = half_waves > .5 ? (int64_t)ceil(per_half * half_waves) : 1;
+        if (el->model == RF_MODEL_PHASE_AVERAGED) return cells;
+        return (int64_t)fmax(fmax((double)cells, 8.), ceil(voltage_over_energy / .02));
+    }
     return (int64_t)fmax(64., ceil(16. * half_waves));
 }
 
@@ -52,7 +61,8 @@ int64_t track_rf_model_cells(const RFSettings* el, double frequency, double inve
 // ends only. The coordinates are written once, at the end; a particle the field
 // stops is lost, and one the model cannot track is killed.
 GPUFUN
-void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part) {
+void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
+                                    RFMagnusCache* cache) {
     int status = RF_MODEL_OK;
     const double mass0 = LocalParticle_get_mass0(part);
     const double q0 = LocalParticle_get_q0(part);
@@ -61,7 +71,8 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part) {
     // Momenta and energy are in the particle's own m c and m c^2. Xtrack scales
     // another species' momenta by its mass ratio, so p0 is kappa of them whatever
     // the species, and its charge over its mass is the reference's times chi.
-    const double kappa = LocalParticle_get_p0c(part) / mass0;
+    const double p0c = LocalParticle_get_p0c(part);
+    const double kappa = p0c / mass0;
     const double Q = q0 * chi;
     const double charge_ratio = LocalParticle_get_charge_ratio(part);
     const double mass_ratio = chi != 0. ? charge_ratio / chi : -1.;
@@ -103,6 +114,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part) {
     const double direction = reverse ? -1. : 1.;
     // A slice's share of the cells and its interval from the parent's entry, to
     // the rounding of weights and offsets.
+    const double voltage_over_energy = fabs(q0 * el->voltage) / sqrt(mass0 * mass0 + p0c * p0c);
     int64_t cells = 1;
     if (status == RF_MODEL_OK) {
         double inverse_beta_z = 1. / beta0;
@@ -114,7 +126,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part) {
                 inverse_beta_z = fmax(inverse_beta_z, slow / sqrt((slow - 1.) * (slow + 1.)));
         }
         cells = (int64_t)fmax(1., ceil(el->weight * (double)track_rf_model_cells(
-            el, frequency, inverse_beta_z) - 1e-9));
+            el, frequency, voltage_over_energy, inverse_beta_z) - 1e-9));
     }
     const double start = el->slice_offset, end = el->slice_offset + el->weight * el->length;
     const int entry_face = el->edge_entry_active && start <= 1e-9 * el->length;
@@ -184,15 +196,20 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part) {
     const int first_face = reverse ? exit_face : entry_face;
     const int last_face = reverse ? entry_face : exit_face;
 
-    if (status == RF_MODEL_OK && el->model == RF_MODEL_PHASE_AVERAGED) {
-        // The averaged map's generators move the transverse coordinates together,
+    if (status == RF_MODEL_OK
+        && (el->model == RF_MODEL_PHASE_AVERAGED || el->model == RF_MODEL_PARAXIAL)) {
+        // The reduced maps' generators move the transverse coordinates together,
         // so none can be frozen.
         if (source.freeze_x || source.freeze_px || source.freeze_y || source.freeze_py)
             status = RF_MODEL_ARGUMENT;
+        else if (el->model == RF_MODEL_PHASE_AVERAGED)
+            status = track_rf_phase_averaged_body(
+                q, z_start, z_end, cells, el->integrator, reverse, first_face, last_face,
+                Q, &source, turn);
         else
-            status = track_rf_phase_averaged_body(q, z_start, z_end, cells, el->integrator,
-                                                  reverse, first_face, last_face, Q,
-                                                  &source, turn);
+            status = track_rf_paraxial_body(q, z_start, z_end, cells, el->integrator, reverse,
+                                            first_face, last_face, Q, &source, turn,
+                                            cache);
         z = z_end;
     }
     else if (status == RF_MODEL_OK) {
@@ -545,9 +562,13 @@ void track_rf_particles(
         rf.num_kicks = num_kicks;
         rf.model = model;
         rf.integrator = integrator;
+        // One cache of the paraxial steps per call and thread.
+        RFMagnusCache cache;
+        track_rf_magnus_cache_init(&cache);
         START_PER_PARTICLE_BLOCK(part0, part);
-            track_rf_model_single_particle(&rf, part);
+            track_rf_model_single_particle(&rf, part, &cache);
         END_PER_PARTICLE_BLOCK;
+        track_rf_magnus_cache_free(&cache);
         return;
     }
 

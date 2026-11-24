@@ -23,9 +23,10 @@ from ._common import (
 # The RF models are experimental, hence the underscores.
 _PHASE_RESOLVED = 10
 _PHASE_AVERAGED = 11
-_RF_FIELD_MODELS = (_PHASE_RESOLVED, _PHASE_AVERAGED)
+_PARAXIAL = 12
+_RF_FIELD_MODELS = (_PHASE_RESOLVED, _PHASE_AVERAGED, _PARAXIAL)
 _CAVITY_MODELS = {**_INDEX_TO_MODEL_RF, _PHASE_RESOLVED: '_phase-resolved',
-                  _PHASE_AVERAGED: '_phase-averaged'}
+                  _PHASE_AVERAGED: '_phase-averaged', _PARAXIAL: '_phase-resolved-paraxial'}
 _CAVITY_MODEL_IDS = {name: index for index, name in _CAVITY_MODELS.items()}
 _RADIAL_ORDER = 6
 _RADIAL_ORDERS = (2, 4, 6, 8)
@@ -83,7 +84,8 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         "rot-kick-rot-low-order" and "rot-kick-rot-high-order", apply the RF energy
         kick between drifts. The RF models (experimental) track the particle's
         motion in the cavity's field, ends included: "_phase-resolved" integrates it
-        in full; "_phase-averaged" averages it over the RF phase, as Sagan's map.
+        in full; "_phase-averaged" averages it over the RF phase, as Sagan's map;
+        "_phase-resolved-paraxial" keeps it to quadratic order in the offset.
     integrator : str
         Integrator used for the element. Available integrators are: "adaptive",
         "teapot", "yoshida-4", "yoshida-6", "yoshida-8", "uniform". Default is
