@@ -193,8 +193,9 @@ def test_cavity_rf_model_other_species(model, mass_ratio, charge_ratio):
     xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=energy * 10e6 * length)
 
 
-@pytest.mark.parametrize('model', MODELS)
-@pytest.mark.parametrize('amplitude', [0., 1.], ids=['travelling', 'standing'])
+@pytest.mark.parametrize('model, amplitude', [
+    *((model, amplitude) for model in MODELS for amplitude in (0., 1.)),
+    ('_phase-resolved-frozen', 0.)])
 def test_cavity_rf_model_spin(model, amplitude):
     """Electrons at gamma 200 with their own anomaly, the spin against the
     reference's Thomas-BMT spin as a fraction of its turn."""
@@ -215,7 +216,7 @@ def test_cavity_rf_model_spin(model, amplitude):
                np.max(abs(truth.spin_y - spin['spin_y'])))
     assert turn > 1e-8
     tolerance = {'_phase-resolved': 3e-6, '_phase-averaged': 1e-2,
-                 '_phase-resolved-paraxial': 3e-3}[model] * turn
+                 '_phase-resolved-paraxial': 3e-3, '_phase-resolved-frozen': 1e-2}[model] * turn
     xo.assert_allclose(particles.spin_x, truth.spin_x, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_y, truth.spin_y, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_z, truth.spin_z, rtol=0, atol=tolerance)
@@ -402,3 +403,118 @@ def test_cavity_phase_resolved_hard_faces(species, gamma, gradient, amplitude, r
         floor = 1e-13 if name == 'delta' else 1e-15
         xo.assert_allclose(face, face_truth, rtol=0,
                            atol=1e-9 * np.max(abs(face_truth)) + floor)
+
+
+@for_all_test_contexts
+@pytest.mark.parametrize('species, gamma, voltage', [
+    ('proton', 1.2, 3e4), ('He4', 1.5, 3e4), ('electron', 3., 3e2), ('positron', 10., 3e3)])
+@allow_kernel_compilation
+def test_cavity_frozen_synchronous_wave(test_context, species, gamma, voltage):
+    """The frozen model's wave moves with the nominal particle: at a gain too
+    small to change its speed, it is a travelling wave whose cells keep it
+    synchronous with the reference. Its error is the frozen coefficients'
+    -delta and the offset's (k r / (beta gamma))^2 / 8."""
+    reference_particle = xt.Particles(species, gamma0=gamma)
+    p0c = reference_particle.p0c[0]
+    length = 5 * reference_particle.beta0[0] * HALF_WAVE
+    cavity = xt.Cavity(_context=test_context, model='_phase-resolved-frozen', length=length,
+                       voltage=voltage, frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.)
+    particles = xt.Particles(species, _context=test_context, p0c=p0c, **LAUNCHES)
+    cavity.track(particles)
+    particles.move(_context=xo.ContextCpu())
+    truth = reference(xt.Cavity(model='_phase-resolved', length=length, voltage=voltage,
+                                frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
+                                n_cells=5), species, p0c)
+
+    largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
+                       np.max(abs(truth.py - LAUNCHES['py'])))
+    gain = abs(reference_particle.q0) * voltage
+    assert np.all(particles.state == 1)
+    xo.assert_allclose(particles.x, truth.x, rtol=0, atol=3e-9)
+    xo.assert_allclose(particles.y, truth.y, rtol=0, atol=3e-9)
+    xo.assert_allclose(particles.zeta, truth.zeta, rtol=0, atol=3e-8)
+    xo.assert_allclose(particles.px, truth.px, rtol=0, atol=5e-3 * largest_kick)
+    xo.assert_allclose(particles.py, truth.py, rtol=0, atol=5e-3 * largest_kick)
+    xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=2e-4 * gain)
+
+
+@pytest.mark.parametrize('gamma', [4000., 40000.])
+@pytest.mark.parametrize('half_waves', [2, 15])
+@allow_kernel_compilation
+def test_cavity_frozen_ultrarelativistic(gamma, half_waves):
+    """Where the reference moves at c, the frozen wave is the Cavity's wave at
+    c."""
+    length = half_waves * HALF_WAVE
+    p0c = xt.ELECTRON_MASS_EV * np.sqrt(gamma**2 - 1)
+    settings = dict(length=length, voltage=20e6 * length, frequency=FREQUENCY, phase=1.2,
+                    counter_wave_amplitude=0.)
+    cavity = xt.Cavity(model='_phase-resolved-frozen', **settings)
+    particles = xt.Particles('electron', p0c=p0c, **LAUNCHES)
+    cavity.track(particles)
+    truth = reference(xt.Cavity(model='_phase-resolved', **settings), 'electron', p0c)
+
+    largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
+                       np.max(abs(truth.py - LAUNCHES['py'])))
+    xo.assert_allclose(particles.x, truth.x, rtol=0, atol=5e-8)
+    xo.assert_allclose(particles.y, truth.y, rtol=0, atol=5e-8)
+    xo.assert_allclose(particles.zeta, truth.zeta, rtol=0, atol=1e-10)
+    xo.assert_allclose(particles.px, truth.px, rtol=0, atol=1e-4 * largest_kick)
+    xo.assert_allclose(particles.py, truth.py, rtol=0, atol=1e-4 * largest_kick)
+    xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=1e-6 * 20e6 * length)
+
+
+@pytest.mark.parametrize('species, gamma, voltage', [('electron', 3., 3e3),
+                                                     ('proton', 1.2, 3e5)])
+@allow_kernel_compilation
+def test_cavity_frozen_outruns_a_constant_speed_wave(species, gamma, voltage):
+    """An accelerating reference outruns a wave of constant speed beta0 but not
+    the frozen wave: on axis the gains differ by a relative
+    cot(phase) k L dE / (6 m c^2 (beta0 gamma0)^3)."""
+    reference_particle = xt.Particles(species, gamma0=gamma)
+    p0c = reference_particle.p0c[0]
+    length = 5 * reference_particle.beta0[0] * HALF_WAVE
+    phase = 1.2
+    settings = dict(length=length, voltage=voltage, frequency=FREQUENCY, phase=phase,
+                    counter_wave_amplitude=0.)
+    cavity = xt.Cavity(model='_phase-resolved-frozen', integrator='uniform', num_kicks=200,
+                       **settings)
+    on_axis = dict(x=[0.], px=[0.], y=[0.], py=[0.], zeta=[0.], delta=[0.])
+    particles = xt.Particles(species, p0c=p0c, **on_axis)
+    cavity.track(particles)
+    truth = reference(xt.Cavity(model='_phase-resolved', n_cells=5, **settings), species, p0c,
+                      **on_axis)
+
+    gain = abs(reference_particle.q0) * voltage * np.sin(phase)
+    momentum = reference_particle.beta0[0] * reference_particle.gamma0[0]
+    outrun = (2 * np.pi * FREQUENCY / clight * length * gain
+              / (6 * reference_particle.mass0 * momentum**3 * np.tan(phase)))
+    xo.assert_allclose((particles.energy - truth.energy) / gain, outrun, rtol=1e-2, atol=0)
+
+
+@pytest.mark.parametrize('integrator, num_kicks', [('adaptive', 0), ('uniform', 3),
+                                                   ('uniform', 7), ('yoshida-4', 5)])
+@pytest.mark.parametrize('voltage', [3e7, -3e7], ids=['accelerating', 'decelerating'])
+def test_cavity_frozen_reference_keeps_its_phase(integrator, num_kicks, voltage):
+    """On the nominal programme the reference sees the wave's phase at every
+    kick, whatever the mesh: it gains V sin(phase) to round-off, and on the
+    default mesh it arrives within 1e-4 rad of the exact time,
+    zeta = -beta0 L ((p1 - p0) / (E1 - E0) - E0 / p0) in units of m and mc."""
+    reference_particle = xt.Particles('proton', gamma0=1.2)
+    length = 5 * reference_particle.beta0[0] * HALF_WAVE
+    phase = 1.1
+    cavity = xt.Cavity(model='_phase-resolved-frozen', length=length, voltage=voltage,
+                       frequency=FREQUENCY, phase=phase, counter_wave_amplitude=0.,
+                       integrator=integrator, num_kicks=num_kicks)
+    particles = reference_particle.copy()
+    cavity.track(particles)
+
+    gain = voltage * np.sin(phase)
+    xo.assert_allclose(particles.energy - reference_particle.energy0, gain, rtol=2e-13, atol=0)
+    if num_kicks == 0:
+        e0 = reference_particle.gamma0[0]
+        e1 = e0 + gain / reference_particle.mass0
+        p0, p1 = np.sqrt(e0**2 - 1), np.sqrt(e1**2 - 1)
+        beta0 = reference_particle.beta0[0]
+        zeta = -beta0 * length * ((p1 - p0) / (e1 - e0) - e0 / p0)
+        k = 2 * np.pi * FREQUENCY / clight
+        xo.assert_allclose(particles.zeta, zeta, rtol=0, atol=1e-4 * beta0 / k)

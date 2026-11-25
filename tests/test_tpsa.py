@@ -276,6 +276,17 @@ TPSA_RF_CASES = [
                   '_phase-resolved-paraxial']
     for ratio, wave in [(0., 'travelling'), (1., 'standing')]
     for faces, edge in [(1, 'hard'), (0, 'open')]]
+# The frozen model's nominal particle gains 2 % of its energy.
+TPSA_RF_CASES += [
+    pytest.param('Cavity', 1.2,
+                 dict(model='_phase-resolved-frozen',
+                      length=5 * np.sqrt(1 - 1 / 1.2**2) * clight / 1.3e9 / 2, voltage=3e7,
+                      frequency=1.3e9, phase=1.1, counter_wave_amplitude=0.,
+                      integrator=integrator, num_kicks=0 if integrator == 'adaptive' else 6,
+                      _rf_edge_entry_active=faces, _rf_edge_exit_active=faces),
+                 id=f'Cavity-frozen-{integrator}-{edge}')
+    for integrator in ['adaptive', 'yoshida-4']
+    for faces, edge in [(1, 'hard'), (0, 'open')]]
 
 
 @pytest.mark.parametrize('element_class, gamma, settings', TPSA_RF_CASES)

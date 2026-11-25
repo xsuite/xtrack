@@ -36,7 +36,8 @@ enum RFModel {
     RF_MODEL_THIN_SLICE = -10,
     RF_MODEL_PHASE_RESOLVED = 10,
     RF_MODEL_PHASE_AVERAGED = 11,
-    RF_MODEL_PARAXIAL = 12
+    RF_MODEL_PARAXIAL = 12,
+    RF_MODEL_FROZEN = 13
 };
 
 // Integrators, as indexed in beam_elements/_common.py.
