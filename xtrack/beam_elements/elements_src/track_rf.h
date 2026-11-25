@@ -15,6 +15,7 @@
 #include "xtrack/beam_elements/elements_src/track_rf_phase_resolved.h"
 #include "xtrack/beam_elements/elements_src/track_rf_phase_averaged.h"
 #include "xtrack/beam_elements/elements_src/track_rf_paraxial.h"
+#include "xtrack/beam_elements/elements_src/track_rf_frozen.h"
 
 #ifndef VSWAP
     #define VSWAP(a, b) { double tmp = a; a = b; b = tmp; }
@@ -38,11 +39,27 @@ typedef struct {
 // or of the cells if shorter, as measured on smooth envelopes: phase-resolved 16,
 // at least 64; phase-averaged 2, or 1 below half of one; paraxial 2, or 4 with a
 // counter wave, at least 8 and one per 2 % of V/E, as its kick error is about
-// (dE/E per step)^2.
+// (dE/E per step)^2. Frozen: its mesh error, (A/6 + A R/4 + R^2/8) / n^2 of the
+// kick and the energy change, at 1e-4, with the RF focusing's phase advance
+// squared A = k L V / p^3 and the momentum change R = V E / p^2 at the crest and
+// the nominal particle's slower end, from `nominal_gain` over the cavity.
 GPUFUN
 int64_t track_rf_model_cells(const RFSettings* el, double frequency,
-                             double voltage_over_energy, double inverse_beta_z) {
+                             double voltage_over_energy, double kappa, double nominal_gain,
+                             double inverse_beta_z) {
     if (el->num_kicks > 0) return el->num_kicks;
+    if (el->model == RF_MODEL_FROZEN) {
+        const double entry = sqrt(1. + kappa * kappa);
+        const double slow = fmin(entry, entry + nominal_gain);
+        const double p2 = (slow - 1.) * (slow + 1.);
+        if (!(p2 > 0.)) return 1;
+        const double crest = voltage_over_energy * entry;
+        const double advance =
+            2. * PI * frequency / C_LIGHT * el->length * crest / (p2 * sqrt(p2));
+        const double change = crest * slow / p2;
+        return (int64_t)fmax(1., ceil(sqrt((advance / 6. + advance * change / 4.
+                                            + change * change / 8.) / 1.e-4)));
+    }
     const double half_wave = frequency > 0. ? .5 * C_LIGHT / frequency : 0.;
     double half_waves = fmax(half_wave > 0. ? el->length / half_wave : 0., (double)el->n_cells);
     if (half_wave > 0.)
@@ -113,22 +130,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
 
     const int reverse = LocalParticle_check_track_flag(part, XS_FLAG_BACKTRACK);
     const double direction = reverse ? -1. : 1.;
-    // A slice's share of the cells and its interval from the parent's entry, to
-    // the rounding of weights and offsets.
-    const double voltage_over_energy = fabs(q0 * el->voltage) / sqrt(mass0 * mass0 + p0c * p0c);
-    int64_t cells = 1;
-    if (status == RF_MODEL_OK) {
-        double inverse_beta_z = 1. / beta0;
-        if (el->num_kicks == 0 && !XT_LP_IS_FROZEN(zeta)) {
-            const double slow = fmax(sqrt(1. + .95 * .95 * kappa * kappa)
-                                      - fabs(Q * el->voltage / mass0),
-                                      sqrt(1. + .25 * .25 * kappa * kappa));
-            if (slow > 1.)
-                inverse_beta_z = fmax(inverse_beta_z, slow / sqrt((slow - 1.) * (slow + 1.)));
-        }
-        cells = (int64_t)fmax(1., ceil(el->weight * (double)track_rf_model_cells(
-            el, frequency, voltage_over_energy, inverse_beta_z) - 1e-9));
-    }
+    // A slice's interval from the parent's entry, to the rounding of offsets.
     const double start = el->slice_offset, end = el->slice_offset + el->weight * el->length;
     const int entry_face = el->edge_entry_active && start <= 1e-9 * el->length;
     const int exit_face = el->edge_exit_active && end >= (1. - 1e-9) * el->length;
@@ -190,12 +192,63 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         q[5] = sqrt(1. + momentum * momentum);
     }
 
+    // The frozen model's nominal particle: the reference on axis, at its arrival
+    // phase. A slice's share of the cells, to the rounding of weights.
+    xt_float_or_tpsa nominal_gain = 0.;
+    if (status == RF_MODEL_OK && el->model == RF_MODEL_FROZEN)
+        nominal_gain = fabs(q0) * el->voltage / mass0
+                       * sin(el->phase + clock_base - source.clock_origin);
+    const double voltage_over_energy = fabs(q0 * el->voltage) / sqrt(mass0 * mass0 + p0c * p0c);
+    int64_t cells = 1;
+    if (status == RF_MODEL_OK) {
+        double inverse_beta_z = 1. / beta0;
+        double slow_momentum = kappa;
+        if (el->num_kicks == 0 && !source.freeze_zeta) {
+            // Reference mesh with a 5 % momentum margin and allowance for the crest
+            // energy loss, down to a quarter of reference momentum. Resolve more
+            // extreme trajectories with explicit num_kicks, not a momentum aperture.
+            const double slow = fmax(sqrt(1. + .95 * .95 * kappa * kappa)
+                                      - fabs(Q * el->voltage / mass0),
+                                      sqrt(1. + .25 * .25 * kappa * kappa));
+            if (slow > 1.) {
+                slow_momentum = sqrt((slow - 1.) * (slow + 1.));
+                inverse_beta_z = fmax(inverse_beta_z, slow / slow_momentum);
+            }
+        }
+        int64_t parent_cells = track_rf_model_cells(el, frequency, voltage_over_energy, kappa,
+                                        xt_float_or_tpsa_const_part(nominal_gain), inverse_beta_z);
+        cells = (int64_t)fmax(1., ceil(el->weight * (double)parent_cells - 1e-9));
+    }
     const RFEffects* turn = effects.spin ? &effects : NULL;
     const int first_face = reverse ? exit_face : entry_face;
     const int last_face = reverse ? entry_face : exit_face;
 
-    if (status == RF_MODEL_OK
-        && (el->model == RF_MODEL_PHASE_AVERAGED || el->model == RF_MODEL_PARAXIAL)) {
+    if (status == RF_MODEL_OK && el->model == RF_MODEL_FROZEN) {
+        // The species' charge enters the voltage.
+        RFFrozen frozen;
+        frozen.voltage = copysign(1., q0) * Q * el->voltage / mass0;
+        frozen.nominal_momentum = kappa;
+        frozen.nominal_gain = nominal_gain;
+        frozen.phase = el->phase;
+        frozen.levels = el->integrator == RF_INTEGRATOR_YOSHIDA4   ? 1
+                        : el->integrator == RF_INTEGRATOR_YOSHIDA6 ? 2
+                        : el->integrator == RF_INTEGRATOR_YOSHIDA8 ? 3
+                                                                   : 0;
+        const double entrance = start <= 1e-9 * el->length ? 0. : start / el->length;
+        const double exit = end >= (1. - 1e-9) * el->length ? 1. : end / el->length;
+        xt_float_or_tpsa next[6];
+        if (!track_rf_scalar_finite(frozen.nominal_gain)) status = RF_MODEL_NONFINITE;
+        else
+            status = track_rf_frozen_interval(q, &source, &frozen, cells,
+                                              (int)el->edge_entry_active,
+                                              (int)el->edge_exit_active, entrance, exit,
+                                              reverse, turn, next);
+        if (status == RF_MODEL_OK)
+            for (int j = 0; j < 6; ++j) q[j] = next[j];
+        z = z_end;
+    }
+    else if (status == RF_MODEL_OK
+             && (el->model == RF_MODEL_PHASE_AVERAGED || el->model == RF_MODEL_PARAXIAL)) {
         // The reduced maps' generators move the transverse coordinates together,
         // so none can be frozen.
         if (source.freeze_x || source.freeze_px || source.freeze_y || source.freeze_py)

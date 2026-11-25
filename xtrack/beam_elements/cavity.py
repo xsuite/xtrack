@@ -24,9 +24,11 @@ from ._common import (
 _PHASE_RESOLVED = 10
 _PHASE_AVERAGED = 11
 _PARAXIAL = 12
-_RF_FIELD_MODELS = (_PHASE_RESOLVED, _PHASE_AVERAGED, _PARAXIAL)
+_FROZEN = 13
+_RF_FIELD_MODELS = (_PHASE_RESOLVED, _PHASE_AVERAGED, _PARAXIAL, _FROZEN)
 _CAVITY_MODELS = {**_INDEX_TO_MODEL_RF, _PHASE_RESOLVED: '_phase-resolved',
-                  _PHASE_AVERAGED: '_phase-averaged', _PARAXIAL: '_phase-resolved-paraxial'}
+                  _PHASE_AVERAGED: '_phase-averaged', _PARAXIAL: '_phase-resolved-paraxial',
+                  _FROZEN: '_phase-resolved-frozen'}
 _CAVITY_MODEL_IDS = {name: index for index, name in _CAVITY_MODELS.items()}
 _RADIAL_ORDER = 6
 _RADIAL_ORDERS = (2, 4, 6, 8)
@@ -81,7 +83,10 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         kick between drifts. The RF models (experimental) track the particle's
         motion in the cavity's field, ends included: "_phase-resolved" integrates it
         in full; "_phase-averaged" averages it over the RF phase, as Sagan's map;
-        "_phase-resolved-paraxial" keeps it to quadratic order in the offset.
+        "_phase-resolved-paraxial" keeps it to quadratic order in the offset;
+        "_phase-resolved-frozen" kicks in one travelling wave moving with the
+        reference on axis, using the nominal accelerating trajectory's delay
+        instead of the original RF wave's phase velocity.
     integrator : str
         Integrator used for the element. Available integrators are: "adaptive",
         "teapot", "yoshida-4", "yoshida-6", "yoshida-8", "uniform". Default is
@@ -100,9 +105,10 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         RF models only. Phase of the backward wave in radians. Default is ``0``.
     n_cells : int
         RF models only. Number of pi-mode cells, each ``length / n_cells`` long.
-        They set the wave number to ``pi * n_cells / length``, and `voltage` is the
-        crest energy gain at their synchronous speed, or at c if that is faster.
-        Default is ``0``: waves travelling at c and `voltage` the crest gain at c.
+        They set the wave number to ``pi * n_cells / length`` and the calibration
+        speed to their synchronous speed, or to c if that is faster.
+        Default is ``0``: waves travelling at c, with calibration speed c.
+        "_phase-resolved-frozen" needs ``0``.
     radial_order : int
         "_phase-resolved" only. Order in the transverse offset r to which the field
         off axis is kept: E_z to r**radial_order, one of 2, 4, 6 or 8. Default is
@@ -317,6 +323,10 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
             raise ValueError('num_kicks must be non-negative')
         if self.integrator == 'teapot':
             raise ValueError(f'{model} has symmetric cells: "teapot" does not apply')
+        if model == '_phase-resolved-frozen' and (self.counter_wave_amplitude != 0.
+                                                  or self.n_cells != 0):
+            raise ValueError('_phase-resolved-frozen tracks one travelling wave moving with the '
+                             'nominal particle: it needs counter_wave_amplitude=0 and n_cells=0')
 
     @property
     def radial_order(self):
@@ -340,6 +350,9 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         if not (isinstance(value, (int, float, np.integer, np.floating)) and isfinite(value)
                 and value >= 0 and int(value) == value):
             raise ValueError('n_cells must be a non-negative integer')
+        if value != 0 and self._model == _FROZEN:
+            raise ValueError('_phase-resolved-frozen tracks one travelling wave moving with the '
+                             'nominal particle: it needs counter_wave_amplitude=0 and n_cells=0')
         self._n_cells = int(value)
 
     @property

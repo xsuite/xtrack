@@ -13,15 +13,17 @@ HALF_WAVE = clight / FREQUENCY / 2
 MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial')
 
 
-@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('model', (*MODELS, '_phase-resolved-frozen'))
 def test_cavity_rf_model_thin_slicing_refused(model):
     line = xt.Line(elements={'rf': xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6,
-                                             frequency=FREQUENCY, phase=1.2)})
+                                             frequency=FREQUENCY, phase=1.2,
+                                             counter_wave_amplitude=0.)})
     with pytest.raises(NotImplementedError, match='only supports thick slicing'):
         line.slice_thick_elements([xt.Strategy(xt.Teapot(4, mode='thin'))])
     # Set after thin slicing, it loses the particles.
     line = xt.Line(elements={'rf': xt.Cavity(length=5 * HALF_WAVE, voltage=5e6,
-                                             frequency=FREQUENCY, phase=1.2)})
+                                             frequency=FREQUENCY, phase=1.2,
+                                             counter_wave_amplitude=0.)})
     line.slice_thick_elements([xt.Strategy(xt.Teapot(4, mode='thin'))])
     line.build_tracker()
     line['rf'].model = model
@@ -98,6 +100,78 @@ def test_cavity_rf_model_kinetic_coordinates_between_slices(counter_wave_amplitu
         line.particle_ref = xt.Particles('electron', gamma0=20.)
         second = [n for n in line.element_names if isinstance(line[n], xt.ThickSliceCavity)][1]
         particles = xt.Particles('electron', gamma0=20., x=1e-3)
+        line.track(particles, ele_start=0, ele_stop=second)
+        middle.append(particles)
+    xo.assert_allclose(middle[1].px, middle[0].px, rtol=rtol, atol=0)
+    xo.assert_allclose(middle[1].delta, middle[0].delta, rtol=rtol, atol=0)
+
+
+@pytest.mark.parametrize('integrator, num_kicks, position, kick, gain', [
+    ('adaptive', 0, 2e-8, 1e-5, 5e-6), ('uniform', 60, 1e-8, 1e-5, 3e-6),
+    ('yoshida-4', 6, 2e-10, 3e-7, 1e-7)])
+@pytest.mark.parametrize('num_slices', [2, 3])
+@pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
+def test_cavity_frozen_thick_slices(faces, num_slices, integrator, num_kicks, position, kick,
+                                    gain):
+    """A slice is a frozen cavity of its own on the cavity's nominal programme,
+    with its own mesh and its share of num_kicks: the slices move slow protons
+    as the whole cavity to the mesh's error, and back exactly."""
+    reference_particle = xt.Particles('proton', gamma0=1.2)
+    lines = []
+    for sliced in (False, True):
+        cavity = xt.Cavity(model='_phase-resolved-frozen',
+                           length=5 * reference_particle.beta0[0] * HALF_WAVE, voltage=3e7,
+                           frequency=FREQUENCY, phase=1.1, counter_wave_amplitude=0.,
+                           integrator=integrator, num_kicks=num_kicks,
+                           _rf_edge_entry_active=faces, _rf_edge_exit_active=faces)
+        line = xt.Line(elements={'rf': cavity})
+        if sliced:
+            line.slice_thick_elements([xt.Strategy(xt.Uniform(num_slices, mode='thick'))])
+        line.particle_ref = reference_particle.copy()
+        lines.append(line)
+    whole, sliced = lines
+
+    start = xt.Particles('proton', gamma0=1.2, x=[1e-2, -3e-3], px=[1e-3, 0.],
+                         y=[2e-3, 5e-3], py=[0., -1e-3], zeta=[1e-3, 0.], delta=[0., 1e-3])
+    through_whole, through_slices = start.copy(), start.copy()
+    whole.track(through_whole)
+    sliced.track(through_slices)
+    largest_kick = max(abs(through_whole.px - start.px))
+    largest_gain = max(abs(through_whole.delta - start.delta))
+    assert largest_kick > 1e-6
+    xo.assert_allclose(through_slices.x, through_whole.x, rtol=0, atol=position)
+    xo.assert_allclose(through_slices.y, through_whole.y, rtol=0, atol=position)
+    xo.assert_allclose(through_slices.zeta, through_whole.zeta, rtol=0, atol=3 * position)
+    xo.assert_allclose(through_slices.px, through_whole.px, rtol=0, atol=kick * largest_kick)
+    xo.assert_allclose(through_slices.py, through_whole.py, rtol=0, atol=kick * largest_kick)
+    xo.assert_allclose(through_slices.delta, through_whole.delta, rtol=0,
+                       atol=gain * largest_gain)
+
+    sliced.track(through_slices, backtrack=True)
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(getattr(through_slices, name), getattr(start, name),
+                           rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize('species, gamma, voltage, rtol', [('electron', 20., 5e6, 2e-3),
+                                                           ('proton', 1.2, 3e4, 2e-4)])
+def test_cavity_frozen_kinetic_coordinates_between_slices(species, gamma, voltage, rtol):
+    """At mid cavity, each slice on its own default mesh, the frozen model's
+    coordinates are those of a travelling wave whose cells keep it synchronous
+    with the reference."""
+    reference_particle = xt.Particles(species, gamma0=gamma)
+    length = 5 * reference_particle.beta0[0] * HALF_WAVE
+    middle = []
+    for cavity in (xt.Cavity(model='_phase-resolved', length=length, voltage=voltage,
+                             frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
+                             n_cells=5),
+                   xt.Cavity(model='_phase-resolved-frozen', length=length, voltage=voltage,
+                             frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.)):
+        line = xt.Line(elements={'rf': cavity})
+        line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))])
+        line.particle_ref = reference_particle.copy()
+        second = [n for n in line.element_names if isinstance(line[n], xt.ThickSliceCavity)][1]
+        particles = xt.Particles(species, gamma0=gamma, x=1e-3)
         line.track(particles, ele_start=0, ele_stop=second)
         middle.append(particles)
     xo.assert_allclose(middle[1].px, middle[0].px, rtol=rtol, atol=0)

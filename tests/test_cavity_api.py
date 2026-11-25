@@ -15,9 +15,10 @@ MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial')
 REDUCED_MODELS = ('_phase-averaged', '_phase-resolved-paraxial')
 
 
-@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('model', (*MODELS, '_phase-resolved-frozen'))
 def test_cavity_rf_model_settings_refused(model):
-    settings = dict(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2)
+    settings = dict(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2,
+                    counter_wave_amplitude=0.)
     for name, value, message in [
             ('length', 0., 'needs a positive length'),
             ('voltage', np.inf, 'voltage must be finite'),
@@ -59,10 +60,11 @@ def test_cavity_rf_model_setters():
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
 
 
-@pytest.mark.parametrize('model', REDUCED_MODELS)
+@pytest.mark.parametrize('model', (*REDUCED_MODELS, '_phase-resolved-frozen'))
 def test_cavity_rf_model_radial_order_refused(model):
     """The other models keep their own radial order."""
-    settings = dict(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2)
+    settings = dict(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2,
+                    counter_wave_amplitude=0.)
     with pytest.raises(ValueError, match='radial_order applies to "_phase-resolved" only'):
         xt.Cavity(model=model, radial_order=4, **settings)
     cavity = xt.Cavity(model='_phase-resolved', radial_order=4, **settings)
@@ -102,6 +104,69 @@ def test_cavity_rf_model_serialization(model):
     for name in ('model', 'length', 'voltage', 'frequency', 'phase', 'n_cells',
                  'counter_wave_amplitude', 'counter_wave_phase', 'num_kicks', 'radial_order',
                  '_rf_edge_entry_active', '_rf_edge_exit_active'):
+        assert getattr(restored, name) == getattr(cavity, name), name
+
+    particles = xt.Particles('proton', p0c=1e9, x=[1e-3, -2e-3], px=[1e-4, 0.],
+                             zeta=[1e-3, 0.])
+    restored_particles = particles.copy()
+    cavity.track(particles)
+    restored.track(restored_particles)
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(getattr(restored_particles, name), getattr(particles, name),
+                           rtol=0, atol=0)
+
+
+def test_cavity_frozen_settings_refused():
+    """The frozen model tracks one travelling wave, moving with the nominal
+    particle."""
+    settings = dict(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2)
+    message = 'it needs counter_wave_amplitude=0 and n_cells=0'
+    for wave in (dict(counter_wave_amplitude=.5), dict(counter_wave_amplitude=0., n_cells=5)):
+        with pytest.raises(ValueError, match=message):
+            xt.Cavity(model='_phase-resolved-frozen', **settings, **wave)
+        cavity = xt.Cavity(model='_phase-resolved', **settings, **wave)
+        with pytest.raises(ValueError, match=message):
+            cavity.model = '_phase-resolved-frozen'
+        assert cavity.model == '_phase-resolved'
+    cavity = xt.Cavity(model='_phase-resolved-frozen', counter_wave_amplitude=0., **settings)
+    with pytest.raises(ValueError, match=message):
+        cavity.n_cells = 5
+    assert cavity.n_cells == 0
+
+
+def test_cavity_frozen_invalid_phase():
+    import ctypes
+    import platform
+
+    # FE_INVALID has the value 1 on these Unix architectures.
+    if (platform.system() not in ('Darwin', 'Linux')
+            or platform.machine() not in ('arm64', 'aarch64', 'x86_64')):
+        pytest.skip('FE_INVALID mask not known for this platform')
+    libc = ctypes.CDLL(None)
+    if not hasattr(libc, 'feclearexcept') or not hasattr(libc, 'fetestexcept'):
+        pytest.skip('floating-point exceptions unavailable')
+
+    cavity = xt.Cavity(model='_phase-resolved-frozen', length=1., voltage=1e6,
+                       frequency=FREQUENCY, counter_wave_amplitude=0.)
+    reference = xt.Particles('proton', p0c=1e9)
+    cavity.track(reference.copy())
+    cavity.phase = np.inf
+    particles = reference.copy()
+    libc.feclearexcept(1)
+    cavity.track(particles)
+    invalid = libc.fetestexcept(1)
+    libc.feclearexcept(1)
+    assert particles.state[0] == -61
+    assert invalid == 0
+
+
+def test_cavity_frozen_serialization():
+    cavity = xt.Cavity(model='_phase-resolved-frozen', length=5 * HALF_WAVE, voltage=5e6,
+                       frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
+                       num_kicks=20, _rf_edge_exit_active=0)
+    restored = xt.Cavity.from_dict(cavity.to_dict())
+    for name in ('model', 'length', 'voltage', 'frequency', 'phase', 'counter_wave_amplitude',
+                 'num_kicks', '_rf_edge_entry_active', '_rf_edge_exit_active'):
         assert getattr(restored, name) == getattr(cavity, name), name
 
     particles = xt.Particles('proton', p0c=1e9, x=[1e-3, -2e-3], px=[1e-4, 0.],
