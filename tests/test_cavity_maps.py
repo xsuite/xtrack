@@ -305,6 +305,24 @@ def test_cavity_rf_model_harmonic(model):
         xo.assert_allclose(getattr(exits[0], name), getattr(exits[1], name), rtol=0, atol=1e-13)
 
 
+@pytest.mark.parametrize('model', REDUCED_MODELS)
+def test_cavity_rf_model_frozen_zeta(model):
+    reference = xt.Particles('electron', gamma0=400.)
+    settings = dict(model=model, length=2 * HALF_WAVE, voltage=1e6,
+                    frequency=FREQUENCY, phase=np.pi / 2,
+                    counter_wave_amplitude=0., num_kicks=64)
+    for cavity in (xt.Cavity(**settings), xt.MagnetOverlappedCavity(ks=.5, **settings)):
+        line = xt.Line(elements=[cavity])
+        line.particle_ref = reference.copy()
+        line.build_tracker()
+        line.freeze_vars(['zeta'])
+        particles = reference.copy()
+        line.track(particles)
+        assert particles.state[0] == 1
+        xo.assert_allclose(particles.energy - reference.energy, 1e6, rtol=1e-8, atol=0)
+        xo.assert_allclose(particles.zeta, reference.zeta, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize('model', (*REDUCED_MODELS, '_phase-resolved-frozen'))
 def test_cavity_rf_model_frozen_coordinate_kills(model):
     """The reduced maps' generators move the transverse coordinates together: a

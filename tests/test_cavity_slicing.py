@@ -179,6 +179,7 @@ def test_cavity_frozen_kinetic_coordinates_between_slices(species, gamma, voltag
 
 @pytest.mark.parametrize('element_type, extra', [
     (xt.Cavity, {}),
+    (xt.MagnetOverlappedCavity, dict(knl=[0., .001])),
 ])
 def test_cavity_thick_slices_follow_parent_length(element_type, extra):
     whole = xt.Line(elements={'rf': element_type(

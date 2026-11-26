@@ -21,7 +21,7 @@
 #endif
 
 // The settings of an RF element, or of a slice of it, for an RF model:
-// filled field by field by track_rf_particles.
+// filled by track_rf_model_particles.
 typedef struct {
     double weight, slice_offset;
     double length;
@@ -32,6 +32,10 @@ typedef struct {
     int64_t n_cells, radial_order;
     int64_t edge_entry_active, edge_exit_active;
     int64_t absolute_time, num_kicks, model, integrator;
+    // Static multipoles, uniform over the element: integrated knl, ksl to `order`,
+    // -1 without. Their faces are the magnet's.
+    GPUGLMEM const double *knl, *ksl;
+    int64_t order;
 } RFSettings;
 
 // Cells of an RF model without `num_kicks`, per half wavelength of the RF
@@ -140,6 +144,12 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     if (status == RF_MODEL_OK) {
         source.radial_order = el->radial_order;
         source.reference_beta = beta0;
+        if (el->order >= 0) {
+            source.magnetic_scale = p0c / (q0 * mass0);
+            source.order = el->order;
+            source.knl = el->knl;
+            source.ksl = el->ksl;
+        }
         source.freeze_energy = LocalParticle_check_track_flag(part, XS_FLAG_KILL_CAVITY_KICK)
                                || XT_LP_IS_FROZEN(delta) || XT_LP_IS_FROZEN(pzeta);
         source.freeze_zeta = XT_LP_IS_FROZEN(zeta);
@@ -236,6 +246,11 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
                         : el->integrator == RF_INTEGRATOR_YOSHIDA6 ? 2
                         : el->integrator == RF_INTEGRATOR_YOSHIDA8 ? 3
                                                                    : 0;
+        frozen.Q = Q;
+        frozen.gradient = 0.;
+        if (source.order >= 1)
+            frozen.gradient = Q * source.magnetic_scale
+                              * track_rf_magnet_coefficient(&source, 1, 0) / source.length;
         const double entrance = start <= 1e-9 * el->length ? 0. : start / el->length;
         const double exit = end >= (1. - 1e-9) * el->length ? 1. : end / el->length;
         xt_float_or_tpsa next[6];
@@ -258,10 +273,10 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         else if (el->model == RF_MODEL_PHASE_AVERAGED)
             status = track_rf_phase_averaged_body(
                 q, z_start, z_end, cells, el->integrator, reverse, first_face, last_face,
-                Q, &source, turn);
+                kappa, Q, &source, turn);
         else
             status = track_rf_paraxial_body(q, z_start, z_end, cells, el->integrator, reverse,
-                                            first_face, last_face, Q, &source, turn,
+                                            first_face, last_face, kappa, Q, &source, turn,
                                             cache);
         z = z_end;
     }
@@ -549,6 +564,48 @@ void track_rf_body_single_particle(
 
 }
 
+// An RF model through the particles, with one cache of the paraxial steps per
+// call and thread; `order` -1 without static multipoles.
+GPUFUN
+void track_rf_model_particles(LocalParticle* part0, double weight, double slice_offset,
+                              double length, double voltage, double frequency,
+                              double harmonic, double lag, double phase, double lag_taper,
+                              double phase_taper, double counter_amplitude,
+                              double counter_phase, int64_t n_cells, int64_t radial_order,
+                              int64_t edge_entry_active, int64_t edge_exit_active,
+                              int64_t absolute_time, int64_t num_kicks, int64_t model,
+                              int64_t integrator, int64_t order, GPUGLMEM const double* knl,
+                              GPUGLMEM const double* ksl) {
+    RFSettings rf;
+    rf.weight = weight;
+    rf.slice_offset = slice_offset;
+    rf.length = length;
+    rf.voltage = voltage;
+    rf.frequency = frequency;
+    rf.harmonic = harmonic;
+    // The taper phases always apply, as the taper sets them for these models.
+    rf.phase = phase + phase_taper + DEG2RAD * (lag + lag_taper);
+    rf.counter_wave_amplitude = counter_amplitude;
+    rf.counter_wave_phase = counter_phase;
+    rf.n_cells = n_cells;
+    rf.radial_order = radial_order;
+    rf.edge_entry_active = edge_entry_active;
+    rf.edge_exit_active = edge_exit_active;
+    rf.absolute_time = absolute_time;
+    rf.num_kicks = num_kicks;
+    rf.model = model;
+    rf.integrator = integrator;
+    rf.knl = knl;
+    rf.ksl = ksl;
+    rf.order = order;
+    RFMagnusCache cache;
+    track_rf_magnus_cache_init(&cache);
+    START_PER_PARTICLE_BLOCK(part0, part);
+        track_rf_model_single_particle(&rf, part, &cache);
+    END_PER_PARTICLE_BLOCK;
+    track_rf_magnus_cache_free(&cache);
+}
+
 GPUFUN
 void track_rf_particles(
     double const weight,
@@ -596,32 +653,11 @@ void track_rf_particles(
         return;
     }
     if (model >= RF_MODEL_PHASE_RESOLVED) {
-        RFSettings rf;
-        rf.weight = weight;
-        rf.slice_offset = slice_offset;
-        rf.length = length;
-        rf.voltage = voltage;
-        rf.frequency = frequency;
-        rf.harmonic = harmonic;
-        // The taper phases always apply, as the taper sets them for these models.
-        rf.phase = phase + phase_taper + DEG2RAD * (lag + lag_taper);
-        rf.counter_wave_amplitude = counter_amplitude;
-        rf.counter_wave_phase = counter_phase;
-        rf.n_cells = n_cells;
-        rf.radial_order = radial_order;
-        rf.edge_entry_active = edge_entry_active;
-        rf.edge_exit_active = edge_exit_active;
-        rf.absolute_time = absolute_time;
-        rf.num_kicks = num_kicks;
-        rf.model = model;
-        rf.integrator = integrator;
-        // One cache of the paraxial steps per call and thread.
-        RFMagnusCache cache;
-        track_rf_magnus_cache_init(&cache);
-        START_PER_PARTICLE_BLOCK(part0, part);
-            track_rf_model_single_particle(&rf, part, &cache);
-        END_PER_PARTICLE_BLOCK;
-        track_rf_magnus_cache_free(&cache);
+        track_rf_model_particles(part0, weight, slice_offset, length, voltage, frequency,
+                                 harmonic, lag, phase, lag_taper, phase_taper,
+                                 counter_amplitude, counter_phase, n_cells, radial_order,
+                                 edge_entry_active, edge_exit_active, absolute_time,
+                                 num_kicks, model, integrator, -1, NULL, NULL);
         return;
     }
 

@@ -40,7 +40,14 @@ void MagnetOverlappedCavity_track_local_particle(
         /*phase*/                 MagnetOverlappedCavityData_get_phase(el),
         /*lag_taper*/             MagnetOverlappedCavityData_get_lag_taper(el),
         /*phase_taper*/           MagnetOverlappedCavityData_get_phase_taper(el),
-        /*absolute_time*/         MagnetOverlappedCavityData_get_absolute_time(el)
+        /*absolute_time*/         MagnetOverlappedCavityData_get_absolute_time(el),
+        /*rf_edge_entry_active*/  MagnetOverlappedCavityData_get__rf_edge_entry_active(el),
+        /*rf_edge_exit_active*/   MagnetOverlappedCavityData_get__rf_edge_exit_active(el),
+        /*counter_amplitude*/     MagnetOverlappedCavityData_get_counter_wave_amplitude(el),
+        /*counter_phase*/         MagnetOverlappedCavityData_get_counter_wave_phase(el),
+        /*n_cells*/               MagnetOverlappedCavityData_get_n_cells(el),
+        /*radial_order*/          MagnetOverlappedCavityData_get_radial_order(el),
+        /*slice_offset*/          0.
     );
 }
 

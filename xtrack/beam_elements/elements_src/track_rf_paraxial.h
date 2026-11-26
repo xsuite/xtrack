@@ -576,8 +576,18 @@ GPUFUN
 int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                            xt_float_or_tpsa_arg z_end, int64_t cells, int64_t integrator,
                            int reverse, int first_face, int last_face,
+                           xt_float_or_tpsa_arg reference_momentum,
                            xt_float_or_tpsa_arg Q, const RFSource* source, const RFEffects* effects,
                            RFMagnusCache* cache) {
+    // Static multipoles as in the frozen model: the normal quadrupole is an exact
+    // body, the others thin kicks straddling the RF flow.
+    RFAveragedMagnet field;
+    field.gradient = 0.;
+    if (source->order >= 1)
+        field.gradient = Q * source->magnetic_scale * track_rf_magnet_coefficient(source, 1, 0)
+                         / source->length;
+    field.reference_momentum = reference_momentum;
+    const int quadrupole_body = !xt_float_or_tpsa_is_zero(field.gradient);
     const xt_float_or_tpsa z_left = reverse ? z_end : z_start;
     const xt_float_or_tpsa z_right = reverse ? z_start : z_end;
     const double sign = reverse ? -1. : 1.;
@@ -646,7 +656,11 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
 #endif
             if (!(cached && substeps == 1))
                 track_rf_paraxial_prepare_step(source, (sub_start + position) * .5, width, &local);
-            status = track_rf_phase_averaged_drift(q, half, source->freeze_zeta);
+            status = track_rf_phase_averaged_magnet_body(q, half, source, &field, effects);
+            if (status == RF_MODEL_OK)
+                track_rf_magnet_multipole_kick(q[0] / source->k, q[1] / source->k, &q[3], &q[4],
+                                               source, Q, half / source->k, quadrupole_body,
+                                               effects, xt_float_or_tpsa_const_part(q[5]));
             double before[6], mid[6];
             for (int i = 0; i < 6; ++i) before[i] = xt_float_or_tpsa_const_part(q[i]);
             if (status == RF_MODEL_OK)
@@ -658,7 +672,11 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                 track_rf_paraxial_spin_step(effects, step, Q_spin, sub_sign, mid);
             }
             if (status == RF_MODEL_OK)
-                status = track_rf_phase_averaged_drift(q, half, source->freeze_zeta);
+                track_rf_magnet_multipole_kick(q[0] / source->k, q[1] / source->k, &q[3], &q[4],
+                                               source, Q, half / source->k, quadrupole_body,
+                                               effects, xt_float_or_tpsa_const_part(q[5]));
+            if (status == RF_MODEL_OK)
+                status = track_rf_phase_averaged_magnet_body(q, half, source, &field, effects);
         }
     }
     if (status == RF_MODEL_OK && last_face)
