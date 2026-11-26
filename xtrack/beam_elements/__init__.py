@@ -38,6 +38,7 @@ from .drift_exact import DriftExact
 from .cavity import Cavity
 from .crab_cavity import CrabCavity
 from .magnet_overlapped_cavity import MagnetOverlappedCavity
+from .field_expansion_cavity import FieldExpansionCavity
 from .xy_shift import XYShift
 from .translation import Translation
 from .elens import Elens
@@ -106,7 +107,8 @@ from .slice_elements_thick import (ThickSliceDevice, ThickSliceBFieldExpansion,
                                    ThickSliceQuadrupole, ThickSliceSextupole,
                                    ThickSliceOctupole, ThickSliceUniformSolenoid,
                                    ThickSliceCavity, ThickSliceCrabCavity,
-                                   ThickSliceMultipole, ThickSliceMagnetOverlappedCavity)
+                                   ThickSliceMultipole, ThickSliceMagnetOverlappedCavity,
+                                   ThickSliceFieldExpansionCavity)
 from .slice_elements_drift import (DriftSliceOctupole, DriftSliceSextupole,
                                    DriftSliceQuadrupole, DriftSliceBend,
                                    DriftSliceRBend, DriftSlice, DriftSliceCavity,

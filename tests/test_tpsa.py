@@ -299,6 +299,14 @@ TPSA_RF_CASES += [
     for model in ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial',
                   '_phase-resolved-frozen']
     for ks in [0., .5]]
+# Space harmonics large at the hard faces, from their table or summed.
+TPSA_RF_CASES += [
+    pytest.param('FieldExpansionCavity', 1.3,
+                 dict(wave_numbers=[0., 25., -40., 60.], amplitudes=[.3, 1., .4j, -.2 + .1j],
+                      length=.4, voltage=1.2e6, frequency=1.3e9, phase=1.2,
+                      calibration_beta=.6, field_table_points=points),
+                 id=f'FieldExpansionCavity-{name}')
+    for points, name in [(None, 'table'), (0, 'summed')]]
 
 
 @pytest.mark.parametrize('element_class, gamma, settings', TPSA_RF_CASES)

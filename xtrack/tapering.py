@@ -24,7 +24,8 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
     ele_type = line.tracker._tracker_data_base._line_table.element_type
     ele_type_set = set(ele_type)
     for et in ele_type_set:
-        if 'SliceCavity' in et or 'SliceMagnetOverlappedCavity' in et:
+        if any(f'Slice{name}' in et for name in ('Cavity', 'MagnetOverlappedCavity',
+                                                 'FieldExpansionCavity')):
             raise ValueError(
                 f"Element type '{et}' is not supported for radiation energy "
                 "loss compensation.")
@@ -70,6 +71,7 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
     cavity_mask = cache['_own_voltage'].mask
     reclose_rf = taper_all and any(
         getattr(cavity, '_model', 0) >= _PHASE_RESOLVED
+        or isinstance(cavity, xt.FieldExpansionCavity)
         for cavity in line.get(np.array(line.element_names)[cavity_mask][cav_active]))
     phase_setter = cache['_own_phase_taper'].multisetter
     phase_original = phase_setter.get_values().copy()

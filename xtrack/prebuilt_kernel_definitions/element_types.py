@@ -32,6 +32,7 @@ ONLY_XTRACK_ELEMENTS = [
     Cavity,
     CrabCavity,
     MagnetOverlappedCavity,
+    FieldExpansionCavity,
     Elens,
     ElectronCooler,
     Wire,
@@ -73,6 +74,7 @@ ONLY_XTRACK_ELEMENTS = [
     ThickSliceCavity,
     ThickSliceCrabCavity,
     ThickSliceMagnetOverlappedCavity,
+    ThickSliceFieldExpansionCavity,
     ThickSliceMultipole,
     ThickSliceBFieldExpansion,
     # Thin slices

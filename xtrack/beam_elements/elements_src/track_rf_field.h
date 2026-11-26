@@ -16,7 +16,8 @@
 // The field is two waves over the element, travelling forward and backward at
 // the cells' wave number k_z = carrier k: on axis, in the temporal gauge,
 //     E_z = forward cos(T - carrier Z) + backward cos(T + carrier Z + counter_phase)
-// in units of m c^2 k per unit charge, with T the phase.
+// in units of m c^2 k per unit charge, with T the phase. Or it is a sum of space
+// harmonics, E_z = Re[forward sum_m c_m e^(i (kappa_m Z - T))], kappa_m = k_m / k.
 #include <math.h>
 #include <stdint.h>
 #include "xtrack/headers/track.h"
@@ -49,11 +50,21 @@ enum RFModel {
 // r^2, from the profile's jets 0 to 2M, and 2M + 1 for the fields.
 #define RF_MODEL_MAX_RADIAL_ORDER 8
 #define RF_MODEL_JETS (RF_MODEL_MAX_RADIAL_ORDER + 2)
+// A field table holds jets 0 to TABLE_JETS - 1: each interpolated jet takes the
+// next two as its derivatives.
+#define RF_MODEL_TABLE_JETS (RF_MODEL_JETS + 2)
+#define RF_MODEL_TABLE_ROW (2 * RF_MODEL_TABLE_JETS)
 
 typedef struct {
     // omega = c k is the clock's scale. Without RF, k = 1/m is only a unit.
     xt_float_or_tpsa k, omega, half_span, length;
     xt_float_or_tpsa forward, backward, carrier, counter_phase, clock_origin;
+    // Space harmonics, 0 for the two waves: wave numbers k_m [1/m] and amplitudes
+    // c_m = (re_m + i im_m) / harmonic_scale, and optionally their table, rows
+    // of the normalized jets in metres from table_z0 [m] in steps table_dz.
+    int64_t num_harmonics, table_points;
+    GPUGLMEM const double *harmonic_wave_number, *harmonic_re, *harmonic_im, *table;
+    double harmonic_scale, table_z0, table_dz;
     int64_t radial_order;
     // Coordinates frozen by a Line analysis, frozen in every stage so that the
     // implicit solves see the constrained flow.
@@ -193,6 +204,11 @@ int track_rf_field_prepare(
     source->carrier = wave_number / source->k;
     source->counter_phase = counter_phase;
     source->clock_origin = phase - copysign(PI * .5, q0);
+    source->num_harmonics = source->table_points = 0;
+    source->harmonic_wave_number = source->harmonic_re = source->harmonic_im = NULL;
+    source->table = NULL;
+    source->harmonic_scale = 1.;
+    source->table_z0 = source->table_dz = 0.;
     source->radial_order = 6;
     source->freeze_energy = source->freeze_zeta = 0;
     source->freeze_x = source->freeze_px = source->freeze_y = source->freeze_py = 0;
@@ -235,9 +251,111 @@ int track_rf_field_prepare(
     return RF_MODEL_OK;
 }
 
+// The source of space harmonics, calibrated as track_rf_field_prepare: the crest
+// gain phasor at calibration_beta is sum_m conj(c_m) 2H sinc((1/beta - kappa_m) H).
+GPUFUN
+int track_rf_field_prepare_harmonics(
+    xt_float_or_tpsa_arg frequency,
+    xt_float_or_tpsa_arg voltage,
+    double length,
+    xt_float_or_tpsa_arg phase,
+    xt_float_or_tpsa_arg calibration_beta,
+    double mass0,
+    double q0,
+    int64_t num_harmonics,
+    GPUGLMEM const double* wave_number,
+    GPUGLMEM const double* re,
+    GPUGLMEM const double* im,
+    RFSource* source
+) {
+    int status = track_rf_field_prepare(frequency, 0., length, phase, 0., 0., calibration_beta,
+                                        (2. * PI / C_LIGHT) * frequency, mass0, q0, source);
+    if (status != RF_MODEL_OK) return status;
+    if (num_harmonics <= 0 || !wave_number || !re || !im) return RF_MODEL_ARGUMENT;
+    double scale = 0.;
+    for (int64_t m = 0; m < num_harmonics; ++m) {
+        if (!isfinite(wave_number[m]) || !isfinite(re[m]) || !isfinite(im[m]))
+            return RF_MODEL_ARGUMENT;
+        scale = fmax(scale, fmax(fabs(re[m]), fabs(im[m])));
+    }
+    source->harmonic_scale = scale > 0. ? scale : 1.;
+    source->num_harmonics = num_harmonics;
+    source->harmonic_wave_number = wave_number;
+    source->harmonic_re = re;
+    source->harmonic_im = im;
+    if (xt_float_or_tpsa_is_zero(voltage)) return RF_MODEL_OK;
+    if (xt_float_or_tpsa_const_part(frequency) <= 0. || !(scale > 0.)) return RF_MODEL_ARGUMENT;
+    const xt_float_or_tpsa H = source->half_span;
+    xt_float_or_tpsa real = 0., imag = 0.;
+    double norm = 0.;
+    for (int64_t m = 0; m < num_harmonics; ++m) {
+        const double re_m = re[m] / scale, im_m = im[m] / scale;
+        const xt_float_or_tpsa integral =
+            2. * H * track_rf_sinc((1. / calibration_beta - wave_number[m] / source->k) * H);
+        real += re_m * integral;
+        imag -= im_m * integral;
+        norm += hypot(re_m, im_m);
+    }
+    const xt_float_or_tpsa square = real * real + imag * imag;
+    // A crest gain cancelled to rounding cannot be calibrated.
+    const double threshold = 64. * DBL_EPSILON * 2. * xt_float_or_tpsa_const_part(H) * norm;
+    if (!track_rf_scalar_finite(square)
+        || xt_float_or_tpsa_const_part(square) <= threshold * threshold)
+        return RF_MODEL_ARGUMENT;
+    source->forward = voltage / (mass0 * sqrt(square));
+    const xt_float_or_tpsa angle = H / calibration_beta;
+    source->clock_origin -= atan2(real * sin(angle) + imag * cos(angle),
+                                  real * cos(angle) - imag * sin(angle));
+    return track_rf_scalar_finite(source->forward) && track_rf_scalar_finite(source->clock_origin)
+               ? RF_MODEL_OK
+               : RF_MODEL_NONFINITE;
+}
+
+// Jets 0 to orders - 1 of the harmonics' profile in Z from the table, by quintic
+// Hermite interpolation of each jet with the next two as its derivatives: each
+// row holds the real, then the imaginary, parts of jets 0 to TABLE_JETS - 1 of
+// the unit-amplitude field in metres. Returns 0 where the table does not apply.
+GPUFUN
+int track_rf_field_table(
+    xt_float_or_tpsa_arg z,
+    const RFSource* source,
+    xt_float_or_tpsa real[],
+    xt_float_or_tpsa imag[],
+    int orders
+) {
+    if (!source->table) return 0;
+    const xt_float_or_tpsa t = (z / source->k - source->table_z0) / source->table_dz;
+    const double t0 = xt_float_or_tpsa_const_part(t);
+    if (!(t0 >= 0.) || t0 > (double)(source->table_points - 1)) return 0;
+    int64_t n = (int64_t)floor(t0);
+    if (n > source->table_points - 2) n = source->table_points - 2;
+    const xt_float_or_tpsa u = t - (double)n, u2 = u * u, u3 = u2 * u, u4 = u3 * u, u5 = u4 * u;
+    const double h = source->table_dz, hh = h * h;
+    const xt_float_or_tpsa w0 = 1. - 10. * u3 + 15. * u4 - 6. * u5,
+                           w1 = h * (u - 6. * u3 + 8. * u4 - 3. * u5),
+                           w2 = hh * (.5 * u2 - 1.5 * u3 + 1.5 * u4 - .5 * u5),
+                           w3 = 10. * u3 - 15. * u4 + 6. * u5,
+                           w4 = h * (-4. * u3 + 7. * u4 - 3. * u5),
+                           w5 = hh * (.5 * u3 - u4 + .5 * u5);
+    GPUGLMEM const double* a = source->table + RF_MODEL_TABLE_ROW * n;
+    GPUGLMEM const double* b = a + RF_MODEL_TABLE_ROW;
+    GPUGLMEM const double *c = a + RF_MODEL_TABLE_JETS, *d = b + RF_MODEL_TABLE_JETS;
+    xt_float_or_tpsa scale = source->forward;
+    for (int j = 0; j < orders; ++j) {
+        real[j] = scale * (w0 * a[j] + w1 * a[j + 1] + w2 * a[j + 2] + w3 * b[j]
+                           + w4 * b[j + 1] + w5 * b[j + 2]);
+        imag[j] = scale * (w0 * c[j] + w1 * c[j + 1] + w2 * c[j + 2] + w3 * d[j]
+                           + w4 * d[j + 1] + w5 * d[j + 2]);
+        scale = scale / source->k;
+    }
+    return 1;
+}
+
 // Jets 0 to orders - 1 of the on-axis profile in Z, as real and imaginary parts
 // of P(Z) e^{-iT}'s amplitude: forward e^{i carrier Z} + backward
-// e^{-i (carrier Z + counter_phase)}; each derivative turns a wave by i nu.
+// e^{-i (carrier Z + counter_phase)}, or the harmonics' forward sum_m c_m
+// e^{i kappa_m Z}, from their table where it applies; each derivative turns a
+// wave by i times its wave number.
 GPUFUN
 void track_rf_field_profile(
     xt_float_or_tpsa_arg z,
@@ -246,6 +364,26 @@ void track_rf_field_profile(
     xt_float_or_tpsa imag[],
     int orders
 ) {
+    if (source->num_harmonics > 0) {
+        if (track_rf_field_table(z, source, real, imag, orders)) return;
+        for (int j = 0; j < orders; ++j) real[j] = imag[j] = 0.;
+        for (int64_t m = 0; m < source->num_harmonics; ++m) {
+            const xt_float_or_tpsa kappa = source->harmonic_wave_number[m] / source->k;
+            const xt_float_or_tpsa c = cos(kappa * z), s = sin(kappa * z);
+            const double re = source->harmonic_re[m] / source->harmonic_scale;
+            const double im = source->harmonic_im[m] / source->harmonic_scale;
+            xt_float_or_tpsa term_re = source->forward * (re * c - im * s);
+            xt_float_or_tpsa term_im = source->forward * (re * s + im * c);
+            for (int j = 0; j < orders; ++j) {
+                real[j] += term_re;
+                imag[j] += term_im;
+                const xt_float_or_tpsa turned = term_re;
+                term_re = -kappa * term_im;
+                term_im = kappa * turned;
+            }
+        }
+        return;
+    }
     const xt_float_or_tpsa phases[2] = {source->carrier * z,
                                         -source->carrier * z - source->counter_phase};
     const xt_float_or_tpsa strengths[2] = {source->forward, source->backward};
@@ -462,7 +600,7 @@ void track_rf_cross(const double a[3], const double b[3], double c[3]) {
     c[2] = a[0] * b[1] - a[1] * b[0];
 }
 
-// Jets of the on-axis field e^{iT} conj(P^(n)) as S + i C, for the two waves.
+// Jets of the on-axis field e^{iT} conj(P^(n)) as C + i S.
 // The field continues past the faces as the orbit's profile does: a
 // composition's substeps reach beyond them, and the faces act at the planes.
 GPUFUN
@@ -474,6 +612,16 @@ int track_rf_spin_profile(
     double S[],
     double C[]
 ) {
+    if (source->num_harmonics > 0) {
+        double re[RF_MODEL_JETS], im[RF_MODEL_JETS];
+        track_rf_field_profile(z, source, re, im, jets);
+        for (int n = 0; n < jets; ++n) {
+            C[n] = cos(T) * re[n] + sin(T) * im[n];
+            S[n] = sin(T) * re[n] - cos(T) * im[n];
+            if (!isfinite(S[n]) || !isfinite(C[n])) return RF_MODEL_NONFINITE;
+        }
+        return RF_MODEL_OK;
+    }
     const double nu = xt_float_or_tpsa_const_part(source->carrier);
     const double amplitude[2] = {xt_float_or_tpsa_const_part(source->forward),
                                  xt_float_or_tpsa_const_part(source->backward)};

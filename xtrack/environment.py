@@ -2436,7 +2436,16 @@ class Environment:
         """
 
         for field_name, value in value_kwargs.items():
-            if hasattr(value, '__iter__') and not isinstance(value, str):
+            if field_name == 'amplitudes' and isinstance(container[name], xt.FieldExpansionCavity):
+                container[name].amplitudes = value
+                if not isinit:
+                    amplitudes = container[name].amplitudes
+                    for field, values in (('amplitudes_re', amplitudes.real),
+                                          ('amplitudes_im', amplitudes.imag)):
+                        attr_ref = getattr(container_refs[name], field)
+                        for ii, item in enumerate(values):
+                            attr_ref[ii] = item
+            elif hasattr(value, '__iter__') and not isinstance(value, str):
                 len_value = len(value)
                 target = getattr(container[name], field_name)
                 if len(target) < len_value:
@@ -3240,7 +3249,7 @@ def _deserialize_elements(dct, classes, _buffer, _context,
                 element_items, desc='Loading line from dict')
         for kk, ee in element_items:
             if (ee.get('__class__') in ('ThickSliceCavity', 'ThickSliceMagnetOverlappedCavity',
-                                        'ThinSliceMagnetOverlappedCavityExit')
+                                        'ThickSliceFieldExpansionCavity', 'ThinSliceMagnetOverlappedCavityExit')
                     and 'slice_offset' in ee):
                 ee = ee.copy()
                 parent_length = dct['elements'][ee['parent_name']].get('length', 0.)

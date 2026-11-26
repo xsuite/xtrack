@@ -81,7 +81,7 @@ _ALLOWED_ELEMENT_TYPES_IN_NEW = [
     xt.UniformSolenoid, xt.Solenoid, xt.VariableSolenoid,
     xt.BFieldExpansion,
     xt.Cavity, xt.RFMultipole, xt.CrabCavity, xt.MagnetOverlappedCavity,
-    xt.ReferenceEnergyIncrease,
+    xt.FieldExpansionCavity, xt.ReferenceEnergyIncrease,
     xt.ReferenceEnergyChange,
     xt.Translation, xt.Rotation, xt.TimeDelay,
     xt.XYShift, xt.XRotation, xt.YRotation, xt.SRotation, xt.ZetaShift,
