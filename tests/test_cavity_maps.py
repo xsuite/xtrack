@@ -363,6 +363,25 @@ def test_cavity_frozen_default_accuracy(species, gamma, ratio):
                        atol=3e-4 * abs(off_energy))
 
 
+@pytest.mark.parametrize('overlapped', [False, True])
+def test_cavity_frozen_zero_voltage_and_frequency(overlapped):
+    settings = dict(model='_phase-resolved-frozen', length=1., voltage=0., frequency=0.,
+                    counter_wave_amplitude=0.)
+    cavity = (xt.MagnetOverlappedCavity(ks=.5, **settings) if overlapped
+              else xt.Cavity(**settings))
+    reference = xt.Particles('proton', p0c=1e9, x=1e-3, px=.01, zeta=1e-3)
+    exits = []
+    for frequency in (0., FREQUENCY):
+        cavity.frequency = frequency
+        particles = reference.copy()
+        cavity.track(particles)
+        assert particles.state[0] == 1
+        xo.assert_allclose(particles.s, 1., rtol=0, atol=1e-14)
+        exits.append(particles)
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(getattr(exits[0], name), getattr(exits[1], name), rtol=0, atol=1e-14)
+
+
 @pytest.mark.parametrize('integrator, num_kicks', [('adaptive', 0), ('uniform', 7),
                                                    ('yoshida-4', 5)])
 @pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])

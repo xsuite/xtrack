@@ -21,7 +21,8 @@ to_do = [
     ("UniformSolenoid", "uniform_solenoid.h"),
     ("Cavity", "cavity.h"),
     ("CrabCavity", "crab_cavity.h"),
-    ("Multipole", "multipole.h")
+    ("Multipole", "multipole.h"),
+    ("MagnetOverlappedCavity", "magnet_overlapped_cavity.h"),
 ]
 
 no_edge_for = ["Cavity", "CrabCavity", "Multipole"]
@@ -273,7 +274,9 @@ for td in to_do:
 
         out_content = "\n".join(out_lines)
 
-        if generating == "thick_slice" and parent_class == "Cavity":
+        if ((generating == "thick_slice" and parent_class in (
+                "Cavity", "MagnetOverlappedCavity"))
+                or (generating == "exit_slice" and parent_class == "MagnetOverlappedCavity")):
             out_content = out_content.replace(
                 f"GPUFUN\nvoid {generated_class}_track_local_particle(",
                 f"GPUFUN\ndouble {generated_data_class}_get_slice_offset("

@@ -37,6 +37,7 @@ from .device import Device
 from .drift_exact import DriftExact
 from .cavity import Cavity
 from .crab_cavity import CrabCavity
+from .magnet_overlapped_cavity import MagnetOverlappedCavity
 from .xy_shift import XYShift
 from .translation import Translation
 from .elens import Elens
@@ -88,7 +89,8 @@ from .beam_interaction import BeamInteraction, ParticlesInjectionSample
 from .slice_elements_thin import (ThinSliceQuadrupole, ThinSliceSextupole,
                              ThinSliceOctupole, ThinSliceBend,
                              ThinSliceRBend, ThinSliceCavity,
-                             ThinSliceCrabCavity, ThinSliceMultipole)
+                             ThinSliceCrabCavity, ThinSliceMultipole,
+                             ThinSliceMagnetOverlappedCavity)
 from .slice_elements_edge import (
                              ThinSliceBendEntry, ThinSliceBendExit,
                              ThinSliceRBendEntry, ThinSliceRBendExit,
@@ -96,18 +98,21 @@ from .slice_elements_edge import (
                              ThinSliceSextupoleEntry, ThinSliceSextupoleExit,
                              ThinSliceOctupoleEntry, ThinSliceOctupoleExit,
                              ThinSliceUniformSolenoidEntry,
-                             ThinSliceUniformSolenoidExit)
+                             ThinSliceUniformSolenoidExit,
+                             ThinSliceMagnetOverlappedCavityEntry,
+                             ThinSliceMagnetOverlappedCavityExit)
 from .slice_elements_thick import (ThickSliceDevice, ThickSliceBFieldExpansion,
                                    ThickSliceBend, ThickSliceRBend,
                                    ThickSliceQuadrupole, ThickSliceSextupole,
                                    ThickSliceOctupole, ThickSliceUniformSolenoid,
                                    ThickSliceCavity, ThickSliceCrabCavity,
-                                   ThickSliceMultipole, ThickSliceSplineBoris)
+                                   ThickSliceMultipole, ThickSliceSplineBoris,
+                                   ThickSliceMagnetOverlappedCavity)
 from .slice_elements_drift import (DriftSliceOctupole, DriftSliceSextupole,
                                    DriftSliceQuadrupole, DriftSliceBend,
                                    DriftSliceRBend, DriftSlice, DriftSliceCavity,
                                    DriftSliceCrabCavity, DriftSliceMultipole,
-                                   DriftExactSlice)
+                                   DriftExactSlice, DriftSliceMagnetOverlappedCavity)
 
 from .rft_element import RFT_Element
 from ..base_element import BeamElement

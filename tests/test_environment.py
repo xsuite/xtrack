@@ -5543,3 +5543,16 @@ def test_environment_import_anonymous_line():
     assert env is not env2
     assert line.env is env
     assert line2.env is env2
+
+
+def test_env_new_magnet_overlapped_cavity():
+    env = xt.Environment()
+    env['v'] = 1e6
+    env['k'] = .1
+    env.new('rf', xt.MagnetOverlappedCavity, length=.3, frequency=1e9,
+            voltage='v', knl=[0., 'k'])
+    assert isinstance(env['rf'], xt.MagnetOverlappedCavity)
+    env['v'] = 2e6
+    env['k'] = .2
+    assert env['rf'].voltage == 2e6
+    assert env['rf'].knl[1] == .2

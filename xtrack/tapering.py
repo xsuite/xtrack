@@ -24,7 +24,7 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
     ele_type = line.tracker._tracker_data_base._line_table.element_type
     ele_type_set = set(ele_type)
     for et in ele_type_set:
-        if 'SliceCavity' in et:
+        if 'SliceCavity' in et or 'SliceMagnetOverlappedCavity' in et:
             raise ValueError(
                 f"Element type '{et}' is not supported for radiation energy "
                 "loss compensation.")
@@ -159,6 +159,8 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
                 energy_change = np.diff(mon.ptau[0]) * p0c
                 current_rf_energy_gain = energy_change[cavity_mask]
                 current_total_energy_loss = -energy_change[~cavity_mask].sum()
+                current_total_energy_loss -= current_rf_energy_gain[~cav_active].sum()
+                current_rf_energy_gain[~cav_active] = 0.
                 target_rf_energy_gain = current_total_energy_loss * partition
                 delta_mean = xt.twiss.trapz(mon.delta[0], mon.s[0]) / line_length
                 energy_error = (mon.ptau[0, -1] - mon.ptau[0, 0]) * p0c
