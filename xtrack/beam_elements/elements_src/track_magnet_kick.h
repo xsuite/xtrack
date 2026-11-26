@@ -6,7 +6,6 @@
 #define XTRACK_TRACK_MAGNET_KICK_H
 
 #include "xtrack/headers/track.h"
-#include "xtrack/beam_elements/elements_src/track_magnet_structs.h"
 
 GPUFUN
 void kick_simple_single_particle(
@@ -40,98 +39,6 @@ void track_magnet_kick_path_correction_single_particle_h0(
         0.5 * p_perp2 * length * inv_p * inv_p - one_plus_delta * d_length));
 }
 
-
-
-// The kick, called through MagnetKick_apply with the prepared MagnetKick.
-GPUFUN XT_NOINLINE
-void track_magnet_kick_single_particle(
-    LocalParticle* part,
-    const MagnetKick* kick,
-    double kick_weight,
-    double taper
-) {
-    double const length_of_this_kick = kick->length * kick_weight;
-    // Tapers the field terms only
-    double const field_weight = taper * kick_weight;
-
-    if (kick->is_empty) {
-        // Nothing to apply: skip the kick. For mat-kick-mat-exact the two
-        // half path corrections depend only on the momenta, so they merge.
-        if (kick->do_drift_correction) {
-            track_magnet_kick_path_correction_single_particle_h0(
-                part, length_of_this_kick);
-        }
-        return;
-    }
-
-    double const chi = LocalParticle_get_chi(part);
-    xt_float_or_tpsa const x = LocalParticle_get_x(part);
-    xt_float_or_tpsa const y = LocalParticle_get_y(part);
-
-    if (kick->do_drift_correction) {
-        track_magnet_kick_path_correction_single_particle_h0(
-            part, 0.5 * length_of_this_kick);
-    }
-
-    // multipolar kick
-    kick_simple_single_particle(
-        part, kick->order, kick->inv_factorial_order, kick->knl, kick->ksl,
-        kick->factor_knl_ksl, field_weight
-    );
-
-    // main kick
-    if (kick->has_main) {
-        kick_simple_single_particle(
-            part,
-            /* order */ 3,
-            /* inv_factorial_order */ 1. / (3 * 2),
-            kick->knl_main,
-            kick->ksl_main,
-            /* factor_knl_ksl */ 1.0,
-            field_weight
-        );
-    }
-
-    if (kick->has_curvature) {
-        // Correct for the curvature
-        xt_float_or_tpsa dpx = 0.0;
-        xt_float_or_tpsa dpy = 0.0;
-        xt_float_or_tpsa dzeta = 0.0;
-
-        if (kick->rot_frame) {
-            double const hl = kick->h * kick->length * kick_weight + kick->hxl * kick_weight;
-            dpx += hl * (1. + LocalParticle_get_delta(part));
-            xt_float_or_tpsa const rv0v = 1./LocalParticle_get_rvv(part);
-            dzeta += -rv0v * hl * x;
-        }
-
-        dpx += -chi * kick->k0_h_coeff * field_weight * kick->htot * x;
-        dpx += kick->htot * chi * kick->k1_h_coeff * field_weight * (-x * x + 0.5 * y * y);
-        dpy += kick->htot * chi * kick->k1_h_coeff * field_weight * x * y;
-
-        LocalParticle_add_to_px(part, dpx);
-        LocalParticle_add_to_py(part, dpy);
-        LocalParticle_add_to_zeta(part, dzeta);
-    }
-
-    if (kick->do_drift_correction) {
-        track_magnet_kick_path_correction_single_particle_h0(
-            part, 0.5 * length_of_this_kick);
-    }
-}
-
-
-// Apply a prepared kick, with kick_weight the fraction of the body it covers
-// and taper the factor of the strengths (tapering, 1 otherwise)
-GPUFUN XT_INLINE
-void MagnetKick_apply(
-    LocalParticle* part,
-    const MagnetKick* kick,
-    double kick_weight,
-    double taper
-) {
-    track_magnet_kick_single_particle(part, kick, kick_weight, taper);
-}
 
 
 GPUFUN

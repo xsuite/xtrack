@@ -8,20 +8,12 @@
 
 #include "xtrack/headers/track.h"
 
-// The drift of a magnet body: the part of the field that the drift map
-// integrates, and the map (see configure_tracking_model)
-typedef struct MagnetDrift_s {
-    int8_t model;
-    xt_float_or_tpsa k0, k1, ks;
-    double h;
-    double x0_solenoid, y0_solenoid;
-} MagnetDrift;
-
-
-// How a magnet body is integrated: the split of the field between the drifts
+// How a magnet body is integrated: the split of the field between the drift
 // and the kicks of the integrator, for a tracking model
 typedef struct MagnetSplit_s {
-    MagnetDrift drift;  // solenoid offsets at 0: set by the caller
+    int8_t drift_model;
+    xt_float_or_tpsa drift_k0, drift_k1, drift_ks;
+    double drift_h;
     xt_float_or_tpsa k0_kick, k1_kick;
     double h_kick;
     xt_float_or_tpsa k0_h_correction, k1_h_correction;  // curvature terms of the kick

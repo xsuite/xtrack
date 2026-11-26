@@ -18,12 +18,12 @@
 GPUFUN
 void Multipole_prepare_magnet(
         MultipoleData el,
-        MagnetPlan* plan,
+        MagnetPlan plan,
         LocalParticle* part0
 ) {
 
-    MagnetFace entry_face = MagnetFace_empty(0);
-    MagnetFace exit_face = MagnetFace_empty(1);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
     // The faces (none on a thin multipole), one line each for the slice generator
     if (MultipoleData_get_isthick(el)) EDGE_LOAD_STRAIGHT(entry_face, MultipoleData_get_, el, entry);
     if (MultipoleData_get_isthick(el)) EDGE_LOAD_STRAIGHT(exit_face, MultipoleData_get_, el, exit);
@@ -57,7 +57,7 @@ void Multipole_prepare_magnet(
     //     rbend_compensate_sagitta, rbend_shift, rbend_angle_diff,
     //     length_straight, body_active
     // clang-format on
-    MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
+    MagnetPlan_prepare(plan, &magnet, part0);
 }
 
 #endif

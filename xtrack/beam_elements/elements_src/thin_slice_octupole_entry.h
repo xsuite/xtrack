@@ -20,13 +20,13 @@
 GPUFUN
 void ThinSliceOctupoleEntry_prepare_magnet(
         ThinSliceOctupoleEntryData el,
-        MagnetPlan* plan,
+        MagnetPlan plan,
         LocalParticle* part0
 ) {
 
-    MagnetFace entry_face = MagnetFace_empty(0);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
     EDGE_LOAD_STRAIGHT(entry_face, ThinSliceOctupoleEntryData_get__parent_, el, entry);
-    MagnetFace exit_face = MagnetFace_empty(1);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
 
     // clang-format off
     MagnetSettings magnet;
@@ -51,7 +51,7 @@ void ThinSliceOctupoleEntry_prepare_magnet(
     //     y0_solenoid, rbend_model, rbend_compensate_sagitta, rbend_shift,
     //     rbend_angle_diff, length_straight
     // clang-format on
-    MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
+    MagnetPlan_prepare(plan, &magnet, part0);
 }
 
 #endif // XTRACK_ENTRY_SLICE_OCTUPOLE_H

@@ -20,12 +20,12 @@
 GPUFUN
 void ThickSliceBend_prepare_magnet(
         ThickSliceBendData el,
-        MagnetPlan* plan,
+        MagnetPlan plan,
         LocalParticle* part0
 ) {
 
-    MagnetFace entry_face = MagnetFace_empty(0);
-    MagnetFace exit_face = MagnetFace_empty(1);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
 
     // clang-format off
     MagnetSettings magnet;
@@ -58,7 +58,7 @@ void ThickSliceBend_prepare_magnet(
     //     rbend_model, rbend_compensate_sagitta, rbend_shift,
     //     rbend_angle_diff, length_straight, body_active
     // clang-format on
-    MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
+    MagnetPlan_prepare(plan, &magnet, part0);
 }
 
 #endif // XTRACK_THICK_SLICE_BEND_H
