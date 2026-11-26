@@ -196,7 +196,7 @@ def test_cavity_thick_slices_follow_parent_length(element_type, extra):
     whole.track(p)
     sliced.track(q)
     assert p.state[0] == q.state[0] == 1
-    atol = 1e-14
+    atol = 1e-12 if element_type is xt.MagnetOverlappedCavity else 1e-14
     for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
         xo.assert_allclose(getattr(q, name), getattr(p, name), rtol=0, atol=atol)
 

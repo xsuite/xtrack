@@ -870,8 +870,23 @@ def test_synctime_sliced_rf_cavity_on_ramp(mode, element_type, voltage_attr):
 
 
 @pytest.mark.parametrize('element_type, kwargs', [
+    (xt.MagnetOverlappedCavity, {}),
+])
+def test_synctime_installation_before_rf_field_models(element_type, kwargs):
+    line = xt.Line(elements={
+        'd0': xt.Drift(length=1.),
+        'rf': element_type(length=.3, frequency=1e9, voltage=1e6, **kwargs),
+        'd1': xt.Drift(length=1.),
+    })
+    st.install_sync_time_at_collective_elements(line, with_progress=False)
+    before = line.element_names[line.element_names.index('rf') - 1]
+    assert isinstance(line[before], st.SyncTime)
+
+
+@pytest.mark.parametrize('element_type, kwargs', [
     (xt.Cavity, dict(model='_phase-resolved')),
     (xt.Cavity, dict(model='adaptive')),
+    (xt.MagnetOverlappedCavity, dict(model='adaptive')),
 ])
 def test_synctime_installation_before_sliced_rf_field_models(element_type, kwargs):
     line = xt.Line(elements={
@@ -886,3 +901,37 @@ def test_synctime_installation_before_sliced_rf_field_models(element_type, kwarg
     for name in ('rf..0', 'rf..1'):
         before = line.element_names[line.element_names.index(name) - 1]
         assert isinstance(line[before], st.SyncTime)
+
+
+@pytest.mark.parametrize('mode', ['thick', 'thin'])
+def test_synctime_sliced_longitudinal_moc_on_ramp(mode):
+    results = []
+    for explicit in (False, True):
+        line = xt.Line(elements={
+            'd0': xt.Drift(length=8.),
+            'rf': xt.MagnetOverlappedCavity(length=1., voltage=1e6, frequency=1e7,
+                                            phase=1.2, absolute_time=True),
+            'd1': xt.Drift(length=1.),
+        })
+        line.particle_ref = xt.Particles('proton', kinetic_energy0=20e6)
+        line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+            xt.Uniform(2, mode=mode), element_type=xt.MagnetOverlappedCavity)],
+            with_progress=False)
+        s_rf = line.get_table().rows['rf..0'].s[0]
+        line.vars['v0'] = 1e6
+        line['rf'].voltage = line.vars['v0'] * (1 + 1e6 * line.vars['t_turn_s'])
+        line.enable_time_dependent_vars = True
+        st.install_sync_time_at_collective_elements(line, with_progress=False,
+            at_element_names=['rf..0', 'rf..1'] if explicit else [])
+        line.build_tracker()
+        p = line.build_particles(delta=-.35)
+        line.track(p, num_turns=1)
+        waiting_s = float(p.s[0])
+        waiting_state = int(p.state[0])
+        line.track(p, num_turns=1)
+        results.append((waiting_s, waiting_state, p.at_turn[0], p.energy[0]))
+
+    assert results[1][0] == pytest.approx(s_rf)
+    assert results[1][1] < 0
+    assert results[1][2] == 1
+    xo.assert_allclose(results[0], results[1], rtol=0, atol=0)

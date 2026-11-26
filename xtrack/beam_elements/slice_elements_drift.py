@@ -3,6 +3,7 @@ import xobjects as xo
 from .bend import Bend
 from .cavity import Cavity
 from .crab_cavity import CrabCavity
+from .magnet_overlapped_cavity import MagnetOverlappedCavity
 from .drift import Drift
 from .drift_exact import DriftExact
 from .multipole import Multipole
@@ -117,6 +118,19 @@ class DriftSliceMultipole(_DriftSliceElementBase, BeamElement):
 
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/drift_slice_multipole.h"'
+    ]
+
+    def get_equivalent_element(self):
+        out = Drift(length=self._parent.length * self.weight,
+                     _buffer=self._buffer)
+        return out
+
+class DriftSliceMagnetOverlappedCavity(_DriftSliceElementBase, BeamElement):
+
+    _xofields = {'_parent': xo.Ref(MagnetOverlappedCavity), **COMMON_SLICE_XO_FIELDS}
+
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/drift_slice_magnet_overlapped_cavity.h"'
     ]
 
     def get_equivalent_element(self):

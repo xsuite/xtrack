@@ -101,7 +101,10 @@ def install_sync_time_at_collective_elements(
     selected = ltab.iscollective | np.isin(ltab.name, list(at_element_names))
     selected |= np.isin(ltab.element_type, ['Cavity', 'CrabCavity',
                                           'ThickSliceCavity', 'ThinSliceCavity',
-                                          'ThickSliceCrabCavity', 'ThinSliceCrabCavity'])
+                                          'ThickSliceCrabCavity', 'ThinSliceCrabCavity',
+                                          'MagnetOverlappedCavity',
+                                          'ThickSliceMagnetOverlappedCavity',
+                                          'ThinSliceMagnetOverlappedCavity'])
     tab_collective = ltab.rows[selected]
 
     env = line.env

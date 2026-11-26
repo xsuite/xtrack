@@ -3239,7 +3239,8 @@ def _deserialize_elements(dct, classes, _buffer, _context,
             element_items = progress(
                 element_items, desc='Loading line from dict')
         for kk, ee in element_items:
-            if (ee.get('__class__') == 'ThickSliceCavity'
+            if (ee.get('__class__') in ('ThickSliceCavity', 'ThickSliceMagnetOverlappedCavity',
+                                        'ThinSliceMagnetOverlappedCavityExit')
                     and 'slice_offset' in ee):
                 ee = ee.copy()
                 parent_length = dct['elements'][ee['parent_name']].get('length', 0.)

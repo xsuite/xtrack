@@ -9,6 +9,7 @@ from .slice_base import (
 )
 from .bend import Bend
 from .dipole_edge import DipoleEdge
+from .magnet_overlapped_cavity import MagnetOverlappedCavity
 from .marker import Marker
 from .multipole_edge import MultipoleEdge
 from .octupole import Octupole
@@ -473,3 +474,42 @@ class ThinSliceRBendExit(_ThinSliceEdgeBase, BeamElement):
                     angle=self._parent._angle_out,
                     tilt=self._parent.rot_s_rad,
                 )
+
+
+class ThinSliceMagnetOverlappedCavityEntry(_ThinSliceEdgeBase, BeamElement):
+    """The entry face of the static fields."""
+
+    _xofields = {'_parent': xo.Ref(MagnetOverlappedCavity), **COMMON_SLICE_XO_FIELDS}
+
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_magnet_overlapped_cavity_entry.h"'
+    ]
+
+
+class ThinSliceMagnetOverlappedCavityExit(_ThinSliceEdgeBase, BeamElement):
+    """The exit face of the static fields."""
+
+    _xofields = {
+        '_parent': xo.Ref(MagnetOverlappedCavity),
+        **COMMON_SLICE_XO_FIELDS,
+        '_slice_offset_fraction': xo.Float64,
+    }
+    del _xofields['slice_offset']
+
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_magnet_overlapped_cavity_exit.h"'
+    ]
+
+    def __init__(self, slice_offset=None, **kwargs):
+        if slice_offset is not None:
+            parent = kwargs['_parent']
+            kwargs['_slice_offset_fraction'] = slice_offset / parent.length if parent.length else 1.
+        super().__init__(**kwargs)
+
+    @property
+    def slice_offset(self):
+        return self._slice_offset_fraction * self._parent.length
+
+    @slice_offset.setter
+    def slice_offset(self, value):
+        self._slice_offset_fraction = value / self._parent.length if self._parent.length else 1.
