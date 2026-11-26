@@ -49,7 +49,14 @@ void ThinSliceMagnetOverlappedCavityExit_track_local_particle(
         /*phase*/                 ThinSliceMagnetOverlappedCavityExitData_get__parent_phase(el),
         /*lag_taper*/             ThinSliceMagnetOverlappedCavityExitData_get__parent_lag_taper(el),
         /*phase_taper*/           ThinSliceMagnetOverlappedCavityExitData_get__parent_phase_taper(el),
-        /*absolute_time*/         ThinSliceMagnetOverlappedCavityExitData_get__parent_absolute_time(el)
+        /*absolute_time*/         ThinSliceMagnetOverlappedCavityExitData_get__parent_absolute_time(el),
+        /*rf_edge_entry_active*/  ThinSliceMagnetOverlappedCavityExitData_get__parent__rf_edge_entry_active(el),
+        /*rf_edge_exit_active*/   ThinSliceMagnetOverlappedCavityExitData_get__parent__rf_edge_exit_active(el),
+        /*counter_amplitude*/     ThinSliceMagnetOverlappedCavityExitData_get__parent_counter_wave_amplitude(el),
+        /*counter_phase*/         ThinSliceMagnetOverlappedCavityExitData_get__parent_counter_wave_phase(el),
+        /*n_cells*/               ThinSliceMagnetOverlappedCavityExitData_get__parent_n_cells(el),
+        /*radial_order*/          ThinSliceMagnetOverlappedCavityExitData_get__parent_radial_order(el),
+        /*slice_offset*/          ThinSliceMagnetOverlappedCavityExitData_get_slice_offset(el)
     );
 }
 

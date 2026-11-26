@@ -59,7 +59,19 @@ typedef struct {
     // implicit solves see the constrained flow.
     int freeze_energy, freeze_zeta, freeze_x, freeze_px, freeze_y, freeze_py;
     double reference_beta;
+    // Static multipoles: magnetic_scale = p0 / (q0 m c) turns the integrated
+    // strengths knl, ksl [m^-n] of the reference, to `order` (-1 without), into
+    // fields.
+    xt_float_or_tpsa magnetic_scale;
+    int64_t order;
+    GPUGLMEM const double *knl, *ksl;
 } RFSource;
+
+GPUFUN
+double track_rf_magnet_coefficient(const RFSource* source, int64_t index, int skew) {
+    GPUGLMEM const double* values = skew ? source->ksl : source->knl;
+    return values ? values[index] : 0.;
+}
 
 typedef struct {
     // Potential (A_x, A_y, A_z, phi) and its derivatives along (X, Y, T).
@@ -185,6 +197,9 @@ int track_rf_field_prepare(
     source->freeze_energy = source->freeze_zeta = 0;
     source->freeze_x = source->freeze_px = source->freeze_y = source->freeze_py = 0;
     source->reference_beta = 1.;
+    source->magnetic_scale = 0.;
+    source->order = -1;
+    source->knl = source->ksl = NULL;
     source->forward = source->backward = 0.;
     if (xt_float_or_tpsa_is_zero(voltage)) return RF_MODEL_OK;
     if (f <= 0.) return RF_MODEL_ARGUMENT;
@@ -315,6 +330,30 @@ void track_rf_field_potential(
     potential->d[2][2] = -axial_d_time;
 }
 
+// The uniform multipoles added to the potential as A_z, in the scaled units. knl[1]
+// > 0 focuses in x for the reference charge; the particle's charge multiplies the
+// whole potential in the Hamiltonian.
+GPUFUN
+void track_rf_magnet_potential(
+    const xt_float_or_tpsa q[6],
+    const RFSource* source,
+    RFPotential* potential
+) {
+    const xt_float_or_tpsa x = q[0] / source->k, y = q[1] / source->k;
+    xt_float_or_tpsa real = 1., imag = 0.;
+    const xt_float_or_tpsa factor = source->magnetic_scale / source->length;
+    for (int64_t n = 0; n <= source->order; ++n) {
+        const xt_float_or_tpsa normal = track_rf_magnet_coefficient(source, n, 0);
+        const xt_float_or_tpsa skew = track_rf_magnet_coefficient(source, n, 1);
+        potential->d[2][0] -= factor * (normal * real - skew * imag) / source->k;
+        potential->d[2][1] += factor * (normal * imag + skew * real) / source->k;
+        const xt_float_or_tpsa next_real = (real * x - imag * y) / (n + 1.);
+        imag = (real * y + imag * x) / (n + 1.);
+        real = next_real;
+        potential->a[2] -= factor * (normal * real - skew * imag);
+    }
+}
+
 // What a particle carries through the models besides its orbit: its spin, NULL
 // when it is not tracked, and its anomalous magnetic moment.
 typedef struct {
@@ -339,7 +378,8 @@ void track_rf_spin_rotate(double spin[3], double ax, double ay, double az) {
 
 // The Thomas-BMT rotations of the compact factors of the reduced models, from
 // the constant parts of their kicks. A transverse kick (dpx, dpy) at energy E:
-// kind 0 an edge (radial electric field), kind 1 the ponderomotive kick.
+// kind 0 an edge (radial electric field), kind 1 the ponderomotive kick, kind 2
+// a static magnetic field across the motion.
 GPUFUN
 void track_rf_spin_kick(const RFEffects* effects, double dpx, double dpy, double energy,
                         int kind) {
@@ -347,7 +387,9 @@ void track_rf_spin_kick(const RFEffects* effects, double dpx, double dpy, double
     const double a = effects->anomaly, gamma = energy, beta = sqrt(1. - 1. / (gamma * gamma));
     const double p = beta * gamma;
     double factor;
-    if (kind == 1) {
+    if (kind == 2)
+        factor = 1. + a * gamma;
+    else if (kind == 1) {
         const double radial =
             ((a + 1. / gamma) + beta * (a + 1. / (gamma + 1.))) / (1. + beta);
         factor = beta * gamma * (radial - 2. * (a + 1. / (gamma + 1.))) + 2.;
@@ -511,6 +553,35 @@ int track_rf_spin_fields(
         field->dB[axis][0] = dy * L + y * dL;
         field->dB[axis][1] = -dx * L - x * dL;
         field->dB[axis][2] = 0.;
+    }
+    // The static multipoles, the curl of the orbit's static potential:
+    // B_y + i B_x = c sum (kn + i sn) w^n / n! with w = (X + iY) / k, whose X and Y
+    // derivatives are F'/k and i F'/k.
+    if (source->order >= 0) {
+        const double k = source->k, c = source->magnetic_scale / (source->length * k);
+        const double wx = x / k, wy = y / k;
+        double re = 1., im = 0., by = 0., bx = 0., dby = 0., dbx = 0.;
+        for (int64_t n = 0; n <= source->order; ++n) {
+            const double kn = track_rf_magnet_coefficient(source, n, 0);
+            const double sn = track_rf_magnet_coefficient(source, n, 1);
+            by += c * (kn * re - sn * im);
+            bx += c * (kn * im + sn * re);
+            if (n < source->order) {
+                const double kn1 = track_rf_magnet_coefficient(source, n + 1, 0);
+                const double sn1 = track_rf_magnet_coefficient(source, n + 1, 1);
+                dby += c * (kn1 * re - sn1 * im) / k;
+                dbx += c * (kn1 * im + sn1 * re) / k;
+            }
+            const double next = (re * wx - im * wy) / (n + 1.);
+            im = (re * wy + im * wx) / (n + 1.);
+            re = next;
+        }
+        field->B[0] += bx;
+        field->B[1] += by;
+        field->dB[1][0] += dbx;
+        field->dB[1][1] += dby;
+        field->dB[2][0] += dby;
+        field->dB[2][1] -= dbx;
     }
     for (int j = 0; j < 3; ++j) {
         if (!isfinite(field->E[j]) || !isfinite(field->B[j])) return RF_MODEL_NONFINITE;

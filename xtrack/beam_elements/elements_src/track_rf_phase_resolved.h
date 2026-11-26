@@ -55,6 +55,7 @@ int track_rf_phase_resolved_flow(
     if (!track_rf_vector_finite(q, 6)) return RF_MODEL_NONFINITE;
     RFPotential potential;
     track_rf_field_potential(q, z, source, &potential);
+    track_rf_magnet_potential(q, source, &potential);
     if (!track_rf_vector_finite(potential.a, 4)) return RF_MODEL_NONFINITE;
 
     const xt_float_or_tpsa energy = q[5] - Q * potential.a[3];
@@ -168,6 +169,7 @@ int track_rf_phase_resolved_spin_generator(
     // Kinetic momenta: the potential's transverse part taken from the canonical.
     RFPotential potential;
     track_rf_field_potential(q, z, source, &potential);
+    track_rf_magnet_potential(q, source, &potential);
     const double gamma = q[5] - Q * potential.a[3];
     double u[3] = {q[3] - Q * potential.a[0], q[4] - Q * potential.a[1], 0.};
     const double shell = gamma * gamma - 1. - u[0] * u[0] - u[1] * u[1];

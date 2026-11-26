@@ -11,7 +11,7 @@ import xtrack as xt
 from ..random import RandomExponential, RandomUniformAccurate
 from ._common import (SynchrotronRadiationRecord, _HasKnlKsl, _docstring_general_notes,
                       _for_docstring_alignment)
-from .cavity import Cavity, _CAVITY_MODELS, _RF_FIELD_MODELS
+from .cavity import Cavity, _CAVITY_MODELS, _RF_FIELD_MODELS, _thin_slice_class
 
 # The longitudinal kicks with the magnet's own body and faces, and the RF
 # models; MagnetOverlappedCavity takes no drift-model names.
@@ -39,13 +39,18 @@ class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
         faces, with the RF energy kick added at each of the magnet's kicks. The
         static fields turn the spin and radiate, under the line's radiation
         model, as the magnet's; the RF kick, as Cavity's longitudinal maps,
-        does neither. The RF models of Cavity do not track static fields
-        yet and are refused.
+        does neither. The RF models of Cavity track the static
+        multipoles with the RF field: "_phase-resolved" in its potential, the
+        reduced models as an exact normal quadrupole body and thin kicks of the
+        other multipoles. In every model the faces of the static fields are the
+        magnet's. The radiation of the static fields in the RF models is
+        not tracked yet.
     integrator : str
-        As for Cavity's longitudinal models: it places the kicks.
+        As for Cavity's longitudinal or RF models, respectively.
     num_kicks : int
-        Number of kicks. Default is ``0``, one kick, as for a straight magnet
-        and a Cavity.'''
+        Number of kicks for the longitudinal models, or integration cells for
+        the RF models, as for Cavity. Check convergence with the static fields
+        as well as with the RF phase and voltage.'''
 
     __doc__ = '\n    '.join([_docstring_start, _HasKnlKsl._for_docstring,
                              _for_docstring_alignment, '\n', _docstring_general_notes, '\n\n'])
@@ -95,10 +100,12 @@ class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
     def model(self, value):
         if value not in _MOC_MODEL_IDS:
             raise ValueError(f'Invalid MagnetOverlappedCavity model: {value}')
+        # The RF models are Cavity's, with its checks.
         if _MOC_MODEL_IDS[value] in _RF_FIELD_MODELS:
-            raise ValueError(f'{value} does not track the static fields of a '
-                             'MagnetOverlappedCavity yet')
-        self._model = _MOC_MODEL_IDS[value]
+            Cavity.model.fset(self, value)
+        else:
+            Cavity.model.fset(self, 'adaptive')
+            self._model = _MOC_MODEL_IDS[value]
 
     @staticmethod
     def get_available_models():
@@ -106,7 +113,7 @@ class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
 
     @property
     def _thin_slice_class(self):
-        return xt.ThinSliceMagnetOverlappedCavity
+        return _thin_slice_class(self, xt.ThinSliceMagnetOverlappedCavity)
 
     @property
     def _thick_slice_class(self):
@@ -114,7 +121,7 @@ class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
 
     @property
     def _drift_slice_class(self):
-        return xt.DriftSliceMagnetOverlappedCavity
+        return _thin_slice_class(self, xt.DriftSliceMagnetOverlappedCavity)
 
     @property
     def _entry_slice_class(self):

@@ -125,8 +125,7 @@ void track_magnet_overlapped_cavity_face(
                                 backtrack ? -1. : 1.);
 }
 
-// The weights, backtracking, tapering and faces as in track_magnet_particles,
-// the RF settings as in track_rf_particles.
+// The weights, backtracking, tapering and faces as in track_magnet_particles.
 GPUFUN
 void track_magnet_overlapped_cavity_particles(
     const double weight,
@@ -153,26 +152,25 @@ void track_magnet_overlapped_cavity_particles(
     double phase,
     const double lag_taper,
     const double phase_taper,
-    const int64_t absolute_time
+    const int64_t absolute_time,
+    const int64_t rf_edge_entry_active,
+    const int64_t rf_edge_exit_active,
+    const double counter_amplitude,
+    const double counter_phase,
+    const int64_t n_cells,
+    const int64_t radial_order,
+    const double slice_offset
 ) {
-    // The RF models do not track the static fields yet.
-    if (model >= RF_MODEL_PHASE_RESOLVED) {
-        START_PER_PARTICLE_BLOCK(part0, part);
-            LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
-        END_PER_PARTICLE_BLOCK;
-        return;
-    }
+    // An RF model tracks the body; the faces are the magnet's for every model.
+    const int rf_model = model >= RF_MODEL_PHASE_RESOLVED;
 
     const int backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
     const double body_length = backtrack ? -length * weight : length * weight;
     double factor_knl_ksl_body = backtrack ? -weight : weight;
     double factor_knl_ksl_edge = 1.;
-    if (backtrack) voltage = -voltage;
 
     #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
         if (radiation_flag == 10) radiation_flag = radiation_flag_parent;  // from parent
-        lag += lag_taper;
-        phase += phase_taper;
     #endif
 
 #ifndef XTRACK_TPSA_TRACK
@@ -201,7 +199,28 @@ void track_magnet_overlapped_cavity_particles(
         track_magnet_overlapped_cavity_face(part0, backtrack, backtrack, length, order, knl, ksl,
                                             factor_knl_ksl_edge);
 
-    if (body_active) {
+    if (body_active && rf_model) {
+        // The static fields' radiation is not tracked by the RF models yet.
+        #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+        if (radiation_flag) {
+            START_PER_PARTICLE_BLOCK(part0, part);
+                LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
+            END_PER_PARTICLE_BLOCK;
+            return;
+        }
+        #endif
+        track_rf_model_particles(part0, weight, slice_offset, length, voltage, frequency,
+                                 harmonic, lag, phase, lag_taper, phase_taper,
+                                 counter_amplitude, counter_phase, n_cells, radial_order,
+                                 rf_edge_entry_active, rf_edge_exit_active, absolute_time,
+                                 num_kicks, model, integrator, order, knl, ksl);
+    }
+    else if (body_active) {
+        if (backtrack) voltage = -voltage;
+        #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+            lag += lag_taper;
+            phase += phase_taper;
+        #endif
         if (integrator == 0) integrator = 3;  // uniform
         if (model == 0) model = 5;  // drift-kick-drift-exact
         if (model == -1) {  // kick only

@@ -3,12 +3,15 @@ straight magnet with its faces, with the RF energy kick added to each of the mag
 kicks.
 """
 import pathlib
+from math import factorial
 
 import numpy as np
 import pytest
 import xobjects as xo
 import xtrack as xt
-from xobjects.test_helpers import for_all_test_contexts
+from scipy.constants import c as clight
+from xobjects.test_helpers import allow_kernel_compilation, for_all_test_contexts
+from xtrack._temp.lorentz_reference import HarmonicField, LorentzIntegrator, StaticField
 
 COORDS = ('x', 'px', 'y', 'py', 'zeta', 'delta')
 SPIN = ('spin_x', 'spin_y', 'spin_z')
@@ -203,16 +206,121 @@ def test_only_the_longitudinal_kick_and_the_rf_models_are_offered():
     assert rf.model == 'longitudinal-kick'
 
 
-@pytest.mark.parametrize('model', ['_phase-resolved', '_phase-averaged',
-                                   '_phase-resolved-paraxial', '_phase-resolved-frozen'])
-def test_rf_models_refuse_the_static_fields(model):
-    """Until they track them; a kernel reached anyway kills the particle."""
-    with pytest.raises(ValueError, match='does not track the static fields'):
-        xt.MagnetOverlappedCavity(length=LENGTH, **RF, **STATIC, model=model)
-    rf = xt.MagnetOverlappedCavity(length=LENGTH, **RF, **STATIC)
-    rf._model = xt.Cavity(length=LENGTH, **RF, model=model, counter_wave_amplitude=0.)._model
-    particles = xt.Particles(**REFERENCE, x=1e-3)
-    rf.track(particles)
+RF_MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial',
+             '_phase-resolved-frozen')
+FREQUENCY = 1.3e9
+RF_LENGTH = 5 * clight / FREQUENCY / 2
+RF_LAUNCH = dict(x=[1e-3, -2e-3, 5e-4], px=[1e-4, -2e-4, 0.], y=[-1.5e-3, 1e-3, 0.],
+                 py=[5e-5, 1e-4, 0.], zeta=[1e-3, -2e-3, 0.], delta=[1e-3, -1e-3, 0.])
+
+
+@pytest.mark.parametrize('model', RF_MODELS)
+@pytest.mark.parametrize('gradient', [20e6, 0.])
+@pytest.mark.parametrize('species', ['electron', 'proton'])
+def test_rf_models_track_the_static_multipoles(species, gradient, model):
+    """At gamma 400 against the Lorentz force and Thomas-BMT spin through the RF and
+    the uniform multipoles, B_y + i B_x = Brho (knl + i ksl)_n w^n / (n! L), with
+    every face off: the magnet's edges do not turn the spin, as hard ends do. The
+    reduced models turn it about the field across the motion, a relative error of
+    the angle times (a gamma - a) / (1 + a gamma)."""
+    p0c = xt.Particles(species).mass0 * np.sqrt(400.**2 - 1)
+    spin = dict(spin_x=[.6, 0., .8], spin_y=[0., .6, 0.], spin_z=[.8, .8, .6])
+    rf = xt.MagnetOverlappedCavity(length=RF_LENGTH, voltage=gradient * RF_LENGTH,
+                                   frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
+                                   edge_entry_active=0, edge_exit_active=0,
+                                   _rf_edge_entry_active=0, _rf_edge_exit_active=0,
+                                   num_kicks=160 if model == '_phase-resolved' else 32,
+                                   **STATIC)
+    rf.model = model
+    line = xt.Line(elements={'rf': rf})
+    line.particle_ref = xt.Particles(species, p0c=p0c)
+    line.configure_spin(True)
+    particles = xt.Particles(species, p0c=p0c, **RF_LAUNCH, **spin)
+    line.track(particles)
+
+    truth = xt.Particles(species, p0c=p0c, **RF_LAUNCH, **spin)
+    beta_c = min(rf.synchronous_beta, 1.)
+    field = HarmonicField.from_voltage([rf.wave_number, -rf.wave_number], [1., 0.], FREQUENCY,
+                                       RF_LENGTH, rf.voltage, rf.phase, beta_c,
+                                       charge=truth.q0)
+    delay = field.k * RF_LENGTH / 2 * (1 / truth.beta0[0] - 1 / beta_c)
+    field = HarmonicField(field.wave_numbers, field.amplitudes * np.exp(-1j * delay),
+                          field.frequency)
+    scale = p0c / clight / truth.q0 / RF_LENGTH
+    static = StaticField(normal=[scale * k / factorial(n) for n, k in enumerate(STATIC['knl'])],
+                         skew=[scale * k / factorial(n) for n, k in enumerate(STATIC['ksl'])])
+    LorentzIntegrator(RF_LENGTH, rf=field, static=static, order=rf.radial_order,
+                      faces=False, spin=True, rtol=1e-13, backend='c').track(truth)
+
+    position, kick, turning = {'_phase-resolved': (1e-16, 1e-13, 1e-9),
+                               '_phase-averaged': (1e-9, 3e-6, 2e-3),
+                               '_phase-resolved-paraxial': (1e-9, 3e-6, 1e-3),
+                               '_phase-resolved-frozen': (2e-9, 1e-4, 2e-3)}[model]
+    static_kick = max(np.max(abs(truth.px - np.array(RF_LAUNCH['px']))),
+                      np.max(abs(truth.py - np.array(RF_LAUNCH['py']))))
+    turn = max(np.max(abs(truth.spin_x - spin['spin_x'])),
+               np.max(abs(truth.spin_y - spin['spin_y'])))
+    assert np.all(particles.state == 1)
+    for name in ('x', 'y'):
+        xo.assert_allclose(getattr(particles, name), getattr(truth, name), rtol=0, atol=position)
+    for name in ('px', 'py'):
+        xo.assert_allclose(getattr(particles, name), getattr(truth, name), rtol=0,
+                           atol=kick * static_kick)
+    for name in SPIN:
+        xo.assert_allclose(getattr(particles, name), getattr(truth, name), rtol=0,
+                           atol=turning * turn)
+
+
+@pytest.mark.parametrize('model', RF_MODELS)
+def test_rf_models_backtrack_with_the_static_multipoles(model):
+    """Forward and back through the whole element, the static faces included."""
+    rf = xt.MagnetOverlappedCavity(length=RF_LENGTH, voltage=20e6 * RF_LENGTH,
+                                   frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
+                                   num_kicks=32, **STATIC)
+    rf.model = model
+    line = xt.Line(elements={'rf': rf})
+    line.particle_ref = xt.Particles('electron', p0c=200e6)
+    start = line.build_particles(**RF_LAUNCH)
+    particles = start.copy()
+    line.track(particles)
+    assert np.max(abs(particles.px - start.px)) > 1e-5
+    line.track(particles, backtrack=True)
+    for name in COORDS:
+        xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize('model', RF_MODELS)
+def test_rf_models_slice_with_the_static_multipoles(model):
+    """Two thick slices compose to the whole element, the faces at its ends."""
+    end = {}
+    for key, slicing in (('whole', None), ('thick 2', xt.Teapot(2, mode='thick'))):
+        rf = xt.MagnetOverlappedCavity(length=RF_LENGTH, voltage=20e6 * RF_LENGTH,
+                                       frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
+                                       num_kicks=32, **STATIC)
+        rf.model = model
+        line = xt.Line(elements={'rf': rf, 'end': xt.Marker()})
+        if slicing is not None:
+            line.slice_thick_elements([xt.Strategy(slicing)])
+        line.particle_ref = xt.Particles('electron', p0c=200e6)
+        line.build_tracker()
+        particles = line.build_particles(**{n: v[0] for n, v in RF_LAUNCH.items()})
+        line.track(particles, ele_stop='end')
+        end[key] = np.array([getattr(particles, n)[0] for n in COORDS])
+    xo.assert_allclose(end['thick 2'], end['whole'], rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize('model', RF_MODELS)
+def test_rf_models_refuse_the_static_fields_radiation(model):
+    """Not tracked yet: the particle is lost as unsupported, not tracked without it."""
+    rf = xt.MagnetOverlappedCavity(length=RF_LENGTH, voltage=1e6, frequency=FREQUENCY,
+                                   counter_wave_amplitude=0., **STATIC)
+    rf.model = model
+    line = xt.Line(elements=[rf])
+    line.particle_ref = xt.Particles('electron', p0c=1e9)
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    particles = line.build_particles(x=1e-3)
+    line.track(particles)
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
 
 

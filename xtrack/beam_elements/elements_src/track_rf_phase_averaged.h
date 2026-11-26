@@ -12,6 +12,7 @@
 // model, q = (X, Y, T, Px, Py, E), and the forward wave on axis is
 // Q forward cos(T - carrier Z).
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
+#include "xtrack/beam_elements/elements_src/track_rf_magnet.h"
 
 #define RF_PHASE_AVERAGED_MIDPOINT_ITERATIONS 60
 #define RF_PHASE_AVERAGED_MIDPOINT_TOLERANCE 1e-15
@@ -25,6 +26,34 @@ int track_rf_phase_averaged_drift(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg le
     q[0] += length * q[3] / pz;
     q[1] += length * q[4] / pz;
     if (!freeze_zeta) q[2] += length * q[5] / pz;
+    return RF_MODEL_OK;
+}
+
+// The static multipoles of a step, as in the frozen model: the normal quadrupole
+// is the exact body in metres with a clock relative to the reference, the others
+// thin kicks at the step's centre.
+typedef struct {
+    xt_float_or_tpsa gradient, reference_momentum;
+} RFAveragedMagnet;
+
+GPUFUN
+int track_rf_phase_averaged_magnet_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg length,
+                                        const RFSource* source, const RFAveragedMagnet* field,
+                                        const RFEffects* effects) {
+    if (xt_float_or_tpsa_is_zero(field->gradient))
+        return track_rf_phase_averaged_drift(q, length, source->freeze_zeta);
+    const xt_float_or_tpsa k = source->k;
+    xt_float_or_tpsa state[6] = {q[0] / k, q[1] / k, 0., q[3], q[4], q[5]};
+    const int status = track_rf_magnet_quadrupole(state, length / k, source->reference_beta,
+                                                  field->gradient, field->reference_momentum,
+                                                  source->freeze_zeta, effects);
+    if (status != RF_MODEL_OK) return status;
+    q[0] = k * state[0];
+    q[1] = k * state[1];
+    if (!source->freeze_zeta) q[2] += k * state[2] + length / source->reference_beta;
+    q[3] = state[3];
+    q[4] = state[4];
+    q[5] = state[5];
     return RF_MODEL_OK;
 }
 
@@ -255,11 +284,13 @@ GPUFUN
 int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                  xt_float_or_tpsa_arg z_mid, xt_float_or_tpsa_arg gradient,
                                  xt_float_or_tpsa_arg counter_gradient, xt_float_or_tpsa_arg Q,
-                                 const RFSource* source, const RFEffects* effects) {
+                                 const RFSource* source, const RFAveragedMagnet* field,
+                                 const RFEffects* effects) {
     const int freeze_energy = source->freeze_energy, freeze_zeta = source->freeze_zeta;
     const xt_float_or_tpsa coefficient = h * counter_gradient * counter_gradient / 32.;
     const xt_float_or_tpsa phase = source->carrier * z_mid;
-    int status = track_rf_phase_averaged_drift(q, .5 * h, freeze_zeta);
+    const int inverse = xt_float_or_tpsa_const_part(h) < 0.;
+    int status = track_rf_phase_averaged_magnet_body(q, .5 * h, source, field, effects);
     if (status == RF_MODEL_OK)
         status = track_rf_phase_averaged_ponderomotive(q, coefficient, freeze_zeta, effects);
     // The radial kick straddles the energy kick: all of it on one side would be
@@ -271,8 +302,14 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                                   freeze_zeta);
         // The energy kick, then, at its mean energy, the carrier precession in
         // the forward wave's radial fields and the kick's longitudinal-field
-        // rotation from the kinetic momenta.
+        // rotation from the kinetic momenta. The static spin rotation does
+        // not commute with the RF rotation; invert their order on a negative step.
         if (side == 0 && status == RF_MODEL_OK) {
+            if (inverse)
+                track_rf_magnet_multipole_kick(q[0] / source->k, q[1] / source->k, &q[3], &q[4],
+                                               source, Q, h / source->k,
+                                               !xt_float_or_tpsa_is_zero(field->gradient), effects,
+                                               xt_float_or_tpsa_const_part(q[5]));
             const double px = xt_float_or_tpsa_const_part(q[3]);
             const double py = xt_float_or_tpsa_const_part(q[4]);
             const double E0 = xt_float_or_tpsa_const_part(q[5]);
@@ -300,10 +337,16 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                   xt_float_or_tpsa_const_part(q[0]),
                                   xt_float_or_tpsa_const_part(q[1]), px, py, d_energy);
         }
+        if (side == 0 && status == RF_MODEL_OK && !inverse)
+            track_rf_magnet_multipole_kick(q[0] / source->k, q[1] / source->k, &q[3], &q[4],
+                                           source, Q, h / source->k,
+                                           !xt_float_or_tpsa_is_zero(field->gradient), effects,
+                                           xt_float_or_tpsa_const_part(q[5]));
     }
     if (status == RF_MODEL_OK)
         status = track_rf_phase_averaged_ponderomotive(q, coefficient, freeze_zeta, effects);
-    if (status == RF_MODEL_OK) status = track_rf_phase_averaged_drift(q, .5 * h, freeze_zeta);
+    if (status == RF_MODEL_OK)
+        status = track_rf_phase_averaged_magnet_body(q, .5 * h, source, field, effects);
     return status;
 }
 
@@ -326,8 +369,17 @@ GPUFUN
 int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                                  xt_float_or_tpsa_arg z_end, int64_t cells, int64_t integrator,
                                  int reverse, int first_face,
-                                 int last_face, xt_float_or_tpsa_arg Q, const RFSource* source,
-                                 const RFEffects* effects) {
+                                 int last_face, xt_float_or_tpsa_arg reference_momentum,
+                                 xt_float_or_tpsa_arg Q,
+                                 const RFSource* source, const RFEffects* effects) {
+    // Static multipoles as in the frozen model: the normal quadrupole is an exact
+    // body, the others thin.
+    RFAveragedMagnet field;
+    field.gradient = 0.;
+    if (source->order >= 1)
+        field.gradient = Q * source->magnetic_scale * track_rf_magnet_coefficient(source, 1, 0)
+                         / source->length;
+    field.reference_momentum = reference_momentum;
     const xt_float_or_tpsa gradient = Q * source->forward;
     const xt_float_or_tpsa counter = Q * source->backward;
     const xt_float_or_tpsa z_left = reverse ? z_end : z_start;
@@ -350,7 +402,7 @@ int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_s
         for (int m = 0; m < substeps && status == RF_MODEL_OK; ++m) {
             const xt_float_or_tpsa sub = weights[m] * step;
             status = track_rf_phase_averaged_step(q, sub, position + .5 * sub, gradient, counter,
-                                                  Q, source, effects);
+                                                  Q, source, &field, effects);
             position += sub;
         }
     }
