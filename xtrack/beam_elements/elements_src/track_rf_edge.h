@@ -225,7 +225,7 @@ void track_rf_edge_series(
 }
 
 // The generator G of the hard face at Z0, `jump` +1 where the field starts and
-// -1 where it ends, and its gradient along q, summed over the two waves to the
+// -1 where it ends, and its gradient along q, summed over the waves to the
 // source's radial order. With `fields`, the line integrals of E and B along the
 // same tangent, for the spin.
 GPUFUN
@@ -253,18 +253,32 @@ int track_rf_edge_generator(
     xt_float_or_tpsa partial[5] = {0., 0., 0., 0., 0.};
     if (fields)
         for (int i = 0; i < 6; ++i) fields[i] = 0.;
-    for (int wave = 0; wave < 2; ++wave) {
+    const int64_t waves = source->num_harmonics > 0 ? source->num_harmonics : 2;
+    for (int64_t wave = 0; wave < waves; ++wave) {
         // A_m = forward at alpha = carrier, backward e^(-i counter_phase) at
-        // -carrier, as track_rf_field_profile.
-        const double direction = wave ? -1. : 1.;
-        const xt_float_or_tpsa alpha = direction * source->carrier;
-        const xt_float_or_tpsa amplitude = wave ? source->backward : source->forward;
-        if (xt_float_or_tpsa_is_zero(amplitude)) continue;
-        xt_float_or_tpsa angle = alpha * z0 - T;
-        if (wave) angle -= source->counter_phase;
+        // -carrier, or forward c_m at kappa_m, as track_rf_field_profile;
         // phase = jump A_m e^(i (alpha Z0 - T)), and p = i Q phase.
-        const xt_float_or_tpsa phase_re = jump * amplitude * cos(angle);
-        const xt_float_or_tpsa phase_im = jump * amplitude * sin(angle);
+        xt_float_or_tpsa alpha, phase_re, phase_im;
+        if (source->num_harmonics > 0) {
+            const double re = source->harmonic_re[wave] / source->harmonic_scale;
+            const double im = source->harmonic_im[wave] / source->harmonic_scale;
+            if (re == 0. && im == 0.) continue;
+            alpha = source->harmonic_wave_number[wave] / source->k;
+            const xt_float_or_tpsa angle = alpha * z0 - T;
+            const xt_float_or_tpsa c = cos(angle), s = sin(angle);
+            phase_re = jump * source->forward * (re * c - im * s);
+            phase_im = jump * source->forward * (re * s + im * c);
+        }
+        else {
+            const double direction = wave ? -1. : 1.;
+            alpha = direction * source->carrier;
+            const xt_float_or_tpsa amplitude = wave ? source->backward : source->forward;
+            if (xt_float_or_tpsa_is_zero(amplitude)) continue;
+            xt_float_or_tpsa angle = alpha * z0 - T;
+            if (wave) angle -= source->counter_phase;
+            phase_re = jump * amplitude * cos(angle);
+            phase_im = jump * amplitude * sin(angle);
+        }
         const xt_float_or_tpsa p_re = -Q * phase_im, p_im = Q * phase_re;
         xt_float_or_tpsa series[5][2], line_fields[5][2];
         track_rf_edge_series(alpha, rho, w, M, fields ? tangent : NULL, series,

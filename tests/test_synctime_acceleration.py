@@ -957,6 +957,7 @@ def test_synctime_sliced_rf_cavity_on_ramp(mode, element_type, voltage_attr):
 
 @pytest.mark.parametrize('element_type, kwargs', [
     (xt.MagnetOverlappedCavity, {}),
+    (xt.FieldExpansionCavity, dict(wave_numbers=[20.], amplitudes=[1.])),
 ])
 def test_synctime_installation_before_rf_field_models(element_type, kwargs):
     line = xt.Line(elements={
@@ -973,6 +974,7 @@ def test_synctime_installation_before_rf_field_models(element_type, kwargs):
     (xt.Cavity, dict(model='_phase-resolved')),
     (xt.Cavity, dict(model='adaptive')),
     (xt.MagnetOverlappedCavity, dict(model='_phase-resolved')),
+    (xt.FieldExpansionCavity, dict(wave_numbers=[20.], amplitudes=[1.])),
 ])
 def test_synctime_installation_before_sliced_rf_field_models(element_type, kwargs):
     line = xt.Line(elements={

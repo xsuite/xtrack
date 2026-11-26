@@ -1948,6 +1948,8 @@ def test_env_new_allowed_elements(cls_name):
     elif cls_name == 'BFieldExpansion':
         env.new('e', cls, length=0.2, ksc=[[0., 0.]], knc=[[0., 0.]],
                 ksolc=[0., 0.])
+    elif cls_name == 'FieldExpansionCavity':
+        env.new('e', cls, length=.3, frequency=1e9, wave_numbers=[20.], amplitudes=[1.])
     else:
         env.new('e', cls)
 
@@ -5556,3 +5558,32 @@ def test_env_new_magnet_overlapped_cavity():
     env['k'] = .2
     assert env['rf'].voltage == 2e6
     assert env['rf'].knl[1] == .2
+
+
+def test_env_new_field_expansion_cavity():
+    env = xt.Environment()
+    env['v'] = 1e6
+    env.new('rf', xt.FieldExpansionCavity, length=.3, frequency=1e9,
+            voltage='v', wave_numbers=[20., 30.], amplitudes=[1., .2j])
+    assert isinstance(env['rf'], xt.FieldExpansionCavity)
+    env['v'] = 2e6
+    assert env['rf'].voltage == 2e6
+    np.testing.assert_array_equal(env['rf'].wave_numbers, [20., 30.])
+    np.testing.assert_array_equal(env['rf'].amplitudes, [1., .2j])
+    env.set('rf', amplitudes=[2., .3j])
+    np.testing.assert_array_equal(env['rf'].amplitudes, [2., .3j])
+
+
+def test_env_set_field_expansion_cavity_amplitudes_replaces_expressions():
+    env = xt.Environment()
+    env['a'], env['b'] = 1., .2
+    env.new('rf', xt.FieldExpansionCavity, length=.3, voltage=1e6, frequency=1e9,
+            wave_numbers=[20., 30.], amplitudes_re=['a', .1], amplitudes_im=[0., 'b'])
+    env['derived'] = 2 * env.ref['rf'].amplitudes_re[0]
+    np.testing.assert_array_equal(env['rf'].amplitudes, [1., .1 + .2j])
+    env.set('rf', amplitudes=[2., .3j])
+    np.testing.assert_array_equal(env['rf'].amplitudes, [2., .3j])
+    assert env['derived'] == 4.
+    env['a'], env['b'] = 3., 4.
+    np.testing.assert_array_equal(env['rf'].amplitudes, [2., .3j])
+    assert env['derived'] == 4.

@@ -9,6 +9,7 @@ from .bfield_expansion import BFieldExpansion
 from .cavity import Cavity
 from .crab_cavity import CrabCavity
 from .magnet_overlapped_cavity import MagnetOverlappedCavity
+from .field_expansion_cavity import FieldExpansionCavity
 from .device import Device
 from .multipole import Multipole
 from .octupole import Octupole
@@ -220,6 +221,29 @@ class ThickSliceMagnetOverlappedCavity(_ThickSliceElementBase, BeamElement):
 
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/thick_slice_magnet_overlapped_cavity.h"'
+    ]
+
+    def __init__(self, slice_offset=None, **kwargs):
+        if slice_offset is not None:
+            parent = kwargs['_parent']
+            kwargs['_slice_offset_fraction'] = slice_offset / parent.length
+        super().__init__(**kwargs)
+
+    @property
+    def slice_offset(self):
+        return self._slice_offset_fraction * self._parent.length
+
+class ThickSliceFieldExpansionCavity(_ThickSliceElementBase, BeamElement):
+
+    _xofields = {
+        '_parent': xo.Ref(FieldExpansionCavity),
+        **COMMON_SLICE_XO_FIELDS,
+        '_slice_offset_fraction': xo.Float64,
+    }
+    del _xofields['slice_offset']
+
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thick_slice_field_expansion_cavity.h"'
     ]
 
     def __init__(self, slice_offset=None, **kwargs):

@@ -38,10 +38,17 @@ typedef struct {
     double ks;
     GPUGLMEM const double *knl, *ksl;
     int64_t order;
+    // Space harmonics, 0 without: wave numbers [1/m] and amplitudes, the speed at
+    // which `voltage` is the crest gain, and their table, used while table_key
+    // matches the length, wave numbers and amplitudes it was built from.
+    int64_t num_harmonics, table_points;
+    GPUGLMEM const double *wave_numbers, *amplitudes_re, *amplitudes_im, *table, *table_key;
+    double calibration_beta, table_z0, table_dz;
 } RFSettings;
 
 // Cells of an RF model without `num_kicks`, per half wavelength of the RF
-// or of the cells if shorter, as measured on smooth envelopes: phase-resolved 16,
+// or of the cells or fastest harmonic if shorter, including the reference phase slip
+// relative to a wave at c, as measured on smooth envelopes: phase-resolved 16,
 // at least 64; phase-averaged 2, or 1 below half of one; paraxial 2, or 4 with a
 // counter wave, at least 8 and one per 2 % of V/E, as its kick error is about
 // (dE/E per step)^2. Frozen: its mesh error, (A/6 + A R/4 + R^2/8) / n^2 of the
@@ -69,6 +76,8 @@ int64_t track_rf_model_cells(const RFSettings* el, double frequency,
     double half_waves = fmax(half_wave > 0. ? el->length / half_wave : 0., (double)el->n_cells);
     if (half_wave > 0.)
         half_waves = fmax(half_waves, el->length / half_wave * (inverse_beta_z - 1.));
+    for (int64_t m = 0; m < el->num_harmonics; ++m)
+        half_waves = fmax(half_waves, fabs(el->wave_numbers[m]) * el->length / PI);
     if (el->model == RF_MODEL_PHASE_AVERAGED || el->model == RF_MODEL_PARAXIAL) {
         const double per_half =
             el->model == RF_MODEL_PARAXIAL && el->counter_wave_amplitude > 0. ? 4. : 2.;
@@ -153,7 +162,30 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     }
 
     RFSource source;
-    if (status == RF_MODEL_OK)
+    if (status == RF_MODEL_OK && el->num_harmonics > 0) {
+        // Only "_phase-resolved" tracks space harmonics.
+        if (el->model != RF_MODEL_PHASE_RESOLVED) status = RF_MODEL_ARGUMENT;
+        else
+            status = track_rf_field_prepare_harmonics(
+                frequency, el->voltage, el->length, el->phase, el->calibration_beta, mass0, q0,
+                el->num_harmonics, el->wave_numbers, el->amplitudes_re, el->amplitudes_im,
+                &source);
+        if (status == RF_MODEL_OK && el->table) {
+            const int64_t n = el->num_harmonics;
+            int valid = el->length == el->table_key[0];
+            for (int64_t m = 0; m < n && valid; ++m)
+                valid = el->wave_numbers[m] == el->table_key[1 + m]
+                        && el->amplitudes_re[m] == el->table_key[1 + n + m]
+                        && el->amplitudes_im[m] == el->table_key[1 + 2 * n + m];
+            if (valid) {
+                source.table = el->table;
+                source.table_points = el->table_points;
+                source.table_z0 = el->table_z0;
+                source.table_dz = el->table_dz;
+            }
+        }
+    }
+    else if (status == RF_MODEL_OK)
         status = track_rf_field_prepare(frequency, el->voltage, el->length, el->phase,
                                         el->counter_wave_amplitude, el->counter_wave_phase,
                                         calibration_beta, wave_number, mass0, q0, &source);
@@ -599,7 +631,19 @@ void track_rf_body_single_particle(
 }
 
 // An RF model through the particles, with one cache of the paraxial steps per
-// call and thread; `ks` 0 and `order` -1 without static fields.
+// call and thread.
+GPUFUN
+void track_rf_settings_particles(LocalParticle* part0, const RFSettings* rf) {
+    RFMagnusCache cache;
+    track_rf_magnus_cache_init(&cache);
+    START_PER_PARTICLE_BLOCK(part0, part);
+        track_rf_model_single_particle(rf, part, &cache);
+    END_PER_PARTICLE_BLOCK;
+    track_rf_magnus_cache_free(&cache);
+}
+
+// Cavity's and MagnetOverlappedCavity's fields through an RF model; `ks` 0
+// and `order` -1 without static fields.
 GPUFUN
 void track_rf_model_particles(LocalParticle* part0, double weight, double slice_offset,
                               double length, double voltage, double frequency,
@@ -633,12 +677,10 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
     rf.knl = knl;
     rf.ksl = ksl;
     rf.order = order;
-    RFMagnusCache cache;
-    track_rf_magnus_cache_init(&cache);
-    START_PER_PARTICLE_BLOCK(part0, part);
-        track_rf_model_single_particle(&rf, part, &cache);
-    END_PER_PARTICLE_BLOCK;
-    track_rf_magnus_cache_free(&cache);
+    rf.num_harmonics = rf.table_points = 0;
+    rf.wave_numbers = rf.amplitudes_re = rf.amplitudes_im = rf.table = rf.table_key = NULL;
+    rf.calibration_beta = rf.table_z0 = rf.table_dz = 0.;
+    track_rf_settings_particles(part0, &rf);
 }
 
 GPUFUN
@@ -802,6 +844,55 @@ void track_rf_particles(
 
 
     }
+}
+
+// A field of space harmonics (FieldExpansionCavity) through "_phase-resolved",
+// `model` 0 or 10; its table has table_points rows of RF_MODEL_TABLE_ROW.
+GPUFUN
+void track_rf_harmonic_particles(LocalParticle* part0, double weight,
+                                 double length, double voltage, double frequency,
+                                 double harmonic, double lag, double phase, double lag_taper,
+                                 double phase_taper, double calibration_beta,
+                                 int64_t num_harmonics, GPUGLMEM const double* wave_numbers,
+                                 GPUGLMEM const double* amplitudes_re,
+                                 GPUGLMEM const double* amplitudes_im, int64_t table_points,
+                                 double table_z0, double table_dz,
+                                 GPUGLMEM const double* table_key,
+                                 GPUGLMEM const double* table, int64_t radial_order,
+                                 int64_t edge_entry_active, int64_t edge_exit_active,
+                                 int64_t absolute_time, int64_t num_kicks, int64_t model,
+                                 int64_t integrator, double slice_offset) {
+    RFSettings rf;
+    rf.weight = weight;
+    rf.slice_offset = slice_offset;
+    rf.length = length;
+    rf.voltage = voltage;
+    rf.frequency = frequency;
+    rf.harmonic = harmonic;
+    rf.phase = phase + phase_taper + DEG2RAD * (lag + lag_taper);
+    rf.counter_wave_amplitude = rf.counter_wave_phase = 0.;
+    rf.n_cells = 0;
+    rf.radial_order = radial_order;
+    rf.edge_entry_active = edge_entry_active;
+    rf.edge_exit_active = edge_exit_active;
+    rf.absolute_time = absolute_time;
+    rf.num_kicks = num_kicks;
+    rf.model = model == 0 ? RF_MODEL_PHASE_RESOLVED : model;
+    rf.integrator = integrator;
+    rf.ks = 0.;
+    rf.knl = rf.ksl = NULL;
+    rf.order = -1;
+    rf.num_harmonics = num_harmonics;
+    rf.wave_numbers = wave_numbers;
+    rf.amplitudes_re = amplitudes_re;
+    rf.amplitudes_im = amplitudes_im;
+    rf.calibration_beta = calibration_beta;
+    rf.table_points = table_points;
+    rf.table = table_points > 1 ? table : NULL;
+    rf.table_z0 = table_z0;
+    rf.table_dz = table_dz;
+    rf.table_key = table_key;
+    track_rf_settings_particles(part0, &rf);
 }
 
 #endif

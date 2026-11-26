@@ -60,6 +60,36 @@ def test_cavity_rf_model_setters():
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
 
 
+@pytest.mark.parametrize('cavity_class', [xt.Cavity, xt.MagnetOverlappedCavity])
+def test_rf_model_nonfinite_length_refused(cavity_class):
+    settings = dict(voltage=1e6, frequency=FREQUENCY)
+    for length in (np.inf, np.nan):
+        with pytest.raises(ValueError, match='positive length'):
+            cavity_class(model='_phase-resolved', length=length, **settings)
+        cavity = cavity_class(model='adaptive', length=length, **settings)
+        with pytest.raises(ValueError, match='positive length'):
+            cavity.model = '_phase-resolved'
+        assert cavity.model == 'adaptive'
+
+
+@pytest.mark.parametrize('cavity_class', [xt.Cavity, xt.MagnetOverlappedCavity,
+                                          xt.FieldExpansionCavity])
+@pytest.mark.parametrize('q0', [1., 0.])
+def test_rf_model_invalid_num_kicks_after_selection(cavity_class, q0):
+    settings = dict(length=.3, voltage=1e6, frequency=FREQUENCY,
+                    model='_phase-resolved')
+    if cavity_class is xt.FieldExpansionCavity:
+        settings.update(wave_numbers=[20.], amplitudes=[1.])
+    cavity = cavity_class(**settings)
+    particles = xt.Particles(q0=q0, mass0=xt.PROTON_MASS_EV, p0c=1e9, x=1e-3)
+    valid = particles.copy()
+    cavity.track(valid)
+    assert valid.state[0] == 1
+    cavity.num_kicks = -2
+    cavity.track(particles)
+    assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
+
+
 @pytest.mark.parametrize('model', (*REDUCED_MODELS, '_phase-resolved-frozen'))
 def test_cavity_rf_model_radial_order_refused(model):
     """The other models keep their own radial order."""
