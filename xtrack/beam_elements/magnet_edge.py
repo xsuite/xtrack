@@ -13,7 +13,9 @@ from ..random import (
 )
 from ._common import (
     _NOEXPR_FIELDS,
+    SynchrotronRadiationRecord,
     _HasKnlKsl,
+    _check_magnet_multipole_order,
 )
 from ._edge import (
     EDGE_ACTIVE,
@@ -56,7 +58,7 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
         with zeros according to ``kl_order``.
     kl_order : int
         Order of knl and ksl. If not provided, will either be inferred from
-        knl and/or ksl or set to -1.
+        knl and/or ksl or set to -1. The maximum supported order is 20.
     length : float
         Length of the magnet. Only necessary if integrated strengths are given.
     half_gap : float
@@ -75,6 +77,7 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
     """
     isthick = True
     has_backtrack = True
+    _magnet_plan = True  # a magnet of faces only (magnet_plans.py)
 
     _xofields = {
         # Fringe mask of the face (edge_flags.h)
@@ -100,6 +103,8 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
     ]
 
     _depends_on = [RandomUniformAccurate, RandomExponential]
+    # A magnet (of faces only): its kernel holds the radiation of the magnets
+    _internal_record_class = SynchrotronRadiationRecord
 
     _repr_fields = [
         'model', 'is_exit', 'kn', 'ks', 'k_order', 'knl', 'ksl', 'kl_order',
@@ -130,6 +135,7 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
         knl, ksl = kwargs.pop('knl', []), kwargs.pop('ksl', [])
         kl_multipolar_kwargs = self._prepare_multipolar_params(
             kl_order, skip_factorial=True, order_name='kl_order', knl=knl, ksl=ksl)
+        _check_magnet_multipole_order(kl_multipolar_kwargs['kl_order'], 'kl_order')
         kwargs.update(kl_multipolar_kwargs)
 
         self.xoinitialize(**kwargs)

@@ -20,12 +20,13 @@
 GPUFUN
 void ThinSliceSextupole_prepare_magnet(
         ThinSliceSextupoleData el,
-        MagnetPlan* plan,
+        MagnetPlan plan,
         LocalParticle* part0
 ) {
 
-    MagnetFace entry_face = MagnetFace_empty(0);
-    MagnetFace exit_face = MagnetFace_empty(1);
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_set_entry_face(plan, backtrack);
+    MagnetFace exit_face = MagnetPlan_set_exit_face(plan, backtrack);
 
     // clang-format off
     MagnetSettings magnet;
@@ -56,7 +57,7 @@ void ThinSliceSextupole_prepare_magnet(
     //     y0_solenoid, rbend_model, rbend_compensate_sagitta, rbend_shift,
     //     rbend_angle_diff, length_straight, body_active
     // clang-format on
-    MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
+    MagnetPlan_prepare(plan, &magnet, part0);
 }
 
 #endif // XTRACK_THIN_SLICE_SEXTUPOLE_H

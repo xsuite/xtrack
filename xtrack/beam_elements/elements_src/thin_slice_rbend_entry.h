@@ -20,13 +20,14 @@
 GPUFUN
 void ThinSliceRBendEntry_prepare_magnet(
         ThinSliceRBendEntryData el,
-        MagnetPlan* plan,
+        MagnetPlan plan,
         LocalParticle* part0
 ) {
 
-    MagnetFace entry_face = MagnetFace_empty(0);
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_set_entry_face(plan, backtrack);
     EDGE_LOAD_BEND(entry_face, ThinSliceRBendEntryData_get__parent_, el, entry);
-    MagnetFace exit_face = MagnetFace_empty(1);
+    MagnetFace exit_face = MagnetPlan_set_exit_face(plan, backtrack);
 
     // clang-format off
     MagnetSettings magnet;
@@ -56,7 +57,7 @@ void ThinSliceRBendEntry_prepare_magnet(
     //     weight, num_multipole_kicks, model, integrator, radiation_record,
     //     hxl, k3, k0s, k1s, k2s, k3s, ks, dks_ds, x0_solenoid, y0_solenoid
     // clang-format on
-    MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
+    MagnetPlan_prepare(plan, &magnet, part0);
 }
 
 #endif // XTRACK_ENTRY_SLICE_RBEND_H
