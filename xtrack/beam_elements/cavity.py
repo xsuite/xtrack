@@ -36,12 +36,14 @@ _RADIAL_ORDERS = (2, 4, 6, 8)
 
 def _thin_slice_class(element, cls):
     """A thin or drift slice class of `element`, or of its class when element is
-    None (as the tracker asks to compile the slice kernels). An RF model
-    has no thin slices: an AttributeError, which the tracker passes over and the
-    slicer reports."""
+    None (as the tracker asks to compile the slice kernels). An RF model,
+    and a solenoid as in a UniformSolenoid, has no thin slices: an
+    AttributeError, which the tracker passes over and the slicer reports."""
     if element is not None and element._model in _RF_FIELD_MODELS:
         raise AttributeError(f'Thin slicing is not supported for the {element.model} '
                              "model; use mode='thick'")
+    if element is not None and getattr(element, 'ks', 0.) != 0.:
+        raise AttributeError("Thin slicing is not supported with a solenoid; use mode='thick'")
     return cls
 
 class Cavity(_HasModelRF, _HasIntegrator, BeamElement):

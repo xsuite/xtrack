@@ -23,6 +23,7 @@ void MagnetOverlappedCavity_track_local_particle(
         /*inv_factorial_order*/   MagnetOverlappedCavityData_get_inv_factorial_order(el),
         /*knl*/                   MagnetOverlappedCavityData_getp1_knl(el, 0),
         /*ksl*/                   MagnetOverlappedCavityData_getp1_ksl(el, 0),
+        /*ks*/                    MagnetOverlappedCavityData_get_ks(el),
         /*num_multipole_kicks*/   MagnetOverlappedCavityData_get_num_kicks(el),
         /*model*/                 ((MagnetOverlappedCavityData_get_model(el) == 1) ? 0 : MagnetOverlappedCavityData_get_model(el)), // longitudinal-kick is adaptive
         /*integrator*/            MagnetOverlappedCavityData_get_integrator(el),

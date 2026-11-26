@@ -16,6 +16,93 @@ REDUCED_MODELS = ('_phase-averaged', '_phase-resolved-paraxial')
 ALL_MODELS = (*MODELS, '_phase-resolved-frozen')
 
 
+@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('overlapped', [False, True])
+def test_cavity_zero_voltage_and_frequency_with_cells(model, overlapped):
+    settings = dict(model=model, length=.5, voltage=0., frequency=0., num_kicks=24)
+    cavity = (xt.MagnetOverlappedCavity(ks=.5, **settings) if overlapped
+              else xt.Cavity(**settings))
+    start = xt.Particles('proton', p0c=1e9, x=1e-3, px=.01, zeta=1e-3)
+    reference = start.copy()
+    cavity.track(reference)
+    cavity.n_cells = 5
+    p = start.copy()
+    cavity.track(p)
+    assert reference.state[0] == p.state[0] == 1
+    xo.assert_allclose(p.s, cavity.length, rtol=0, atol=1e-14)
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize('model', MODELS)
+def test_cavity_neutral_reference_drifts(model):
+    start = xt.Particles(q0=0., mass0=939.565e6, p0c=1e9, x=.001, px=.01,
+                         y=-.002, py=.02, zeta=.003, delta=.02, spin_x=1.)
+    reference = start.copy()
+    xt.DriftExact(length=.3).track(reference)
+    for voltage, frequency in ((0., 0.), (1e6, FREQUENCY)):
+        cavity = xt.Cavity(length=.3, voltage=voltage, frequency=frequency,
+                           model=model, counter_wave_amplitude=0.)
+        p = start.copy()
+        cavity.track(p)
+        assert p.state[0] == 1
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's', 'spin_x', 'spin_y', 'spin_z'):
+            xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-15)
+
+
+def test_cavity_neutral_sliced_backtracking():
+    start = xt.Particles(q0=0., mass0=939.565e6, p0c=1e9, x=.001, px=.01,
+                         y=-.002, py=.02, zeta=.003, delta=.02)
+    cavity = xt.Cavity(length=.3, voltage=1e6, frequency=FREQUENCY,
+                       model='_phase-resolved')
+    line = xt.Line(elements={'rf': cavity}, particle_ref=start.copy())
+    line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))], with_progress=False)
+    p = start.copy()
+    reference = start.copy()
+    xt.DriftExact(length=.3).track(reference)
+    line.track(p)
+    assert p.state[0] == 1
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-15)
+    line.track(p, backtrack=True)
+    assert p.state[0] == 1
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+        xo.assert_allclose(getattr(p, name), getattr(start, name), rtol=0, atol=1e-15)
+
+
+@pytest.mark.parametrize('magnet', [dict(knl=[0., .5]), dict(ks=.5)])
+def test_rf_neutral_reference_and_static_rigidity(magnet):
+    settings = dict(length=.3, voltage=1e6, frequency=FREQUENCY, model='_phase-resolved')
+    neutral = xt.Particles(q0=0., mass0=939.565e6, p0c=1e9, x=.001, px=.01, delta=.02)
+    reference = neutral.copy()
+    xt.DriftExact(length=.3).track(reference)
+    p = neutral.copy()
+    xt.MagnetOverlappedCavity(**settings).track(p)
+    assert p.state[0] == 1
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+        xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-15)
+
+    # Nonzero magnetic strengths cannot be calibrated from a neutral reference.
+    cavity = xt.MagnetOverlappedCavity(**magnet, **settings, edge_exit_active=0)
+    p = neutral.copy()
+    cavity.track(p)
+    assert p.state[0] == -61
+
+
+def test_cavity_rf_models_with_reference_beta_rounded_to_one():
+    start = xt.Particles('electron', p0c=1e14)
+    assert start.beta0[0] == 1.
+    cavity = xt.Cavity(length=.3, voltage=1e6, frequency=FREQUENCY,
+                       phase=np.pi / 2, counter_wave_amplitude=0., num_kicks=64)
+    for model in ALL_MODELS:
+        cavity.model = model
+        particles = start.copy()
+        cavity.track(particles)
+        assert particles.state[0] == 1, model
+        xo.assert_allclose(particles.s, cavity.length, rtol=0, atol=1e-15)
+        xo.assert_allclose(particles.energy - start.energy, cavity.voltage, rtol=0, atol=10.)
+
+
 @pytest.mark.parametrize('model', ALL_MODELS)
 def test_cavity_rf_model_decelerating_particle_cannot_track(model):
     """1 MeV protons against 5 MV, a field static over their transit."""

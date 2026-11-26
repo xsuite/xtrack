@@ -10,9 +10,10 @@
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/track_rf.h"
 
-// The longitudinal-kick model: a straight magnet's body, an exact drift and its
-// multipole kicks, with the RF energy kick added at each kick; its spin and
-// radiation step is the magnet body's (track_magnet.h) for a straight magnet.
+// The longitudinal-kick model: a straight magnet's body, an exact drift or the
+// solenoid's map and its multipole kicks, with the RF energy kick added at each
+// kick; its spin and radiation step is the magnet body's (track_magnet.h) for a
+// straight magnet.
 GPUFUN
 void track_magnet_overlapped_cavity_body_single_particle(
     LocalParticle* part,
@@ -22,6 +23,7 @@ void track_magnet_overlapped_cavity_body_single_particle(
     GPUGLMEM const double* knl,
     GPUGLMEM const double* ksl,
     const double factor_knl_ksl,
+    xt_float_or_tpsa_arg ks,
     const int64_t num_kicks,
     const int8_t kick_rot_frame,
     const int8_t drift_model,
@@ -43,7 +45,7 @@ void track_magnet_overlapped_cavity_body_single_particle(
 ) {
 
     #define MOC_DRIFT(part, dlength) \
-        track_magnet_drift_single_particle(part, (dlength), 0., 0., 0., 0., 0., 0., drift_model)
+        track_magnet_drift_single_particle(part, (dlength), 0., 0., ks, 0., 0., 0., drift_model)
 
     // The two kicks change disjoint coordinates; a zero voltage gives no kick, not a
     // recomputation of the energy's dependents at the same energy.
@@ -82,7 +84,7 @@ void track_magnet_overlapped_cavity_body_single_particle(
                     LocalParticle_get_p0c(part), LocalParticle_get_q0(part), \
                     0.5 * (old_x + new_x), 0.5 * (old_y + new_y), length, order, \
                     inv_factorial_order, knl, ksl, -1, 0., NULL, NULL, 0., factor_knl_ksl, \
-                    0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., &Bx_T, &By_T, &Bz_T); \
+                    0., 0., 0., 0., 0., 0., 0., 0., ks, 0., 0., 0., &Bx_T, &By_T, &Bz_T); \
                 double const dzeta = LocalParticle_get_zeta(part) - old_zeta; \
                 double const l_path = LocalParticle_get_rvv(part) * ((ll) - dzeta); \
                 magnet_spin(part, Bx_T, By_T, Bz_T, 0., (ll), l_path); \
@@ -105,8 +107,9 @@ void track_magnet_overlapped_cavity_body_single_particle(
     #undef MOC_STEP
 }
 
-// A face of the static fields, a Quadrupole's "full" face: `is_exit` the
-// element's exit face, inverted when backtracking.
+// A face of the static fields, a Quadrupole's "full" face with a solenoid's
+// vector potential: `is_exit` the element's exit face, inverted when
+// backtracking.
 GPUFUN
 void track_magnet_overlapped_cavity_face(
     LocalParticle* part0,
@@ -116,12 +119,13 @@ void track_magnet_overlapped_cavity_face(
     const int64_t order,
     GPUGLMEM const double* knl,
     GPUGLMEM const double* ksl,
-    const double factor_knl_ksl
+    const double factor_knl_ksl,
+    const double ks
 ) {
     const double knorm[] = {0., 0., 0., 0.};
     const double kskew[] = {0., 0., 0., 0.};
     track_magnet_edge_particles(part0, 1, is_exit, 0., knorm, kskew, 3, knl, ksl, factor_knl_ksl,
-                                order, NULL, NULL, 0., -1, 0., 0., 0., length, 0., 0., 0.,
+                                order, NULL, NULL, 0., -1, ks, 0., 0., length, 0., 0., 0.,
                                 backtrack ? -1. : 1.);
 }
 
@@ -135,6 +139,7 @@ void track_magnet_overlapped_cavity_particles(
     const double inv_factorial_order,
     GPUGLMEM const double* knl,
     GPUGLMEM const double* ksl,
+    const double ks,
     int64_t num_kicks,
     int8_t model,
     int8_t integrator,
@@ -187,8 +192,8 @@ void track_magnet_overlapped_cavity_particles(
         }
     #endif
 
-    // A thin slice drops an RF model, set after slicing.
-    if (model == RF_MODEL_THIN_SLICE) {
+    // A thin slice drops an RF model or a solenoid, either set after slicing.
+    if (model == RF_MODEL_THIN_SLICE || (body_active && model == -1 && ks != 0.)) {
         START_PER_PARTICLE_BLOCK(part0, part);
             LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
         END_PER_PARTICLE_BLOCK;
@@ -197,7 +202,7 @@ void track_magnet_overlapped_cavity_particles(
 
     if (backtrack ? edge_exit_active : edge_entry_active)
         track_magnet_overlapped_cavity_face(part0, backtrack, backtrack, length, order, knl, ksl,
-                                            factor_knl_ksl_edge);
+                                            factor_knl_ksl_edge, ks);
 
     if (body_active && rf_model) {
         // The static fields' radiation is not tracked by the RF models yet.
@@ -213,7 +218,7 @@ void track_magnet_overlapped_cavity_particles(
                                  harmonic, lag, phase, lag_taper, phase_taper,
                                  counter_amplitude, counter_phase, n_cells, radial_order,
                                  rf_edge_entry_active, rf_edge_exit_active, absolute_time,
-                                 num_kicks, model, integrator, order, knl, ksl);
+                                 num_kicks, model, integrator, ks, order, knl, ksl);
     }
     else if (body_active) {
         if (backtrack) voltage = -voltage;
@@ -222,7 +227,7 @@ void track_magnet_overlapped_cavity_particles(
             phase += phase_taper;
         #endif
         if (integrator == 0) integrator = 3;  // uniform
-        if (model == 0) model = 5;  // drift-kick-drift-exact
+        if (model == 0) model = ks != 0. ? -2 : 5;  // sol-kick-sol, drift-kick-drift-exact
         if (model == -1) {  // kick only
             integrator = 3;
             num_kicks = 1;
@@ -237,7 +242,7 @@ void track_magnet_overlapped_cavity_particles(
         double h_drift = 0., h_kick = 0.;
         int8_t kick_rot_frame = 0, drift_model = 0;
         uint8_t do_drift_correction = 0;
-        configure_tracking_model(model, 0., 0., 0., 0., &k0_drift, &k1_drift, &h_drift,
+        configure_tracking_model(model, 0., 0., 0., ks, &k0_drift, &k1_drift, &h_drift,
                                  &ks_drift, &k0_kick, &k1_kick, &h_kick, &k0_h_correction,
                                  &k1_h_correction, &kick_rot_frame, &drift_model,
                                  &do_drift_correction);
@@ -250,8 +255,8 @@ void track_magnet_overlapped_cavity_particles(
         START_PER_PARTICLE_BLOCK(part0, part);
             track_magnet_overlapped_cavity_body_single_particle(
                 part, body_length, order, inv_factorial_order, knl, ksl, factor_knl_ksl_body,
-                num_kicks, kick_rot_frame, drift_model, do_drift_correction, kick_is_empty,
-                integrator, radiation_flag, radiation_record, &dp_record_exit,
+                ks_drift, num_kicks, kick_rot_frame, drift_model, do_drift_correction,
+                kick_is_empty, integrator, radiation_flag, radiation_record, &dp_record_exit,
                 &dpx_record_exit, &dpy_record_exit, voltage * weight, frequency, harmonic, lag,
                 phase, absolute_time, kill_energy_kick);
         END_PER_PARTICLE_BLOCK;
@@ -259,7 +264,7 @@ void track_magnet_overlapped_cavity_particles(
 
     if (backtrack ? edge_entry_active : edge_exit_active)
         track_magnet_overlapped_cavity_face(part0, !backtrack, backtrack, length, order, knl, ksl,
-                                            factor_knl_ksl_edge);
+                                            factor_knl_ksl_edge, ks);
 }
 
 #endif  // XTRACK_TRACK_MAGNET_OVERLAPPED_CAVITY_H

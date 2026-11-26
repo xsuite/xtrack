@@ -32,6 +32,7 @@ void ThinSliceMagnetOverlappedCavityExit_track_local_particle(
         /*inv_factorial_order*/   ThinSliceMagnetOverlappedCavityExitData_get__parent_inv_factorial_order(el),
         /*knl*/                   ThinSliceMagnetOverlappedCavityExitData_getp1__parent_knl(el, 0),
         /*ksl*/                   ThinSliceMagnetOverlappedCavityExitData_getp1__parent_ksl(el, 0),
+        /*ks*/                    ThinSliceMagnetOverlappedCavityExitData_get__parent_ks(el),
         /*num_multipole_kicks*/   0, // unused
         /*model*/                 0, // unused
         /*integrator*/            0, // unused
