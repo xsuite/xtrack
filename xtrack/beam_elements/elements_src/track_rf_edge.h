@@ -238,7 +238,9 @@ int track_rf_edge_generator(
     xt_float_or_tpsa gradient[6],
     xt_float_or_tpsa fields[6]
 ) {
-    const xt_float_or_tpsa X = q[0], Y = q[1], T = q[2], Px = q[3], Py = q[4], E = q[5];
+    const xt_float_or_tpsa X = q[0], Y = q[1], T = q[2], E = q[5];
+    const xt_float_or_tpsa gauge = .5 * Q * source->magnetic_scale * source->ks / source->k;
+    const xt_float_or_tpsa Px = q[3] + gauge * Y, Py = q[4] - gauge * X;
     const xt_float_or_tpsa square = (E - 1.) * (E + 1.) - Px * Px - Py * Py;
     if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
     const xt_float_or_tpsa Pz = sqrt(square);
@@ -285,6 +287,8 @@ int track_rf_edge_generator(
     gradient[3] = G_Xp * (1. / Pz + Px * Px / cube) + G_Yp * Px * Py / cube + G_w * E * Px / cube;
     gradient[4] = G_Xp * Px * Py / cube + G_Yp * (1. / Pz + Py * Py / cube) + G_w * E * Py / cube;
     gradient[5] = -(G_Xp * Px + G_Yp * Py) * E / cube + G_w * (1. / Pz - E * E / cube);
+    gradient[0] -= gauge * gradient[4];
+    gradient[1] += gauge * gradient[3];
     return track_rf_vector_finite(gradient, 6) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
 }
 
@@ -356,6 +360,8 @@ int track_rf_edge_hard(
     double sign,
     const RFEffects* effects
 ) {
+    if (xt_float_or_tpsa_is_zero(source->forward) && xt_float_or_tpsa_is_zero(source->backward))
+        return RF_MODEL_OK;
 #ifndef XTRACK_TPSA_TRACK
     double before[6];
     for (int j = 0; j < 6; ++j) before[j] = q[j];
@@ -374,8 +380,10 @@ int track_rf_edge_hard(
         field.E[j] = sign * line[j];
         field.B[j] = j < 2 ? sign * line[j + 3] : 0.;
     }
-    const double pz = sqrt(mid[5] * mid[5] - 1. - mid[3] * mid[3] - mid[4] * mid[4]);
-    const double u[3] = {mid[3], mid[4], pz};
+    const double gauge = .5 * Q * source->magnetic_scale * source->ks / source->k;
+    const double px = mid[3] + gauge * mid[1], py = mid[4] - gauge * mid[0];
+    const double pz = sqrt(mid[5] * mid[5] - 1. - px * px - py * py);
+    const double u[3] = {px, py, pz};
     double omega[3];
     const int precession = track_rf_spin_precession(u, Q, effects->anomaly, &field, omega);
     if (precession != RF_MODEL_OK) return precession;

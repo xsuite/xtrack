@@ -59,10 +59,10 @@ typedef struct {
     // implicit solves see the constrained flow.
     int freeze_energy, freeze_zeta, freeze_x, freeze_px, freeze_y, freeze_py;
     double reference_beta;
-    // Static multipoles: magnetic_scale = p0 / (q0 m c) turns the integrated
-    // strengths knl, ksl [m^-n] of the reference, to `order` (-1 without), into
-    // fields.
-    xt_float_or_tpsa magnetic_scale;
+    // Static fields: magnetic_scale = p0 / (q0 m c) turns the reference's solenoid
+    // strength ks [1/m] and integrated multipoles knl, ksl [m^-n], to `order` (-1
+    // without), into fields.
+    xt_float_or_tpsa magnetic_scale, ks;
     int64_t order;
     GPUGLMEM const double *knl, *ksl;
 } RFSource;
@@ -197,7 +197,7 @@ int track_rf_field_prepare(
     source->freeze_energy = source->freeze_zeta = 0;
     source->freeze_x = source->freeze_px = source->freeze_y = source->freeze_py = 0;
     source->reference_beta = 1.;
-    source->magnetic_scale = 0.;
+    source->magnetic_scale = source->ks = 0.;
     source->order = -1;
     source->knl = source->ksl = NULL;
     source->forward = source->backward = 0.;
@@ -330,9 +330,10 @@ void track_rf_field_potential(
     potential->d[2][2] = -axial_d_time;
 }
 
-// The uniform multipoles added to the potential as A_z, in the scaled units. knl[1]
-// > 0 focuses in x for the reference charge; the particle's charge multiplies the
-// whole potential in the Hamiltonian.
+// The uniform solenoid, in the symmetric gauge A = B_z (-y, x) / 2, and multipoles,
+// as A_z, added to the potential in the scaled units. knl[1] > 0 focuses in x for
+// the reference charge; the particle's charge multiplies the whole potential in
+// the Hamiltonian.
 GPUFUN
 void track_rf_magnet_potential(
     const xt_float_or_tpsa q[6],
@@ -340,6 +341,11 @@ void track_rf_magnet_potential(
     RFPotential* potential
 ) {
     const xt_float_or_tpsa x = q[0] / source->k, y = q[1] / source->k;
+    const xt_float_or_tpsa solenoid = .5 * source->magnetic_scale * source->ks;
+    potential->a[0] -= solenoid * y;
+    potential->a[1] += solenoid * x;
+    potential->d[0][1] -= solenoid / source->k;
+    potential->d[1][0] += solenoid / source->k;
     xt_float_or_tpsa real = 1., imag = 0.;
     const xt_float_or_tpsa factor = source->magnetic_scale / source->length;
     for (int64_t n = 0; n <= source->order; ++n) {
@@ -397,6 +403,23 @@ void track_rf_spin_kick(const RFEffects* effects, double dpx, double dpy, double
     else
         factor = gamma * beta * beta * (a + 1. / (gamma + 1.));
     track_rf_spin_rotate(effects->spin, -factor * dpy / p, factor * dpx / p, 0.);
+}
+
+// A uniform solenoid body of strength S = Q B_z / (m c) over `length`, from the
+// kinetic momenta before and after: (1 + a gamma) across the field and (1 + a)
+// along it, at the mean velocity.
+GPUFUN
+void track_rf_spin_solenoid(const RFEffects* effects, double strength, double length,
+                            double px0, double py0, double px1, double py1, double energy) {
+    if (!effects || !effects->spin) return;
+    const double a = effects->anomaly, gamma = energy, p = sqrt(gamma * gamma - 1.);
+    const double vx = .5 * (px0 + px1) / p, vy = .5 * (py0 + py1) / p;
+    const double vz = sqrt(fmax(1. - vx * vx - vy * vy, 0.));
+    const double angle = strength * length / (p * vz);
+    const double across = 1. + a * gamma, along = 1. + a;
+    track_rf_spin_rotate(effects->spin, -angle * (along - across) * vz * vx,
+                         -angle * (along - across) * vz * vy,
+                         -angle * (across * (1. - vz * vz) + along * vz * vz));
 }
 
 // Rotation from the longitudinal field of an energy kick d_energy, at
@@ -554,9 +577,10 @@ int track_rf_spin_fields(
         field->dB[axis][1] = -dx * L - x * dL;
         field->dB[axis][2] = 0.;
     }
-    // The static multipoles, the curl of the orbit's static potential:
-    // B_y + i B_x = c sum (kn + i sn) w^n / n! with w = (X + iY) / k, whose X and Y
-    // derivatives are F'/k and i F'/k.
+    // The static fields, the curl of the orbit's static potential: the solenoid's
+    // B_z, and B_y + i B_x = c sum (kn + i sn) w^n / n! with w = (X + iY) / k, whose X
+    // and Y derivatives are F'/k and i F'/k.
+    field->B[2] += source->magnetic_scale * source->ks / source->k;
     if (source->order >= 0) {
         const double k = source->k, c = source->magnetic_scale / (source->length * k);
         const double wx = x / k, wy = y / k;

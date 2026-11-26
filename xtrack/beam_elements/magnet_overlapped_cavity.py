@@ -23,28 +23,34 @@ _MOC_MODEL_IDS = {name: index for index, name in _MOC_MODELS.items()}
 
 class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
 
-    _docstring_start = '''RF cavity overlapped with static normal and skew multipole
-    fields, uniform along its length.
+    _docstring_start = '''RF cavity overlapped with a static solenoid and
+    normal and skew multipole fields, uniform along its length.
 
     Parameters
     ----------
     The RF parameters (`length`, `voltage`, `frequency`, `harmonic`, `phase`,
     `lag`, `absolute_time` and the experimental ones) are those of Cavity.
+    ks : float
+        Strength of the solenoid (B_s / reference_rigidity) in 1/m. Default
+        is 0.
     edge_entry_active, edge_exit_active : bool
         Whether the faces of the static fields are applied, as those of a Magnet
-        with "full" edges. Default is True.
+        with "full" edges and of a UniformSolenoid. Default is True.
     model : str
         "adaptive" (default) is "longitudinal-kick": the static fields tracked
-        as a straight magnet, an exact drift with the multipole kicks and its
-        faces, with the RF energy kick added at each of the magnet's kicks. The
-        static fields turn the spin and radiate, under the line's radiation
-        model, as the magnet's; the RF kick, as Cavity's longitudinal maps,
-        does neither. The RF models of Cavity track the static
-        multipoles with the RF field: "_phase-resolved" in its potential, the
-        reduced models as an exact normal quadrupole body and thin kicks of the
-        other multipoles. In every model the faces of the static fields are the
-        magnet's. The radiation of the static fields in the RF models is
-        not tracked yet.
+        as a straight magnet, an exact drift or the solenoid's map with the
+        multipole kicks and its faces, with the RF energy kick added at each of
+        the magnet's kicks. The static fields turn the spin and radiate, under
+        the line's radiation model, as the magnet's; the RF kick, as Cavity's
+        longitudinal maps, does neither. The RF models of Cavity track
+        the static fields with the RF field: "_phase-resolved" in its
+        potential, the reduced models using the exact solenoid helix or, in
+        its absence, the normal quadrupole's exact quadratic flow split with
+        the nonquadratic kinematic remainder. Other multipoles use thin kicks. In
+        every model the faces of the static fields are the magnet's, and inside
+        the solenoid `px` and `py` are canonical with the particle's `ax` and
+        `ay`, as in a UniformSolenoid. The radiation of the static fields in
+        the RF models is not tracked yet.
     integrator : str
         As for Cavity's longitudinal or RF models, respectively.
     num_kicks : int
@@ -60,6 +66,7 @@ class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
         **{name: copy(field) for name, field in Cavity._xofields.items()},
         'edge_entry_active': xo.Field(xo.Int64, default=1),
         'edge_exit_active': xo.Field(xo.Int64, default=1),
+        'ks': xo.Float64,
         'order': xo.Int64,
         'inv_factorial_order': xo.Float64,
         'knl': xo.Float64[:],

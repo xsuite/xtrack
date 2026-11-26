@@ -35,7 +35,8 @@ _RADIAL_ORDERS = (2, 4, 6, 8)
 
 
 def _thin_slice_class(element, cls):
-    if element is not None and element._model in _RF_FIELD_MODELS:
+    if element is not None and (element._model in _RF_FIELD_MODELS
+                                or getattr(element, 'ks', 0.) != 0.):
         return None
     return cls
 

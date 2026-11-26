@@ -579,11 +579,13 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                            xt_float_or_tpsa_arg reference_momentum,
                            xt_float_or_tpsa_arg Q, const RFSource* source, const RFEffects* effects,
                            RFMagnusCache* cache) {
-    // Static multipoles as in the frozen model: the normal quadrupole is an exact
-    // body, the others thin kicks straddling the RF flow.
+    // Static fields as in the frozen model: the exact solenoid helix or else
+    // the split normal quadrupole body, the other multipoles thin kicks
+    // straddling the RF flow.
     RFAveragedMagnet field;
+    field.solenoid = Q * source->magnetic_scale * source->ks;
     field.gradient = 0.;
-    if (source->order >= 1)
+    if (source->order >= 1 && xt_float_or_tpsa_is_zero(field.solenoid))
         field.gradient = Q * source->magnetic_scale * track_rf_magnet_coefficient(source, 1, 0)
                          / source->length;
     field.reference_momentum = reference_momentum;
@@ -669,6 +671,10 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             if (status == RF_MODEL_OK && effects && effects->spin) {
                 for (int i = 0; i < 6; ++i)
                     mid[i] = (before[i] + xt_float_or_tpsa_const_part(q[i])) * .5;
+                // The spin rules take kinetic momenta, in the solenoid's gauge.
+                const double solenoid = xt_float_or_tpsa_const_part(field.solenoid);
+                mid[3] += .5 * solenoid * mid[1] / xt_float_or_tpsa_const_part(source->k);
+                mid[4] -= .5 * solenoid * mid[0] / xt_float_or_tpsa_const_part(source->k);
                 track_rf_paraxial_spin_step(effects, step, Q_spin, sub_sign, mid);
             }
             if (status == RF_MODEL_OK)

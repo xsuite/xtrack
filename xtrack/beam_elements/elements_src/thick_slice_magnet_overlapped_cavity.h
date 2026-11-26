@@ -32,6 +32,7 @@ void ThickSliceMagnetOverlappedCavity_track_local_particle(
         /*inv_factorial_order*/   ThickSliceMagnetOverlappedCavityData_get__parent_inv_factorial_order(el),
         /*knl*/                   ThickSliceMagnetOverlappedCavityData_getp1__parent_knl(el, 0),
         /*ksl*/                   ThickSliceMagnetOverlappedCavityData_getp1__parent_ksl(el, 0),
+        /*ks*/                    ThickSliceMagnetOverlappedCavityData_get__parent_ks(el),
         /*num_multipole_kicks*/   ThickSliceMagnetOverlappedCavityData_get__parent_num_kicks(el),
         /*model*/                 ((ThickSliceMagnetOverlappedCavityData_get__parent_model(el) == 1) ? 0 : ThickSliceMagnetOverlappedCavityData_get__parent_model(el)), // longitudinal-kick is adaptive
         /*integrator*/            ThickSliceMagnetOverlappedCavityData_get__parent_integrator(el),

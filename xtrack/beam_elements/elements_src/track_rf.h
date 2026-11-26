@@ -33,8 +33,9 @@ typedef struct {
     int64_t n_cells, radial_order;
     int64_t edge_entry_active, edge_exit_active;
     int64_t absolute_time, num_kicks, model, integrator;
-    // Static multipoles, uniform over the element: integrated knl, ksl to `order`,
-    // -1 without. Their faces are the magnet's.
+    // Static fields, uniform over the element: the solenoid ks [1/m] and the
+    // integrated knl, ksl to `order`, -1 without. Their faces are the magnet's.
+    double ks;
     GPUGLMEM const double *knl, *ksl;
     int64_t order;
 } RFSettings;
@@ -109,6 +110,31 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     if (status == RF_MODEL_OK && xt_float_or_tpsa_const_part(one_plus_delta) <= 0.)
         status = RF_MODEL_DOMAIN;
 
+    // No Lorentz force, radiation or BMT rotation for neutral particles.
+    // A neutral reference cannot define nonzero normalized magnetic strengths.
+    if (status == RF_MODEL_OK && (q0 == 0. || neutral_species)) {
+        if (q0 == 0.) {
+            if (el->ks != 0.) status = RF_MODEL_ARGUMENT;
+            for (int64_t m = 0; m <= el->order; ++m)
+                if ((el->knl && el->knl[m] != 0.) || (el->ksl && el->ksl[m] != 0.))
+                    status = RF_MODEL_ARGUMENT;
+        }
+        const xt_float_or_tpsa px = LocalParticle_get_px(part), py = LocalParticle_get_py(part);
+        const xt_float_or_tpsa square = one_plus_delta * one_plus_delta - px * px - py * py;
+        if (status == RF_MODEL_OK && !track_rf_scalar_finite(square)) status = RF_MODEL_NONFINITE;
+        if (status == RF_MODEL_OK && !(xt_float_or_tpsa_const_part(square) > 0.))
+            status = RF_MODEL_DOMAIN;
+        if (status == RF_MODEL_OK) {
+            const double direction = LocalParticle_check_track_flag(part, XS_FLAG_BACKTRACK) ? -1. : 1.;
+            track_exact_drift_single_particle(part, direction * el->weight * el->length);
+            if (el->ks != 0.) {
+                LocalParticle_set_ax(part, 0.);
+                LocalParticle_set_ay(part, 0.);
+            }
+            return;
+        }
+    }
+
     // A harmonic sets the frequency from the line's revolution time, as for the
     // longitudinal maps.
     double frequency = el->frequency;
@@ -145,8 +171,9 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     if (status == RF_MODEL_OK) {
         source.radial_order = el->radial_order;
         source.reference_beta = beta0;
+        source.magnetic_scale = p0c / (q0 * mass0);
+        source.ks = el->ks;
         if (el->order >= 0) {
-            source.magnetic_scale = p0c / (q0 * mass0);
             source.order = el->order;
             source.knl = el->knl;
             source.ksl = el->ksl;
@@ -196,6 +223,8 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         q[1] = source.k * LocalParticle_get_y(part);
         q[2] = clock_base + (z + source.half_span) / beta0
                - source.k * LocalParticle_get_zeta(part) / beta0;
+        // In a solenoid px and py are canonical in its symmetric gauge, as in xtrack's
+        // solenoid; the exit sets ax and ay, which make px - ax kinetic.
         q[3] = kappa * LocalParticle_get_px(part);
         q[4] = kappa * LocalParticle_get_py(part);
         const xt_float_or_tpsa momentum = kappa * one_plus_delta;
@@ -245,8 +274,9 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
                         : el->integrator == RF_INTEGRATOR_YOSHIDA8 ? 3
                                                                    : 0;
         frozen.Q = Q;
+        frozen.solenoid = Q * source.magnetic_scale * source.ks;
         frozen.gradient = 0.;
-        if (source.order >= 1)
+        if (source.order >= 1 && xt_float_or_tpsa_is_zero(frozen.solenoid))
             frozen.gradient = Q * source.magnetic_scale
                               * track_rf_magnet_coefficient(&source, 1, 0) / source.length;
         const double entrance = start <= 1e-9 * el->length ? 0. : start / el->length;
@@ -301,7 +331,9 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     }
     xt_float_or_tpsa result[6];
     if (status == RF_MODEL_OK) {
-        const xt_float_or_tpsa square = (q[5] - 1.) * (q[5] + 1.) - q[3] * q[3] - q[4] * q[4];
+        const xt_float_or_tpsa gauge = .5 * Q * source.magnetic_scale * source.ks / source.k;
+        const xt_float_or_tpsa px = q[3] + gauge * q[1], py = q[4] - gauge * q[0];
+        const xt_float_or_tpsa square = (q[5] - 1.) * (q[5] + 1.) - px * px - py * py;
         if (!(xt_float_or_tpsa_const_part(q[5]) > 1.)
             || !(xt_float_or_tpsa_const_part(square) > 0.))
             status = RF_MODEL_DOMAIN;
@@ -324,6 +356,11 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         LocalParticle_set_zeta(part, result[4]);
         LocalParticle_update_delta(part, result[5]);
         LocalParticle_add_to_s(part, direction * el->weight * el->length);
+        if (el->ks != 0.) {
+            const double gauge = .5 * chi * el->ks;
+            LocalParticle_set_ax(part, -gauge * result[2]);
+            LocalParticle_set_ay(part, gauge * result[0]);
+        }
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
         if (effects.spin) {
             LocalParticle_set_spin_x(part, spin[0]);
@@ -562,7 +599,7 @@ void track_rf_body_single_particle(
 }
 
 // An RF model through the particles, with one cache of the paraxial steps per
-// call and thread; `order` -1 without static multipoles.
+// call and thread; `ks` 0 and `order` -1 without static fields.
 GPUFUN
 void track_rf_model_particles(LocalParticle* part0, double weight, double slice_offset,
                               double length, double voltage, double frequency,
@@ -571,8 +608,8 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
                               double counter_phase, int64_t n_cells, int64_t radial_order,
                               int64_t edge_entry_active, int64_t edge_exit_active,
                               int64_t absolute_time, int64_t num_kicks, int64_t model,
-                              int64_t integrator, int64_t order, GPUGLMEM const double* knl,
-                              GPUGLMEM const double* ksl) {
+                              int64_t integrator, double ks, int64_t order,
+                              GPUGLMEM const double* knl, GPUGLMEM const double* ksl) {
     RFSettings rf;
     rf.weight = weight;
     rf.slice_offset = slice_offset;
@@ -592,6 +629,7 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
     rf.num_kicks = num_kicks;
     rf.model = model;
     rf.integrator = integrator;
+    rf.ks = ks;
     rf.knl = knl;
     rf.ksl = ksl;
     rf.order = order;
@@ -654,7 +692,7 @@ void track_rf_particles(
                                  harmonic, lag, phase, lag_taper, phase_taper,
                                  counter_amplitude, counter_phase, n_cells, radial_order,
                                  edge_entry_active, edge_exit_active, absolute_time,
-                                 num_kicks, model, integrator, -1, NULL, NULL);
+                                 num_kicks, model, integrator, 0., -1, NULL, NULL);
         return;
     }
 

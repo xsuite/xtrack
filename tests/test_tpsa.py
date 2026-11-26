@@ -287,16 +287,18 @@ TPSA_RF_CASES += [
                  id=f'Cavity-frozen-{integrator}-{edge}')
     for integrator in ['adaptive', 'yoshida-4']
     for faces, edge in [(1, 'hard'), (0, 'open')]]
-# The static multipoles and their faces: the reduced models' exact normal
-# quadrupole body and thin kicks, the potential's in "_phase-resolved".
+# The static fields and their faces: the reduced models' exact bodies of the
+# solenoid or the normal quadrupole and thin kicks, the potential's in
+# "_phase-resolved".
 TPSA_RF_CASES += [
     pytest.param('MagnetOverlappedCavity', 1.3,
                  dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
-                      phase=1.2, counter_wave_amplitude=0., knl=[0., .02, .5],
+                      phase=1.2, counter_wave_amplitude=0., ks=ks, knl=[0., .02, .5],
                       ksl=[0., -.01]),
-                 id=f'MagnetOverlappedCavity-{model}')
+                 id=f'MagnetOverlappedCavity-{model}-ks{ks}')
     for model in ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial',
-                  '_phase-resolved-frozen']]
+                  '_phase-resolved-frozen']
+    for ks in [0., .5]]
 
 
 @pytest.mark.parametrize('element_class, gamma, settings', TPSA_RF_CASES)

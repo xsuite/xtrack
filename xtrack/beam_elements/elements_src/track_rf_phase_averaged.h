@@ -29,24 +29,26 @@ int track_rf_phase_averaged_drift(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg le
     return RF_MODEL_OK;
 }
 
-// The static multipoles of a step, as in the frozen model: the normal quadrupole
-// is the exact body in metres with a clock relative to the reference, the others
-// thin kicks at the step's centre.
+// The static fields of a step, as in the frozen model: the exact solenoid helix
+// or else the split normal quadrupole body in metres with a clock relative to
+// the reference, and other multipoles as thin kicks at the step's centre.
 typedef struct {
-    xt_float_or_tpsa gradient, reference_momentum;
+    xt_float_or_tpsa solenoid, gradient, reference_momentum;
 } RFAveragedMagnet;
 
 GPUFUN
 int track_rf_phase_averaged_magnet_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg length,
                                         const RFSource* source, const RFAveragedMagnet* field,
                                         const RFEffects* effects) {
-    if (xt_float_or_tpsa_is_zero(field->gradient))
+    if (source->freeze_zeta) q[2] += length / source->reference_beta;
+    if (xt_float_or_tpsa_is_zero(field->solenoid) && xt_float_or_tpsa_is_zero(field->gradient))
         return track_rf_phase_averaged_drift(q, length, source->freeze_zeta);
     const xt_float_or_tpsa k = source->k;
     xt_float_or_tpsa state[6] = {q[0] / k, q[1] / k, 0., q[3], q[4], q[5]};
-    const int status = track_rf_magnet_quadrupole(state, length / k, source->reference_beta,
-                                                  field->gradient, field->reference_momentum,
-                                                  source->freeze_zeta, effects);
+    const int status = track_rf_magnet_body(state, length / k, source->reference_beta,
+                                            field->solenoid, field->gradient,
+                                            field->reference_momentum, source->freeze_zeta,
+                                            effects);
     if (status != RF_MODEL_OK) return status;
     q[0] = k * state[0];
     q[1] = k * state[1];
@@ -310,8 +312,10 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                                source, Q, h / source->k,
                                                !xt_float_or_tpsa_is_zero(field->gradient), effects,
                                                xt_float_or_tpsa_const_part(q[5]));
-            const double px = xt_float_or_tpsa_const_part(q[3]);
-            const double py = xt_float_or_tpsa_const_part(q[4]);
+            const double px =
+                xt_float_or_tpsa_const_part(q[3] + .5 * field->solenoid * q[1] / source->k);
+            const double py =
+                xt_float_or_tpsa_const_part(q[4] - .5 * field->solenoid * q[0] / source->k);
             const double E0 = xt_float_or_tpsa_const_part(q[5]);
             const xt_float_or_tpsa carrier_phase = q[2] - phase;
             if (!freeze_energy) {
@@ -372,11 +376,12 @@ int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_s
                                  int last_face, xt_float_or_tpsa_arg reference_momentum,
                                  xt_float_or_tpsa_arg Q,
                                  const RFSource* source, const RFEffects* effects) {
-    // Static multipoles as in the frozen model: the normal quadrupole is an exact
-    // body, the others thin.
+    // Static fields as in the frozen model: the exact solenoid helix or else
+    // the split normal quadrupole body, the other multipoles thin.
     RFAveragedMagnet field;
+    field.solenoid = Q * source->magnetic_scale * source->ks;
     field.gradient = 0.;
-    if (source->order >= 1)
+    if (source->order >= 1 && xt_float_or_tpsa_is_zero(field.solenoid))
         field.gradient = Q * source->magnetic_scale * track_rf_magnet_coefficient(source, 1, 0)
                          / source->length;
     field.reference_momentum = reference_momentum;
