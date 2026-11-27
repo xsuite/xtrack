@@ -9,8 +9,9 @@ import pathlib
 import numpy as np
 import pytest
 import xobjects as xo
-from xobjects.test_helpers import for_all_test_contexts, skip_if_forbid_compile, allow_kernel_compilation
+from xobjects.test_helpers import for_all_test_contexts, skip_if_forbid_compile
 from scipy.constants import alpha, c as clight
+from xobjects.test_helpers import allow_kernel_compilation
 
 import xtrack as xt
 from xtrack._temp.lorentz_reference import HarmonicField, LorentzIntegrator, StaticField
@@ -588,7 +589,8 @@ def test_weak_rf_mean_radiation_is_resolved_under_refinement(voltage):
 
 @pytest.mark.parametrize('element', ['backward harmonic', '_phase-resolved', '_phase-averaged',
                                      '_phase-resolved-paraxial'])
-def test_a_backward_wave_radiates_its_closed_form_lienard_power(element):
+@for_all_test_contexts
+def test_a_backward_wave_radiates_its_closed_form_lienard_power(test_context, element):
     """A TM wave at c against the beam: Maxwell's equations give E_r = k r E_0 sin / 2
     with c B_phi adding to it, so the Lienard power is gamma^2 (k x E_0)^2 / 2 +
     E_0^2 / 2 on the phase average, exact over L = 7 lambda / 4. A wave with the
@@ -609,7 +611,7 @@ def test_a_backward_wave_radiates_its_closed_form_lienard_power(element):
     expected = 2 / 3 * R_E * power / mass * length
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles(p0c=mass * np.sqrt(GAMMA**2 - 1), mass0=mass)
-    line.build_tracker()
+    line.build_tracker(_context=test_context)
     ends = []
     for radiation in (None, 'mean'):
         line.configure_radiation(model=radiation)
@@ -862,7 +864,8 @@ def test_combined_fields_radiate_the_local_curvature(radiation):
 
 @pytest.mark.parametrize('radiation', ['mean', 'quantum', 'quantum-kick'])
 @pytest.mark.parametrize('model', MODELS[1:])
-def test_rf_radiated_energy_accumulation(model, radiation):
+@for_all_test_contexts
+def test_rf_radiated_energy_accumulation(test_context, model, radiation):
     """At high gamma the longitudinal loss is negligible, so the photon sum
     in quantum mode also measures the energy loss."""
     n = 2000
@@ -874,7 +877,7 @@ def test_rf_radiated_energy_accumulation(model, radiation):
         line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(
             model=model, voltage=voltage, **{**QUADRUPOLE, 'counter_wave_amplitude': counter})})
         line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
-        line.build_tracker()
+        line.build_tracker(_context=test_context)
         line.configure_radiation(model=setting)
         record = line.start_internal_logging_for_elements_of_type(
             xt.MagnetOverlappedCavity, capacity=1000000)
@@ -882,16 +885,19 @@ def test_rf_radiated_energy_accumulation(model, radiation):
         if setting in ('quantum', 'quantum-kick'):
             particles._init_random_number_generator(seeds=np.arange(n) + 5)
         line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
-        ends.append(particles.energy.copy())
-    loss = line.record_last_track.cumulative_radiated_energy[:, -1]
+        ends.append(test_context.nparray_from_context_array(particles.energy).copy())
+    loss = test_context.nparray_from_context_array(
+        line.record_last_track.cumulative_radiated_energy)[:, -1]
     np.testing.assert_allclose(loss.sum(), (ends[0] - ends[1]).sum(), rtol=1e-6)
     if radiation == 'quantum':
-        recorded = record.photon_energy[:record._index.num_recorded]
+        recorded = test_context.nparray_from_context_array(
+            record.photon_energy)[:record._index.num_recorded]
         assert 0 < len(recorded) < 1000000
         np.testing.assert_allclose(recorded.sum(), loss.sum(), rtol=1e-6)
     else:
         assert record._index.num_recorded == 0
-    np.testing.assert_array_equal(particles.cumulative_radiated_energy, 0.)
+    np.testing.assert_array_equal(test_context.nparray_from_context_array(
+        particles.cumulative_radiated_energy), 0.)
 
 
 @pytest.mark.parametrize('model', MODELS)

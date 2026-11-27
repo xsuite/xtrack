@@ -9,6 +9,9 @@ import pytest
 from scipy.constants import c as clight
 from xobjects.test_helpers import allow_kernel_compilation
 
+import xobjects as xo
+from xobjects.test_helpers import for_all_test_contexts
+
 import xtrack as xt
 from xtrack._temp.lorentz_reference import HarmonicField, LorentzIntegrator
 
@@ -90,16 +93,19 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
 
 
 @pytest.mark.parametrize('field', FIELDS)
-def test_fields_follow_the_lorentz_force(field):
+@for_all_test_contexts
+def test_fields_follow_the_lorentz_force(test_context, field):
     """Through the hard faces, each harmonic's, with the spin."""
     make, species, gamma, (position, kick, gain, turn) = FIELDS[field]
     rf = make()
     p0c = xt.Particles(species).mass0 * np.sqrt(gamma**2 - 1)
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles(species, p0c=p0c)
+    line.build_tracker(_context=test_context)
     line.configure_spin(True)
-    particles = xt.Particles(species, p0c=p0c, **LAUNCH, **SPIN_LAUNCH)
+    particles = xt.Particles(species, p0c=p0c, **LAUNCH, **SPIN_LAUNCH, _context=test_context)
     line.track(particles)
+    particles.move(_context=xo.ContextCpu())
     assert np.all(particles.state == 1)
 
     truth = xt.Particles(species, p0c=p0c, **LAUNCH, **SPIN_LAUNCH)
