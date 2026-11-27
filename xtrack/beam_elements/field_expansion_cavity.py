@@ -116,6 +116,7 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         'radial_order': xo.Field(xo.Int64, default=_RADIAL_ORDER),
         '_rf_edge_entry_active': xo.Field(xo.Int64, default=1),
         '_rf_edge_exit_active': xo.Field(xo.Int64, default=1),
+        '_rf_reversed': xo.Int64,
     }
 
     _extra_c_sources = [

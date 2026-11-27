@@ -51,6 +51,7 @@ void ThinSliceCavity_track_local_particle(ThinSliceCavityData el, LocalParticle*
         /*counter_phase*/         ThinSliceCavityData_get__parent_counter_wave_phase(el),
         /*n_cells*/               ThinSliceCavityData_get__parent_n_cells(el),
         /*radial_order*/          ThinSliceCavityData_get__parent_radial_order(el),
+        /*rf_reversed*/           ThinSliceCavityData_get__parent__rf_reversed(el),
         /*slice_offset*/          ThinSliceCavityData_get_slice_offset(el)
     );
 

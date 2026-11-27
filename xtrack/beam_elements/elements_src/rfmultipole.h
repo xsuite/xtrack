@@ -48,6 +48,7 @@ void RFMultipole_track_local_particle(RFMultipoleData el, LocalParticle* part0){
         /*counter_wave_phase*/    0., // not used here
         /*n_cells*/               0, // not used here
         /*radial_order*/          0, // not used here
+        /*rf_reversed*/           0, // not used here
         /*slice_offset*/          0.
     );
 

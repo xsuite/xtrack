@@ -142,7 +142,8 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         domain. Such a failure does not establish that the field physically
         stopped the particle. The experimental `_rf_edge_entry_active` and
         `_rf_edge_exit_active` remove an end, the field then continuing past its
-        plane.
+        plane, and `_rf_reversed`, which a reversed line sets, reads the field from
+        the exit.
 
         Mean radiation integrates the Lienard power of the total Lorentz force
         along the body. No radiation is assigned to the hard faces. The mesh
@@ -200,6 +201,7 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         'radial_order': xo.Field(xo.Int64, default=_RADIAL_ORDER),
         '_rf_edge_entry_active': xo.Field(xo.Int64, default=1),
         '_rf_edge_exit_active': xo.Field(xo.Int64, default=1),
+        '_rf_reversed': xo.Int64,
     }
 
     _extra_c_sources = [
@@ -358,6 +360,9 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
                                                   or self.n_cells != 0):
             raise ValueError('_phase-resolved-frozen tracks one travelling wave moving with the '
                              'nominal particle: it needs counter_wave_amplitude=0 and n_cells=0')
+        if model == '_phase-resolved-frozen' and self._rf_reversed:
+            raise ValueError('_phase-resolved-frozen cannot track a reversed cavity: its wave '
+                             'runs against the nominal particle')
 
     @property
     def radial_order(self):

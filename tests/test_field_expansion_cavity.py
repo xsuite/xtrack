@@ -43,15 +43,15 @@ CELL = np.exp(-(_z / .08)**4) * np.cos(2 * np.pi * _z / .5)
 # A field map's series; harmonics large at the hard faces, for slow protons; a
 # single cell's samples. Errors at the default cells, relative to the kick, the
 # energy gain and the spin's turn, measured at 2e-11 m, 2e-8, 5e-12 and 1e-7
-# (TESLA), 1e-12 m, 2e-6, 6e-7 and 3e-6 (harmonics), 1e-14 m, 7e-12, 4e-12 and
-# 9e-12 (cell), and falling at fourth order with the cells.
+# (TESLA), 1e-12 m, 2e-6, 6e-7 and 3e-6 (harmonics; reversed, 1.3e-11 m), 1e-14 m,
+# 7e-12, 4e-12 and 9e-12 (cell), and falling at fourth order with the cells.
 FIELDS = {
     'TESLA': (lambda: xt.FieldExpansionCavity.from_fourier_series(TESLA, **TESLA_SETTINGS),
               'electron', 10., (1e-10, 1e-7, 3e-11, 5e-7)),
     'harmonics': (lambda: xt.FieldExpansionCavity(**HARMONICS, length=.7,
                                                   voltage=4e6, frequency=352.2e6, phase=.4,
                                                   calibration_beta=.6),
-                  'proton', 1.5, (5e-12, 1e-5, 3e-6, 1e-5)),
+                  'proton', 1.5, (3e-11, 1e-5, 3e-6, 1e-5)),
     'cell': (lambda: xt.FieldExpansionCavity.from_samples(CELL, length=.6,
                                                           voltage=2e6, frequency=1.3e9,
                                                           phase=-.5),
@@ -92,12 +92,16 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
     np.testing.assert_allclose(ends[1], ends[0], rtol=0, atol=2e-15)
 
 
+@pytest.mark.parametrize('reversed', [0, 1], ids=['forward', 'reversed'])
 @pytest.mark.parametrize('field', FIELDS)
 @for_all_test_contexts
-def test_fields_follow_the_lorentz_force(test_context, field):
-    """Through the hard faces, each harmonic's, with the spin."""
+@allow_kernel_compilation
+def test_fields_follow_the_lorentz_force(test_context, field, reversed):
+    """Through the hard faces, each harmonic's, with the spin; reversed, through the
+    field read from the exit, the harmonics' wave numbers negated."""
     make, species, gamma, (position, kick, gain, turn) = FIELDS[field]
     rf = make()
+    rf._rf_reversed = reversed
     p0c = xt.Particles(species).mass0 * np.sqrt(gamma**2 - 1)
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles(species, p0c=p0c)
@@ -113,8 +117,8 @@ def test_fields_follow_the_lorentz_force(test_context, field):
                                            rf.length, rf.voltage, rf.phase,
                                            rf.calibration_beta, charge=truth.q0)
     delay = reference.k * rf.length / 2 * (1 / truth.beta0[0] - 1 / rf.calibration_beta)
-    reference = HarmonicField(reference.wave_numbers, reference.amplitudes * np.exp(-1j * delay),
-                              reference.frequency)
+    reference = HarmonicField((-1.)**reversed * reference.wave_numbers,
+                              reference.amplitudes * np.exp(-1j * delay), reference.frequency)
     LorentzIntegrator(rf.length, rf=reference, order=rf.radial_order, faces=True, spin=True,
                       rtol=1e-13, backend='c').track(truth)
 

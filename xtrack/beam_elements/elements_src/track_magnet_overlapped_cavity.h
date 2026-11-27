@@ -160,6 +160,7 @@ void track_magnet_overlapped_cavity_particles(
     const int64_t absolute_time,
     const int64_t rf_edge_entry_active,
     const int64_t rf_edge_exit_active,
+    const int64_t rf_reversed,
     const double counter_amplitude,
     const double counter_phase,
     const int64_t n_cells,
@@ -208,8 +209,9 @@ void track_magnet_overlapped_cavity_particles(
         track_rf_model_particles(part0, weight, slice_offset, length, voltage, frequency,
                                  harmonic, lag, phase, lag_taper, phase_taper,
                                  counter_amplitude, counter_phase, n_cells, radial_order,
-                                 rf_edge_entry_active, rf_edge_exit_active, absolute_time,
-                                 num_kicks, model, integrator, ks, order, knl, ksl,
+                                 rf_edge_entry_active, rf_edge_exit_active, rf_reversed,
+                                 absolute_time, num_kicks, model, integrator, ks, order, knl,
+                                 ksl,
                                  factor_knl_ksl_edge, radiation_flag, radiation_record);
     else if (body_active) {
         if (backtrack) voltage = -voltage;

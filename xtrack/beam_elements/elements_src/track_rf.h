@@ -32,6 +32,8 @@ typedef struct {
     double counter_wave_amplitude, counter_wave_phase;
     int64_t n_cells, radial_order;
     int64_t edge_entry_active, edge_exit_active;
+    // Nonzero for the element traversed from its exit (a reversed line's).
+    int64_t rf_reversed;
     int64_t absolute_time, num_kicks, model, integrator;
     // Static fields, uniform over the element: the solenoid ks [1/m] and the
     // integrated knl, ksl to `order`, -1 without. Their faces are the magnet's.
@@ -214,6 +216,19 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
 
     if (status == RF_MODEL_OK) {
         source.radial_order = el->radial_order;
+        // Read from the exit, the profile is P(-Z): the harmonics' wave numbers negated,
+        // and the two waves, P(-Z) = e^(-i counter_phase) [backward e^(i carrier Z) +
+        // forward e^(-i (carrier Z - counter_phase))], swapped with the clock shifted.
+        if (el->rf_reversed) {
+            source.mirror = -1.;
+            if (source.num_harmonics == 0) {
+                const xt_float_or_tpsa forward = source.forward;
+                source.forward = source.backward;
+                source.backward = forward;
+                source.clock_origin += source.counter_phase;
+                source.counter_phase = -source.counter_phase;
+            }
+        }
         source.reference_beta = beta0;
         source.magnetic_scale = p0c / (q0 * mass0);
         source.ks = el->ks;
@@ -754,8 +769,8 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
                               double phase_taper, double counter_amplitude,
                               double counter_phase, int64_t n_cells, int64_t radial_order,
                               int64_t edge_entry_active, int64_t edge_exit_active,
-                              int64_t absolute_time, int64_t num_kicks, int64_t model,
-                              int64_t integrator, double ks, int64_t order,
+                              int64_t rf_reversed, int64_t absolute_time, int64_t num_kicks,
+                              int64_t model, int64_t integrator, double ks, int64_t order,
                               GPUGLMEM const double* knl, GPUGLMEM const double* ksl,
                               double multipole_scale, int64_t radiation_flag,
                               SynchrotronRadiationRecordData radiation_record) {
@@ -774,6 +789,7 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
     rf.radial_order = radial_order;
     rf.edge_entry_active = edge_entry_active;
     rf.edge_exit_active = edge_exit_active;
+    rf.rf_reversed = rf_reversed;
     rf.absolute_time = absolute_time;
     rf.num_kicks = num_kicks;
     rf.model = model;
@@ -829,6 +845,7 @@ void track_rf_particles(
     double counter_phase,
     int64_t n_cells,
     int64_t radial_order,
+    int64_t rf_reversed,
     double slice_offset
 ) {
 
@@ -842,8 +859,9 @@ void track_rf_particles(
         track_rf_model_particles(part0, weight, slice_offset, length, voltage, frequency,
                                  harmonic, lag, phase, lag_taper, phase_taper,
                                  counter_amplitude, counter_phase, n_cells, radial_order,
-                                 edge_entry_active, edge_exit_active, absolute_time,
-                                 num_kicks, model, integrator, 0., -1, NULL, NULL, 1.,
+                                 edge_entry_active, edge_exit_active, rf_reversed,
+                                 absolute_time, num_kicks, model, integrator, 0., -1,
+                                 NULL, NULL, 1.,
                                  radiation_flag == 10 ? radiation_flag_parent
                                                          : radiation_flag,
                                  radiation_record);
@@ -972,7 +990,8 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
                                  GPUGLMEM const double* table_key,
                                  GPUGLMEM const double* table, int64_t radial_order,
                                  int64_t edge_entry_active, int64_t edge_exit_active,
-                                 int64_t absolute_time, int64_t num_kicks, int64_t model,
+                                 int64_t rf_reversed, int64_t absolute_time, int64_t num_kicks,
+                                 int64_t model,
                                  int64_t integrator, int64_t radiation_flag,
                                  int64_t radiation_flag_parent,
                                  SynchrotronRadiationRecordData radiation_record,
@@ -990,6 +1009,7 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
     rf.radial_order = radial_order;
     rf.edge_entry_active = edge_entry_active;
     rf.edge_exit_active = edge_exit_active;
+    rf.rf_reversed = rf_reversed;
     rf.absolute_time = absolute_time;
     rf.num_kicks = num_kicks;
     rf.model = model == 0 ? RF_MODEL_PHASE_RESOLVED : model;

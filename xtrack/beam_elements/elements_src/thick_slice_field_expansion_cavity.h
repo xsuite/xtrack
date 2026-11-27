@@ -44,6 +44,7 @@ void ThickSliceFieldExpansionCavity_track_local_particle(ThickSliceFieldExpansio
         /*radial_order*/          ThickSliceFieldExpansionCavityData_get__parent_radial_order(el),
         /*edge_entry_active*/     ThickSliceFieldExpansionCavityData_get__parent__rf_edge_entry_active(el),
         /*edge_exit_active*/      ThickSliceFieldExpansionCavityData_get__parent__rf_edge_exit_active(el),
+        /*rf_reversed*/           ThickSliceFieldExpansionCavityData_get__parent__rf_reversed(el),
         /*absolute_time*/         ThickSliceFieldExpansionCavityData_get__parent_absolute_time(el),
         /*num_kicks*/             ThickSliceFieldExpansionCavityData_get__parent_num_kicks(el),
         /*model*/                 ThickSliceFieldExpansionCavityData_get__parent_model(el),

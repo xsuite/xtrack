@@ -67,6 +67,9 @@ typedef struct {
     int64_t num_harmonics, table_points;
     GPUGLMEM const double *harmonic_wave_number, *harmonic_re, *harmonic_im, *table;
     double harmonic_scale, table_z0, table_dz;
+    // -1 for an element traversed from its exit, its calibrated profile read as
+    // P(-Z): each harmonic's wave number and the table's Z are multiplied by it.
+    double mirror;
     int64_t radial_order;
     // Coordinates frozen by a Line analysis, frozen in every stage so that the
     // implicit solves see the constrained flow.
@@ -213,6 +216,7 @@ int track_rf_field_prepare(
     source->table = NULL;
     source->harmonic_scale = 1.;
     source->table_z0 = source->table_dz = 0.;
+    source->mirror = 1.;
     source->radial_order = 6;
     source->freeze_energy = source->freeze_zeta = 0;
     source->freeze_x = source->freeze_px = source->freeze_y = source->freeze_py = 0;
@@ -329,7 +333,8 @@ int track_rf_field_table(
     int orders
 ) {
     if (!source->table) return 0;
-    const xt_float_or_tpsa t = (z / source->k - source->table_z0) / source->table_dz;
+    const xt_float_or_tpsa t =
+        (source->mirror * z / source->k - source->table_z0) / source->table_dz;
     const double t0 = xt_float_or_tpsa_const_part(t);
     if (!(t0 >= 0.) || t0 > (double)(source->table_points - 1)) return 0;
     int64_t n = (int64_t)floor(t0);
@@ -351,7 +356,7 @@ int track_rf_field_table(
                            + w4 * b[j + 1] + w5 * b[j + 2]);
         imag[j] = scale * (w0 * c[j] + w1 * c[j + 1] + w2 * c[j + 2] + w3 * d[j]
                            + w4 * d[j + 1] + w5 * d[j + 2]);
-        scale = scale / source->k;
+        scale = source->mirror * scale / source->k;
     }
     return 1;
 }
@@ -373,7 +378,8 @@ void track_rf_field_profile(
         if (track_rf_field_table(z, source, real, imag, orders)) return;
         for (int j = 0; j < orders; ++j) real[j] = imag[j] = 0.;
         for (int64_t m = 0; m < source->num_harmonics; ++m) {
-            const xt_float_or_tpsa kappa = source->harmonic_wave_number[m] / source->k;
+            const xt_float_or_tpsa kappa =
+                source->mirror * source->harmonic_wave_number[m] / source->k;
             const xt_float_or_tpsa c = cos(kappa * z), s = sin(kappa * z);
             const double re = source->harmonic_re[m] / source->harmonic_scale;
             const double im = source->harmonic_im[m] / source->harmonic_scale;

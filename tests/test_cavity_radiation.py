@@ -587,14 +587,16 @@ def test_weak_rf_mean_radiation_is_resolved_under_refinement(voltage):
                                    atol=3 * np.spacing(p.energy[0]))
 
 
-@pytest.mark.parametrize('element', ['backward harmonic', '_phase-resolved', '_phase-averaged',
-                                     '_phase-resolved-paraxial'])
+@pytest.mark.parametrize('element', [
+    'backward harmonic', '_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial',
+    'reversed _phase-resolved', 'reversed _phase-averaged', 'reversed _phase-resolved-paraxial'])
 @for_all_test_contexts
 def test_a_backward_wave_radiates_its_closed_form_lienard_power(test_context, element):
     """A TM wave at c against the beam: Maxwell's equations give E_r = k r E_0 sin / 2
     with c B_phi adding to it, so the Lienard power is gamma^2 (k x E_0)^2 / 2 +
     E_0^2 / 2 on the phase average, exact over L = 7 lambda / 4. A wave with the
-    beam at c pushes nothing across: the standing wave radiates its backward half.
+    beam at c pushes nothing across: the standing wave radiates its backward half, and
+    a travelling wave reversed is the backward wave alone.
     At phase 0 the forward wave meets the particle at its zero, so gamma stays."""
     length, x = 7 * np.pi / (2 * K), 1e-3
     amplitude = 30e6
@@ -602,6 +604,10 @@ def test_a_backward_wave_radiates_its_closed_form_lienard_power(test_context, el
         # Crest gain at beta = 1: E_0 |sin(k L) / k| = E_0 / k.
         rf = xt.FieldExpansionCavity(length=length, voltage=amplitude / K, frequency=FREQUENCY,
                                      phase=0., wave_numbers=[-K], amplitudes=[1.])
+    elif element.startswith('reversed'):
+        # The travelling wave, calibrated at c before it is read from the exit: E_0 L.
+        rf = xt.Cavity(model=element.split()[1], length=length, voltage=amplitude * length,
+                       frequency=FREQUENCY, phase=0., counter_wave_amplitude=0., _rf_reversed=1)
     else:
         # Both waves: E_0 |L + sin(k L) / k| = E_0 (L - 1 / k).
         rf = xt.Cavity(model=element, length=length, voltage=amplitude * (length - 1 / K),

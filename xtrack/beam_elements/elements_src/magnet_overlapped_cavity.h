@@ -44,6 +44,7 @@ void MagnetOverlappedCavity_track_local_particle(
         /*absolute_time*/         MagnetOverlappedCavityData_get_absolute_time(el),
         /*rf_edge_entry_active*/  MagnetOverlappedCavityData_get__rf_edge_entry_active(el),
         /*rf_edge_exit_active*/   MagnetOverlappedCavityData_get__rf_edge_exit_active(el),
+        /*rf_reversed*/           MagnetOverlappedCavityData_get__rf_reversed(el),
         /*counter_amplitude*/     MagnetOverlappedCavityData_get_counter_wave_amplitude(el),
         /*counter_phase*/         MagnetOverlappedCavityData_get_counter_wave_phase(el),
         /*n_cells*/               MagnetOverlappedCavityData_get_n_cells(el),
