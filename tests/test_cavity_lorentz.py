@@ -28,12 +28,14 @@ _REFERENCE_EXITS = {}
 
 def reference(cavity, species, p0c, faces=None, spin=False, **launch):
     """The reference's exit through the cavity's field, from LAUNCHES updated by
-    `launch`, with hard faces where the cavity has them. Integrated once per
+    `launch`, with hard faces where the cavity has them, and for a reversed cavity
+    the field read from its exit, its wave numbers negated. Integrated once per
     field and launch, for every model."""
-    faces = bool(cavity._rf_edge_entry_active) if faces is None else faces
+    if faces is None:
+        faces = (bool(cavity._rf_edge_entry_active), bool(cavity._rf_edge_exit_active))
     key = (cavity.length, cavity.voltage, cavity.frequency, cavity.phase,
            cavity.counter_wave_amplitude, cavity.counter_wave_phase, cavity.n_cells,
-           cavity.radial_order, species, p0c, faces, spin,
+           cavity.radial_order, cavity._rf_reversed, species, p0c, faces, spin,
            tuple((name, tuple(np.atleast_1d(value))) for name, value in launch.items()))
     if key not in _REFERENCE_EXITS:
         particles = xt.Particles(species, p0c=p0c, **{**LAUNCHES, **launch})
@@ -45,7 +47,8 @@ def reference(cavity, species, p0c, faces=None, spin=False, **launch):
         # The cavity's reference particle enters with the calibration particle;
         # the reference's clock has it cross the centre at t = 0 instead.
         delay = field.k * cavity.length / 2 * (1 / particles.beta0[0] - 1 / beta_c)
-        field = HarmonicField(field.wave_numbers, field.amplitudes * np.exp(-1j * delay),
+        mirror = -1. if cavity._rf_reversed else 1.
+        field = HarmonicField(mirror * field.wave_numbers, field.amplitudes * np.exp(-1j * delay),
                               field.frequency)
         LorentzIntegrator(cavity.length, rf=field, order=cavity.radial_order, faces=faces,
                           spin=spin, rtol=1e-13, backend='c').track(particles)
@@ -94,6 +97,38 @@ def test_cavity_rf_model_orbit(test_context, model, gamma, gradient, half_waves,
     xo.assert_allclose(particles.x, truth.x, rtol=0, atol=position)
     xo.assert_allclose(particles.y, truth.y, rtol=0, atol=position)
     xo.assert_allclose(particles.zeta, truth.zeta, rtol=0, atol=position)
+    xo.assert_allclose(particles.px, truth.px, rtol=0, atol=kick * largest_kick)
+    xo.assert_allclose(particles.py, truth.py, rtol=0, atol=kick * largest_kick)
+    xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=energy * gradient * length)
+
+
+@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('amplitude, counter_wave_phase', [(0., 0.), (.4, .7), (1., 0.)],
+                         ids=['travelling', 'partly reflected', 'standing'])
+@allow_kernel_compilation
+def test_cavity_rf_model_reversed_orbit(model, amplitude, counter_wave_phase):
+    """Reversed, the field is read from the exit: against the Lorentz force through
+    the mirrored field, where the travelling wave meets the beam as a backward
+    wave."""
+    gamma, gradient, length = 20., 5e6, 5.3 * HALF_WAVE
+    p0c = xt.ELECTRON_MASS_EV * np.sqrt(gamma**2 - 1)
+    cavity = xt.Cavity(model=model, length=length, voltage=gradient * length,
+                       frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=amplitude,
+                       counter_wave_phase=counter_wave_phase, _rf_reversed=1,
+                       num_kicks=340 if model == '_phase-resolved' else 0)
+    particles = xt.Particles('electron', p0c=p0c, **LAUNCHES)
+    cavity.track(particles)
+    truth = reference(cavity, 'electron', p0c)
+    # As for the orbit ending mid-cell; reversed, the travelling wave gains next to nothing.
+    s = gradient / (cavity.wave_number * p0c)
+    position, kick, energy = {'_phase-resolved': (1e-11, 1e-7, 5e-8),
+                              '_phase-averaged': (1e-6, 3 * s, 2e-5),
+                              '_phase-resolved-paraxial': (2e-7, 2 * s**2 + 1e-4, 5e-6)}[model]
+    largest_kick = max(np.max(abs(truth.px - LAUNCHES['px'])),
+                       np.max(abs(truth.py - LAUNCHES['py'])))
+    assert np.all(particles.state == 1)
+    for name in ('x', 'y', 'zeta'):
+        xo.assert_allclose(getattr(particles, name), getattr(truth, name), rtol=0, atol=position)
     xo.assert_allclose(particles.px, truth.px, rtol=0, atol=kick * largest_kick)
     xo.assert_allclose(particles.py, truth.py, rtol=0, atol=kick * largest_kick)
     xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=energy * gradient * length)
@@ -193,18 +228,21 @@ def test_cavity_rf_model_other_species(model, mass_ratio, charge_ratio):
     xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=energy * 10e6 * length)
 
 
-@pytest.mark.parametrize('model, amplitude', [
-    *((model, amplitude) for model in MODELS for amplitude in (0., 1.)),
-    ('_phase-resolved-frozen', 0.)])
-def test_cavity_rf_model_spin(model, amplitude):
+@pytest.mark.parametrize('model, amplitude, reversed', [
+    *((model, amplitude, reversed) for model in MODELS for amplitude in (0., 1.)
+      for reversed in (0, 1)),
+    ('_phase-resolved-frozen', 0., 0)])
+@allow_kernel_compilation
+def test_cavity_rf_model_spin(model, amplitude, reversed):
     """Electrons at gamma 200 with their own anomaly, the spin against the
-    reference's Thomas-BMT spin as a fraction of its turn."""
+    reference's Thomas-BMT spin as a fraction of its turn; reversed, through the
+    field read from the exit."""
     length = 15 * HALF_WAVE
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(200.**2 - 1)
     spin = dict(spin_x=[.6, 0., .8], spin_y=[0., .6, 0.], spin_z=[.8, .8, .6])
     cavity = xt.Cavity(model=model, length=length, voltage=20e6 * length, frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=amplitude,
-                       num_kicks=480 if model == '_phase-resolved' else 0)
+                       phase=1.2, counter_wave_amplitude=amplitude, _rf_reversed=reversed,
+                       num_kicks=960 if model == '_phase-resolved' else 0)
     line = xt.Line(elements={'rf': cavity})
     line.particle_ref = xt.Particles('electron', p0c=p0c)
     line.configure_spin(True)
@@ -217,6 +255,10 @@ def test_cavity_rf_model_spin(model, amplitude):
     assert turn > 1e-8
     tolerance = {'_phase-resolved': 3e-6, '_phase-averaged': 1e-2,
                  '_phase-resolved-paraxial': 3e-3, '_phase-resolved-frozen': 1e-2}[model] * turn
+    # A backward wave alone, the travelling wave reversed: the reduced maps' own error,
+    # 1.8e-2 averaged and 7e-3 paraxial, as in a cavity dominated by its counter wave.
+    if reversed and amplitude == 0. and model != '_phase-resolved':
+        tolerance *= 3.
     xo.assert_allclose(particles.spin_x, truth.spin_x, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_y, truth.spin_y, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_z, truth.spin_z, rtol=0, atol=tolerance)

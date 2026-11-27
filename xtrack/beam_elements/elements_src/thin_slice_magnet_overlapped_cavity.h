@@ -47,6 +47,7 @@ void ThinSliceMagnetOverlappedCavity_track_local_particle(
         /*absolute_time*/         ThinSliceMagnetOverlappedCavityData_get__parent_absolute_time(el),
         /*rf_edge_entry_active*/  ThinSliceMagnetOverlappedCavityData_get__parent__rf_edge_entry_active(el),
         /*rf_edge_exit_active*/   ThinSliceMagnetOverlappedCavityData_get__parent__rf_edge_exit_active(el),
+        /*rf_reversed*/           ThinSliceMagnetOverlappedCavityData_get__parent__rf_reversed(el),
         /*counter_amplitude*/     ThinSliceMagnetOverlappedCavityData_get__parent_counter_wave_amplitude(el),
         /*counter_phase*/         ThinSliceMagnetOverlappedCavityData_get__parent_counter_wave_phase(el),
         /*n_cells*/               ThinSliceMagnetOverlappedCavityData_get__parent_n_cells(el),

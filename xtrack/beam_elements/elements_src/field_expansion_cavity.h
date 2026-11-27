@@ -35,6 +35,7 @@ void FieldExpansionCavity_track_local_particle(FieldExpansionCavityData el, Loca
         /*radial_order*/          FieldExpansionCavityData_get_radial_order(el),
         /*edge_entry_active*/     FieldExpansionCavityData_get__rf_edge_entry_active(el),
         /*edge_exit_active*/      FieldExpansionCavityData_get__rf_edge_exit_active(el),
+        /*rf_reversed*/           FieldExpansionCavityData_get__rf_reversed(el),
         /*absolute_time*/         FieldExpansionCavityData_get_absolute_time(el),
         /*num_kicks*/             FieldExpansionCavityData_get_num_kicks(el),
         /*model*/                 FieldExpansionCavityData_get_model(el),

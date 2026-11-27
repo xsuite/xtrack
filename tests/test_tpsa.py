@@ -307,6 +307,19 @@ TPSA_RF_CASES += [
                       calibration_beta=.6, field_table_points=points),
                  id=f'FieldExpansionCavity-{name}')
     for points, name in [(None, 'table'), (0, 'summed')]]
+# Reversed, the field read from the exit.
+TPSA_RF_CASES += [
+    pytest.param('Cavity', 1.3,
+                 dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
+                      phase=1.2, n_cells=5, counter_wave_amplitude=.5, _rf_reversed=1),
+                 id=f'Cavity-{model}-reversed')
+    for model in ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial']]
+TPSA_RF_CASES += [
+    pytest.param('FieldExpansionCavity', 1.3,
+                 dict(wave_numbers=[0., 25., -40., 60.], amplitudes=[.3, 1., .4j, -.2 + .1j],
+                      length=.4, voltage=1.2e6, frequency=1.3e9, phase=1.2,
+                      calibration_beta=.6, _rf_reversed=1),
+                 id='FieldExpansionCavity-reversed')]
 
 
 @pytest.mark.parametrize('slices', [0, 3], ids=['whole', 'thick slices'])

@@ -263,7 +263,7 @@ int track_rf_edge_generator(
             const double re = source->harmonic_re[wave] / source->harmonic_scale;
             const double im = source->harmonic_im[wave] / source->harmonic_scale;
             if (re == 0. && im == 0.) continue;
-            alpha = source->harmonic_wave_number[wave] / source->k;
+            alpha = source->mirror * source->harmonic_wave_number[wave] / source->k;
             const xt_float_or_tpsa angle = alpha * z0 - T;
             const xt_float_or_tpsa c = cos(angle), s = sin(angle);
             phase_re = jump * source->forward * (re * c - im * s);

@@ -57,6 +57,7 @@ void ThickSliceCavity_track_local_particle(ThickSliceCavityData el, LocalParticl
         /*counter_phase*/         ThickSliceCavityData_get__parent_counter_wave_phase(el),
         /*n_cells*/               ThickSliceCavityData_get__parent_n_cells(el),
         /*radial_order*/          ThickSliceCavityData_get__parent_radial_order(el),
+        /*rf_reversed*/           ThickSliceCavityData_get__parent__rf_reversed(el),
         /*slice_offset*/          ThickSliceCavityData_get_slice_offset(el)
     );
 

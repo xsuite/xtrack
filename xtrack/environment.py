@@ -3155,7 +3155,8 @@ def _reverse_element(env, name):
     SUPPORTED = {'RBend', 'Bend', 'Quadrupole', 'Sextupole', 'Octupole',
                 'Multipole', 'Cavity', 'UniformSolenoid',
                 'Marker', 'Drift', 'Device', 'LimitRect', 'LimitEllipse', 'LimitPolygon',
-                'LimitRectEllipse', 'CrabCavity'}
+                'LimitRectEllipse', 'CrabCavity', 'MagnetOverlappedCavity',
+                'FieldExpansionCavity'}
 
     ee = env.get(name)
     ee_ref = env.ref[name]
@@ -3165,6 +3166,11 @@ def _reverse_element(env, name):
             f'Cannot reverse the element `{name}`, as reversing elements '
             f'of type `{ee.__class__.__name__}` is not supported!'
         )
+
+    if getattr(ee, 'model', None) == '_phase-resolved-frozen':
+        raise NotImplementedError(
+            f'Cannot reverse `{name}`: _phase-resolved-frozen tracks one wave moving with '
+            'the nominal particle, which a reversed cavity runs against.')
 
     def _reverse_field(key):
         if hasattr(ee, key):
@@ -3226,7 +3232,13 @@ def _reverse_element(env, name):
         for i in range(0, len(ee.ksl), 2):
             ee_ref.ksl[i] = -(ee_ref.ksl[i]._expr or ee_ref.ksl[i]._value)
 
+    # The RF models read the field from the exit: a travelling wave meets the beam as
+    # a backward wave.
+    if hasattr(ee, '_rf_reversed'):
+        ee_ref._rf_reversed = 1 - ee._rf_reversed
+
     _exchange_fields('edge_entry_active', 'edge_exit_active')
+    _exchange_fields('_rf_edge_entry_active', '_rf_edge_exit_active')
     _exchange_fields('edge_entry_model', 'edge_exit_model')
     _exchange_fields('edge_entry_angle', 'edge_exit_angle')
     _exchange_fields('edge_entry_angle_fdown', 'edge_exit_angle_fdown')

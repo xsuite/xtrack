@@ -48,6 +48,7 @@ void Cavity_track_local_particle(CavityData el, LocalParticle* part0)
         /*counter_phase*/         CavityData_get_counter_wave_phase(el),
         /*n_cells*/               CavityData_get_n_cells(el),
         /*radial_order*/          CavityData_get_radial_order(el),
+        /*rf_reversed*/           CavityData_get__rf_reversed(el),
         /*slice_offset*/          0.
     );
 
