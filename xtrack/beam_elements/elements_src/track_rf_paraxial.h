@@ -641,6 +641,12 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
         const int64_t j = reverse ? cells - 1 - n : n;
         xt_float_or_tpsa start, end;
         track_rf_cell_ends(j, cells, z_left, z_right, &start, &end);
+        double* mean = NULL;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        const double start_xy[2] = {q[0], q[1]};
+        double mean_loss[5] = {0., 0., 0., 0., 0.};
+        if (effects && effects->radiation_flag > 0 && !reverse) mean = mean_loss;
+#endif
         // Compositions of the symmetric step: a negative weight is the inverse
         // step over the same interval, its generators negated.
         xt_float_or_tpsa position = reverse ? end : start;
@@ -668,6 +674,14 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             if (status == RF_MODEL_OK)
                 status = track_rf_paraxial_flow(q, step->term, Q, sub_sign, source->freeze_energy,
                                                 source->freeze_zeta);
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+            if (status == RF_MODEL_OK && mean) {
+                for (int i = 0; i < 6; ++i) mid[i] = (before[i] + q[i]) * .5;
+                status = track_rf_radiation_interval(effects, source, Q_spin, mid,
+                    (sub_start + position) * .5, field.solenoid,
+                    sub_sign * width / source->k, mean);
+            }
+#endif
             if (status == RF_MODEL_OK && effects && effects->spin) {
                 for (int i = 0; i < 6; ++i)
                     mid[i] = (before[i] + xt_float_or_tpsa_const_part(q[i])) * .5;
@@ -684,6 +698,12 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             if (status == RF_MODEL_OK)
                 status = track_rf_phase_averaged_magnet_body(q, half, source, &field, effects);
         }
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        // The fields radiate once per cell, going forward.
+        if (status == RF_MODEL_OK && !reverse)
+            status = track_rf_radiate_state(effects, q, q, start_xy, source->k, field.solenoid,
+                                            source, mean);
+#endif
     }
     if (status == RF_MODEL_OK && last_face)
         status = track_rf_paraxial_edge(q, source, Q, z_end, reverse ? 1. : -1., sign, effects);

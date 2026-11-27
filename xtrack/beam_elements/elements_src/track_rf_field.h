@@ -29,7 +29,9 @@ enum RFStatus {
     RF_MODEL_DOMAIN = -1,
     RF_MODEL_ITERATIONS = -2,
     RF_MODEL_NONFINITE = -3,
-    RF_MODEL_ARGUMENT = -4
+    RF_MODEL_ARGUMENT = -4,
+    // The particle radiated all its energy; its state is set.
+    RF_MODEL_LOST = -5
 };
 
 enum RFModel {
@@ -76,12 +78,14 @@ typedef struct {
     xt_float_or_tpsa magnetic_scale, ks;
     int64_t order;
     GPUGLMEM const double *knl, *ksl;
+    // 1 + delta_taper on the multipoles under radiation, as in the magnets; else 1.
+    double multipole_scale;
 } RFSource;
 
 GPUFUN
 double track_rf_magnet_coefficient(const RFSource* source, int64_t index, int skew) {
     GPUGLMEM const double* values = skew ? source->ksl : source->knl;
-    return values ? values[index] : 0.;
+    return values ? source->multipole_scale * values[index] : 0.;
 }
 
 typedef struct {
@@ -216,6 +220,7 @@ int track_rf_field_prepare(
     source->magnetic_scale = source->ks = 0.;
     source->order = -1;
     source->knl = source->ksl = NULL;
+    source->multipole_scale = 1.;
     source->forward = source->backward = 0.;
     if (xt_float_or_tpsa_is_zero(voltage)) return RF_MODEL_OK;
     if (f <= 0.) return RF_MODEL_ARGUMENT;
@@ -498,11 +503,26 @@ void track_rf_magnet_potential(
     }
 }
 
+// Serial reference radiation: one physical kick per outer integration cell.
+typedef struct {
+    double* kicks;
+    int64_t cells, cell_index;
+    int ready;
+} RFReferenceReplay;
+
 // What a particle carries through the models besides its orbit: its spin, NULL
-// when it is not tracked, and its anomalous magnetic moment.
+// when it is not tracked, and its anomalous magnetic moment; its radiation
+// (track_rf_radiation.h), radiation_flag 0 when it does not radiate, and the
+// element's record of photons, NULL without.
 typedef struct {
     double* spin;
     double anomaly;
+    LocalParticle* part;
+    int64_t radiation_flag;
+    // The corresponding cell's kick or momentum scaling of the first particle.
+    RFReferenceReplay* reference_replay;
+    double* recoil_residual;
+    SynchrotronRadiationRecordData record;
 } RFEffects;
 
 // Rotation of the spin by the vector (ax, ay, az), its length the angle.

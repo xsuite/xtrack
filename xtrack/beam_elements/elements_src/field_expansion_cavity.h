@@ -39,6 +39,9 @@ void FieldExpansionCavity_track_local_particle(FieldExpansionCavityData el, Loca
         /*num_kicks*/             FieldExpansionCavityData_get_num_kicks(el),
         /*model*/                 FieldExpansionCavityData_get_model(el),
         /*integrator*/            FieldExpansionCavityData_get_integrator(el),
+        /*radiation_flag*/        FieldExpansionCavityData_get_radiation_flag(el),
+        /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_record*/      (SynchrotronRadiationRecordData) FieldExpansionCavityData_getp_internal_record(el, part0),
         /*slice_offset*/          0.
     );
 }

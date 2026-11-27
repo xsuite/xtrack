@@ -13,6 +13,7 @@
 // Q forward cos(T - carrier Z).
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_magnet.h"
+#include "xtrack/beam_elements/elements_src/track_rf_radiation.h"
 
 #define RF_PHASE_AVERAGED_MIDPOINT_ITERATIONS 60
 #define RF_PHASE_AVERAGED_MIDPOINT_TOLERANCE 1e-15
@@ -287,7 +288,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                  xt_float_or_tpsa_arg z_mid, xt_float_or_tpsa_arg gradient,
                                  xt_float_or_tpsa_arg counter_gradient, xt_float_or_tpsa_arg Q,
                                  const RFSource* source, const RFAveragedMagnet* field,
-                                 const RFEffects* effects) {
+                                 const RFEffects* effects, double mean_loss[5]) {
     const int freeze_energy = source->freeze_energy, freeze_zeta = source->freeze_zeta;
     const xt_float_or_tpsa coefficient = h * counter_gradient * counter_gradient / 32.;
     const xt_float_or_tpsa phase = source->carrier * z_mid;
@@ -335,6 +336,14 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                         - counter_gain[1] * sin(counter_phase);
             }
             const double d_energy = xt_float_or_tpsa_const_part(q[5]) - E0;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+            if (mean_loss) {
+                double mid[6] = {q[0], q[1], q[2], q[3], q[4], E0 + .5 * d_energy};
+                status = track_rf_radiation_interval(effects, source, Q, mid, z_mid,
+                    field->solenoid, h / source->k, mean_loss);
+                if (status != RF_MODEL_OK) return status;
+            }
+#endif
             track_rf_spin_carrier(effects,
                                   xt_float_or_tpsa_const_part(gradient * h * sin(carrier_phase)),
                                   xt_float_or_tpsa_const_part(source->carrier), E0,
@@ -404,12 +413,24 @@ int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_s
         track_rf_cell_ends(j, cells, z_left, z_right, &start, &end);
         xt_float_or_tpsa position = reverse ? end : start;
         const xt_float_or_tpsa step = reverse ? start - end : end - start;
+        double* mean = NULL;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        const double start_xy[2] = {q[0], q[1]};
+        double mean_loss[5] = {0., 0., 0., 0., 0.};
+        if (effects && effects->radiation_flag > 0 && !reverse) mean = mean_loss;
+#endif
         for (int m = 0; m < substeps && status == RF_MODEL_OK; ++m) {
             const xt_float_or_tpsa sub = weights[m] * step;
             status = track_rf_phase_averaged_step(q, sub, position + .5 * sub, gradient, counter,
-                                                  Q, source, &field, effects);
+                                                  Q, source, &field, effects, mean);
             position += sub;
         }
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        // The fields radiate once per cell, going forward.
+        if (status == RF_MODEL_OK && !reverse)
+            status = track_rf_radiate_state(effects, q, q, start_xy, source->k, field.solenoid,
+                                            source, mean);
+#endif
     }
     if (status == RF_MODEL_OK)
         status = track_rf_phase_averaged_plane(q, z_end, last_face, gradient, counter, Q, source,

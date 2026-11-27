@@ -180,6 +180,25 @@ def test_optimize_for_tracking_preserves_the_overlapped_fields(static_fields):
     np.testing.assert_array_equal(end['optimized'], end['sliced'])
 
 
+def test_rf_map_automatic_tapering():
+    """Automatic tapering at a given delta has the same map as an explicit taper."""
+    rf = xt.MagnetOverlappedCavity(length=LENGTH, model='_phase-resolved',
+                                  num_kicks=NUM_KICKS, delta_taper=LAUNCH['delta'],
+                                  **STATIC, **RF)
+    line = xt.Line(elements={'rf': rf})
+    line.particle_ref = xt.Particles(**REFERENCE)
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    ends = []
+    for flag in (False, True):
+        line.tracker.track_flags.XS_FLAG_SR_TAPER = flag
+        particles = line.build_particles(**LAUNCH)
+        line.track(particles)
+        assert particles.state[0] == 1
+        ends.append(np.array([getattr(particles, name)[0] for name in COORDS]))
+    np.testing.assert_array_equal(ends[1], ends[0])
+
+
 def test_tapering_refuses_slices():
     """The slices' voltage is the parent's, which the compensation cannot set."""
     rf = xt.MagnetOverlappedCavity(length=LENGTH, **STATIC, **RF)
@@ -306,6 +325,73 @@ def test_rf_models_track_the_static_fields(species, gradient, ks, model):
                            atol=turning * turn)
 
 
+@pytest.mark.parametrize('model', RF_MODELS[1:])
+def test_reduced_static_spin_resolves_the_static_phase_advance(model):
+    k1, length = 100., np.pi / 10
+    spins = []
+    for n in (0, 512):
+        line = xt.Line(elements=[xt.MagnetOverlappedCavity(
+            length=length, frequency=100e6, voltage=0.,
+            counter_wave_amplitude=0., model=model, knl=[0., k1 * length],
+            num_kicks=n, edge_entry_active=False, edge_exit_active=False)],
+            particle_ref=xt.Particles('electron', p0c=10e9))
+        line.build_tracker()
+        line.configure_spin(True)
+        p = line.build_particles(x=1e-3, y=.5e-3, spin_x=.6, spin_z=.8)
+        line.track(p)
+        assert p.state[0] == 1
+        spins.append([getattr(p, name)[0] for name in SPIN])
+    np.testing.assert_allclose(spins[0], spins[1], rtol=0, atol=1e-5)
+
+
+def test_rf_models_follow_a_solenoid_with_large_canonical_momenta():
+    """A particle parallel to the field has zero transverse kinetic momentum."""
+    ks = 300.
+    x, y = np.array([.01, 0.]), np.array([0., -.01])
+    ax, ay = -.5 * ks * y, .5 * ks * x
+    start = xt.Particles('electron', p0c=1e6, x=x, y=y, px=ax, py=ay, ax=ax, ay=ay)
+    rf = xt.MagnetOverlappedCavity(length=.1, ks=ks, voltage=0., frequency=1e9,
+                                   counter_wave_amplitude=0., num_kicks=32,
+                                   edge_entry_active=0, edge_exit_active=0,
+                                   _rf_edge_entry_active=0, _rf_edge_exit_active=0)
+    for model in RF_MODELS:
+        rf.model = model
+        particles = start.copy()
+        rf.track(particles)
+        assert np.all(particles.state == 1), model
+        xo.assert_allclose(particles.s, .1, rtol=0, atol=1e-15)
+        for name in COORDS + ('ax', 'ay'):
+            xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-13)
+
+
+@pytest.mark.parametrize('voltage', [0., 1e3])
+def test_rf_faces_inside_a_solenoid_with_large_canonical_momenta(voltage):
+    ks = 300.
+    x, y = np.array([.01, 0.]), np.array([0., -.01])
+    ax, ay = -.5 * ks * y, .5 * ks * x
+    start = xt.Particles('electron', p0c=1e6, x=x, y=y, px=ax, py=ay,
+                         ax=ax, ay=ay, spin_x=.6, spin_z=.8)
+    rf = xt.MagnetOverlappedCavity(length=.1, ks=ks, voltage=voltage, frequency=1e9,
+                                   counter_wave_amplitude=0., num_kicks=32,
+                                   edge_entry_active=0, edge_exit_active=0,
+                                   model='_phase-resolved')
+    line = xt.Line(elements=[rf])
+    line.particle_ref = xt.Particles('electron', p0c=1e6)
+    particles = start.copy()
+    line.track(particles)
+    assert np.all(particles.state == 1)
+    if voltage == 0.:
+        rf._rf_edge_entry_active = rf._rf_edge_exit_active = False
+        truth = start.copy()
+        line.track(truth)
+        for name in COORDS + SPIN:
+            xo.assert_allclose(getattr(particles, name), getattr(truth, name), rtol=0, atol=1e-14)
+        rf._rf_edge_entry_active = rf._rf_edge_exit_active = True
+    line.track(particles, backtrack=True)
+    for name in COORDS + SPIN:
+        xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-11)
+
+
 @pytest.mark.parametrize('model', RF_MODELS)
 @pytest.mark.parametrize('ks', [0., .5])
 def test_rf_models_backtrack_with_the_static_fields(ks, model):
@@ -372,21 +458,6 @@ def test_rf_models_slice_with_the_static_fields(ks, model):
         line.track(particles, ele_stop='end')
         end[key] = np.array([getattr(particles, n)[0] for n in COORDS + ('ax', 'ay')])
     xo.assert_allclose(end['thick 2'], end['whole'], rtol=0, atol=1e-12)
-
-
-@pytest.mark.parametrize('model', RF_MODELS)
-def test_rf_models_refuse_the_static_fields_radiation(model):
-    """Not tracked yet: the particle is lost as unsupported, not tracked without it."""
-    rf = xt.MagnetOverlappedCavity(length=RF_LENGTH, voltage=1e6, frequency=FREQUENCY,
-                                   counter_wave_amplitude=0., **STATIC)
-    rf.model = model
-    line = xt.Line(elements=[rf])
-    line.particle_ref = xt.Particles('electron', p0c=1e9)
-    line.build_tracker()
-    line.configure_radiation(model='mean')
-    particles = line.build_particles(x=1e-3)
-    line.track(particles)
-    assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
 
 
 def test_line_with_static_fields_saves_as_json(tmp_path):

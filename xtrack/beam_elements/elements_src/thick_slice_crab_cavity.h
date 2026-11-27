@@ -41,6 +41,7 @@ void ThickSliceCrabCavity_track_local_particle(ThickSliceCrabCavityData el, Loca
         /*default_integrator*/    3, // Uniform
         /*radiation_flag*/        0, // not used here
         /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_record*/      NULL,
         /*lag_taper*/             ThickSliceCrabCavityData_get__parent_lag_taper(el),
         /*phase_taper*/           ThickSliceCrabCavityData_get__parent_phase_taper(el),
         /*body_active*/           1,
