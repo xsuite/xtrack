@@ -9,6 +9,7 @@
 // two-stage Gauss-Legendre cells (fourth order, symplectic) or compositions of
 // them, with hard RF faces at the cavity's end planes and the spin turned along.
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
+#include "xtrack/beam_elements/elements_src/track_rf_radiation.h"
 
 // Triple-jump compositions of a symmetric step of order 2 first_level: each
 // level l up to last_level replaces every substep by three, with
@@ -286,9 +287,10 @@ int track_rf_phase_resolved_spin_cell(
     double Q,
     const RFSource* source,
     double anomaly,
-    double out[6]
+    double out[6],
+    double stages[12]
 ) {
-    double endpoint[6], stages[12], rotation[9];
+    double endpoint[6], rotation[9];
     int status = track_rf_phase_resolved_gauss(q, z, h, Q, source, endpoint, stages);
     if (status == RF_MODEL_OK)
         status = track_rf_phase_resolved_spin_rotation(stages, z, h, Q, source, anomaly,
@@ -317,14 +319,40 @@ int track_rf_phase_resolved_cell(
     xt_float_or_tpsa_arg Q,
     const RFSource* source,
     const RFEffects* effects,
-    xt_float_or_tpsa out[6]
+    xt_float_or_tpsa out[6],
+    double mean_loss[5]
 ) {
+    int status;
 #ifndef XTRACK_TPSA_TRACK
+    double stages[12];
     if (effects && effects->spin)
-        return track_rf_phase_resolved_spin_cell(q, effects->spin, z, h, Q,
-                                                 source, effects->anomaly, out);
+        status = track_rf_phase_resolved_spin_cell(q, effects->spin, z, h, Q,
+                                                   source, effects->anomaly, out, stages);
+    else
+        status = track_rf_phase_resolved_gauss(q, z, h, Q, source, out,
+                                              mean_loss ? stages : NULL);
+#else
+    status = track_rf_phase_resolved_gauss(q, z, h, Q, source, out, NULL);
 #endif
-    return track_rf_phase_resolved_gauss(q, z, h, Q, source, out, NULL);
+    if (status != RF_MODEL_OK) return status;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    if (mean_loss) {
+        const double C[2] = RF_GAUSS_C;
+        for (int i = 0; i < 2; ++i) {
+            const double Z = z + C[i] * h;
+            double* stage = stages + 6 * i;
+            RFPotential potential;
+            track_rf_field_potential(stage, Z, source, &potential);
+            track_rf_magnet_potential(stage, source, &potential);
+            double u[6] = {stage[0], stage[1], stage[2], stage[3] - Q * potential.a[0],
+                           stage[4] - Q * potential.a[1], stage[5] - Q * potential.a[3]};
+            status = track_rf_radiation_mean(effects, source, Q, u, Z, 0.,
+                                             .5 * h / source->k, mean_loss);
+            if (status != RF_MODEL_OK) return status;
+        }
+    }
+#endif
+    return RF_MODEL_OK;
 }
 
 // The phase-resolved body: `cells` Gauss cells of length h along Z, each a
@@ -351,15 +379,34 @@ int track_rf_phase_resolved_body(
 
     int status = RF_MODEL_OK;
     for (int64_t cell = 0; status == RF_MODEL_OK && cell < cells; ++cell) {
+        double* mean = NULL;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        const double start_xy[2] = {q[0], q[1]};
+        double mean_loss[5] = {0., 0., 0., 0., 0.};
+        if (effects && effects->radiation_flag > 0 && h > 0.) mean = mean_loss;
+#endif
         for (int sub = 0; status == RF_MODEL_OK && sub < count; ++sub) {
             const xt_float_or_tpsa step = h * substeps[sub];
             xt_float_or_tpsa next[6];
-            status = track_rf_phase_resolved_cell(q, *z, step, Q, source, effects, next);
+            status = track_rf_phase_resolved_cell(q, *z, step, Q, source, effects, next, mean);
             if (status == RF_MODEL_OK) {
                 for (int j = 0; j < 6; ++j) q[j] = next[j];
                 *z += step;
             }
         }
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        // The fields radiate once per cell, at its end, from the kinetic momenta and
+        // the energy outside the potential.
+        if (status == RF_MODEL_OK && effects && effects->radiation_flag > 0) {
+            RFPotential potential;
+            track_rf_field_potential(q, *z, source, &potential);
+            track_rf_magnet_potential(q, source, &potential);
+            double u[6] = {q[0], q[1], q[2], q[3] - Q * potential.a[0],
+                           q[4] - Q * potential.a[1], q[5] - Q * potential.a[3]};
+            status = track_rf_radiate_state(effects, u, q, start_xy, source->k, 0.,
+                                            source, mean);
+        }
+#endif
     }
     return status;
 }

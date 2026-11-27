@@ -7,7 +7,9 @@ from ..base_element import BeamElement
 from ..general import DEPRECATION_INFO_PREP_1_0
 from warnings import warn
 import xobjects as xo
+from ..random import RandomExponential, RandomUniformAccurate
 from ._common import (
+    SynchrotronRadiationRecord,
     _HasKnlKsl,
     _docstring_general_notes,
     _for_docstring_alignment,
@@ -67,6 +69,10 @@ class RFMultipole(_HasKnlKsl, BeamElement):
         'phase_s': xo.Float64[:],
         'absolute_time': xo.Int64,
     }
+
+    # The RF code's radiation: its random numbers and record.
+    _depends_on = [RandomUniformAccurate, RandomExponential]
+    _internal_record_class = SynchrotronRadiationRecord
 
     has_backtrack = True
     allow_loss_refinement = True

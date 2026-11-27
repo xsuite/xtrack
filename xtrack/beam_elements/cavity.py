@@ -5,6 +5,7 @@
 
 from ..base_element import BeamElement
 from ..general import DEPRECATION_INFO_PREP_1_0
+from ..random import RandomExponential, RandomUniformAccurate
 from math import isfinite
 from warnings import warn
 import numpy as np
@@ -12,6 +13,7 @@ from scipy.constants import c as clight
 import xobjects as xo
 import xtrack as xt
 from ._common import (
+    SynchrotronRadiationRecord,
     _HasIntegrator,
     _HasModelRF,
     _INDEX_TO_MODEL_RF,
@@ -146,11 +148,35 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         stopped the particle. The experimental `_rf_edge_entry_active` and
         `_rf_edge_exit_active` remove an end, the field then continuing past its
         plane.
+
+        Mean radiation integrates the Lienard power of the total Lorentz force
+        along the body. No radiation is assigned to the hard faces. The mesh
+        must resolve both the RF phase and changes of the orbit in static
+        fields, even if the orbital body map itself is exact.
+        Quantum and quantum-kick use the local synchrotron spectrum of the
+        total transverse Lorentz force, as for the magnets, with their
+        equivalent magnetic-field cutoff of 1e-4 T. This spectrum assumes
+        approximately constant curvature over the radiation formation length
+        rho/gamma; it does not resolve the weak periodic RF photon spectrum.
+        The longitudinal Lienard loss is deterministic in every radiation
+        mode and is not included in the photon record.
+        Recoil is collinear, not a model of the full photon angular distribution.
+        With active RF radiation, equilibrium-emittance analysis is not
+        supported; use Twiss radiation_method="scale_as_co" for energy loss
+        and damping only. The conventional Twiss radiation_integrals and
+        polarization_analysis estimates do not account for RF emission.
+        Reference radiation kick and scale replay are supported
+        on serial CPU and require the same number of integration cells for all
+        particles (set num_kicks explicitly if needed).
     '''.strip()
 
     __doc__ = '\n    '.join([_docstring_start,
         _for_docstring_alignment, '\n',
         _docstring_general_notes + '\n\n    ' + _docstring_rf_models, '\n\n'])
+
+    # The RF code's radiation: its random numbers and record.
+    _depends_on = [RandomUniformAccurate, RandomExponential]
+    _internal_record_class = SynchrotronRadiationRecord
 
     isthick = True
     has_backtrack = True
@@ -169,6 +195,7 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         'num_kicks': xo.Int64,
         'model': xo.Int64,
         'integrator': xo.Int64,
+        'radiation_flag': xo.Int64,
         'counter_wave_amplitude': xo.Field(xo.Float64, default=1.),
         'counter_wave_phase': xo.Float64,
         'n_cells': xo.Int64,

@@ -350,3 +350,65 @@ def test_phase_compensation_invalid_selection(selection):
     line.build_tracker()
     with pytest.raises(ValueError, match='taper'):
         line.compensate_radiation_energy_loss(taper_magnets=selection)
+
+
+def _radiating_ring_elements():
+    cells = 8
+    cell = [xt.Quadrupole(length=.5, k1=.6), xt.Drift(length=1.),
+            xt.Bend(length=2., angle=np.pi / cells, k0_from_h=True), xt.Drift(length=1.),
+            xt.Quadrupole(length=.5, k1=-.6), xt.Drift(length=1.),
+            xt.Bend(length=2., angle=np.pi / cells, k0_from_h=True), xt.Drift(length=1.)]
+    return [el.copy() for el in cell * cells]
+
+
+def test_phase_compensation_with_transverse_rf_forces():
+    elements = _radiating_ring_elements() + [xt.Cavity(
+        length=.5, voltage=1e7, harmonic=120, phase=np.pi / 2,
+        model='_phase-resolved', counter_wave_amplitude=1., num_kicks=32, shift_x=.02)]
+    line = xt.Line(elements=elements, particle_ref=xt.Particles('electron', p0c=1e9))
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    flags_before = dict(line.tracker.track_flags.flags)
+    line.compensate_radiation_energy_loss(delta0=0., verbose=False)
+    assert dict(line.tracker.track_flags.flags) == flags_before
+    co = line.find_closed_orbit(method='5d', zeta0=0.)
+    np.testing.assert_allclose(co.delta[0], 0., rtol=0, atol=1e-6)
+    after = co.copy()
+    line.track(after)
+    assert after.state[0] == 1
+    for coord in ('x', 'px', 'y', 'py', 'delta'):
+        np.testing.assert_allclose(getattr(after, coord), getattr(co, coord), rtol=0, atol=1e-10)
+
+
+@pytest.mark.parametrize('model, moc_model', [('adaptive', 'adaptive'),
+                                              ('_phase-resolved', 'adaptive'),
+                                              ('_phase-resolved', '_phase-resolved')])
+def test_phase_compensation_with_unpowered_radiating_cavity(model, moc_model):
+    elements = {f'e{i}': el for i, el in enumerate(_radiating_ring_elements())}
+    elements['rf'] = xt.Cavity(length=.5, voltage=3e6, harmonic=120, phase=np.pi,
+                               model=model, counter_wave_amplitude=0., num_kicks=32)
+    elements['moc'] = xt.MagnetOverlappedCavity(length=.5, voltage=0., harmonic=120,
+                                               knl=[.006], model=moc_model, num_kicks=8)
+    elements['kick'] = xt.Multipole(knl=[-.006])
+    line = xt.Line(elements=elements, particle_ref=xt.Particles('electron', p0c=1e9))
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    flags_before = dict(line.tracker.track_flags.flags)
+    line['moc'].phase_taper = .17
+    line.compensate_radiation_energy_loss(delta0=0, verbose=False)
+    assert dict(line.tracker.track_flags.flags) == flags_before
+    assert line['moc'].phase_taper == .17
+
+    co = line.find_closed_orbit(method='5d', zeta0=0.)
+    # As in test_phase_compensation_taper_selection, automatic tapering stores
+    # the average momentum of each magnet after tracking at its entry momentum.
+    np.testing.assert_allclose(co.delta[0], 0., rtol=0, atol=1e-6)
+    after = co.copy()
+    line.track(after, turn_by_turn_monitor='ONE_TURN_EBE')
+    assert after.state[0] == 1
+    for coord in ('x', 'px', 'y', 'py', 'delta'):
+        np.testing.assert_allclose(getattr(after, coord), getattr(co, coord),
+                                   rtol=0, atol=1e-10)
+    dE = np.diff(line.record_last_track.ptau[0]) * co.p0c[0]
+    assert dE[line.element_names.index('moc')] < -.1
+    np.testing.assert_allclose(dE.sum(), 0., rtol=0, atol=.1)

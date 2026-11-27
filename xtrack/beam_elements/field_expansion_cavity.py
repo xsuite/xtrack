@@ -11,7 +11,8 @@ import xtrack as xt
 
 from ..base_element import BeamElement
 from ..footprint import _trapezoid
-from ._common import _HasIntegrator, _NOEXPR_FIELDS
+from ..random import RandomExponential, RandomUniformAccurate
+from ._common import SynchrotronRadiationRecord, _HasIntegrator, _NOEXPR_FIELDS
 from .cavity import Cavity, _PHASE_RESOLVED, _RADIAL_ORDER, _RADIAL_ORDERS
 
 # Jets 0 to 2M + 1 of the largest radial order and their next two derivatives,
@@ -73,10 +74,17 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         `amplitudes_re` or `amplitudes_im` in place, the harmonics are summed
         directly while the table no longer matches.
 
-    The hard faces sum each harmonic's face, so their cost grows with the
-    number of harmonics. Each thick slice tracks its interval of the field, as
+    Mean radiation uses the coherent Lienard power of the summed harmonics.
+    Quantum radiation uses Cavity's local synchrotron spectrum of the total
+    transverse force, with deterministic longitudinal loss. The hard faces sum each
+    harmonic's face, so their cost grows with
+    the number of harmonics. Each thick slice tracks its interval of the field, as
     for Cavity; thin slicing raises an error.
     '''
+
+    # The RF code's radiation: its random numbers and record.
+    _depends_on = [RandomUniformAccurate, RandomExponential]
+    _internal_record_class = SynchrotronRadiationRecord
 
     isthick = True
     has_backtrack = True
@@ -103,6 +111,7 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         'num_kicks': xo.Int64,
         'model': xo.Int64,
         'integrator': xo.Int64,
+        'radiation_flag': xo.Int64,
         'radial_order': xo.Field(xo.Int64, default=_RADIAL_ORDER),
         '_rf_edge_entry_active': xo.Field(xo.Int64, default=1),
         '_rf_edge_exit_active': xo.Field(xo.Int64, default=1),

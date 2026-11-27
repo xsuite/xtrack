@@ -39,8 +39,9 @@ void ThinSliceCavity_track_local_particle(ThinSliceCavityData el, LocalParticle*
         /*default_model*/         6, // drift-kick-drift-expanded
         /*integrator*/            3, // uniform
         /*default_integrator*/    3, // Uniform
-        /*radiation_flag*/        0, // not used here
-        /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_flag*/        ThinSliceCavityData_get_radiation_flag(el),
+        /*radiation_flag_parent*/ ThinSliceCavityData_get__parent_radiation_flag(el),
+        /*radiation_record*/      (SynchrotronRadiationRecordData) ThinSliceCavityData_getp_internal_record(el, part0),
         /*lag_taper*/             ThinSliceCavityData_get__parent_lag_taper(el),
         /*phase_taper*/           ThinSliceCavityData_get__parent_phase_taper(el),
         /*body_active*/           1,

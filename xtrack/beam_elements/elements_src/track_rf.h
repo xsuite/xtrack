@@ -37,6 +37,10 @@ typedef struct {
     double ks;
     GPUGLMEM const double *knl, *ksl;
     int64_t order;
+    double multipole_scale;
+    // Radiation: 0 none, 1 mean, 2 quantum, 3 quantum-kick; the element's record.
+    int64_t radiation_flag;
+    SynchrotronRadiationRecordData record;
     // Space harmonics, 0 without: wave numbers [1/m] and amplitudes, the speed at
     // which `voltage` is the crest gain, and their table, used while table_key
     // matches the length, wave numbers and amplitudes it was built from.
@@ -89,11 +93,16 @@ int64_t track_rf_model_cells(const RFSettings* el, double frequency,
 
 // One particle through an RF model, forward or backtracking. A slice tracks
 // its interval of the parent's field, with the parent's faces at the parent's
-// ends only. The coordinates are written once, at the end; a particle the field
-// stops is lost, and one the model cannot track is killed.
+// ends only. The coordinates are written once, at the end; a particle the
+// model cannot track is killed. The reference replay preserves each cell's
+// radiation for the serial Twiss modes.
 GPUFUN
 void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
-                                    RFMagnusCache* cache) {
+                                    RFMagnusCache* cache, RFReferenceReplay* replay) {
+    if (!(isfinite(el->length) && el->length > 0.) || el->num_kicks < 0) {
+        LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
+        return;
+    }
     int status = RF_MODEL_OK;
     const double mass0 = LocalParticle_get_mass0(part);
     const double q0 = LocalParticle_get_q0(part);
@@ -198,6 +207,9 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     xt_float_or_tpsa q[6], clock_base = 0., z = 0., z_start = 0., z_end = 0.;
     double anomaly = 0., spin[3] = {0., 0., 0.};
     RFEffects effects = {NULL, 0.};
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    double recoil_residual[3] = {0., 0., 0.};
+#endif
 
     if (status == RF_MODEL_OK) {
         source.radial_order = el->radial_order;
@@ -208,6 +220,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
             source.order = el->order;
             source.knl = el->knl;
             source.ksl = el->ksl;
+            source.multipole_scale = el->multipole_scale;
         }
         source.freeze_energy = LocalParticle_check_track_flag(part, XS_FLAG_KILL_CAVITY_KICK)
                                || XT_LP_IS_FROZEN(delta) || XT_LP_IS_FROZEN(pzeta);
@@ -229,6 +242,27 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
                 status = RF_MODEL_ARGUMENT;
             effects.spin = spin;
             effects.anomaly = anomaly;
+        }
+        // The fields radiate going forward, as the magnets' bodies do.
+        if (!reverse && el->radiation_flag > 0) {
+            effects.part = part;
+            effects.radiation_flag = el->radiation_flag;
+            effects.record = el->record;
+            effects.recoil_residual = recoil_residual;
+#ifdef XTRACK_SYNRAD_SCALE_SAME_AS_FIRST
+            const int same_as_first = 1;
+#else
+            const int same_as_first =
+                LocalParticle_check_track_flag(part, XS_FLAG_SR_KICK_SAME_AS_FIRST);
+#endif
+            if (el->radiation_flag == 1 && same_as_first) {
+#if defined(XO_CONTEXT_CPU_SERIAL)
+                if (LocalParticle_get__num_active_particles(part) > 1)
+                    effects.reference_replay = replay;
+#else
+                status = RF_MODEL_ARGUMENT;
+#endif
+            }
         }
 #endif
 
@@ -263,6 +297,19 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         q[4] = kappa * LocalParticle_get_py(part);
         const xt_float_or_tpsa momentum = kappa * one_plus_delta;
         q[5] = sqrt(1. + momentum * momentum);
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        // Recover the small entrance momentum and energy lost when forming the
+        // absolute state, including a previous slice's sub-ULP recoil.
+        if (effects.radiation_flag > 0) {
+            const double p_error = fma(kappa, one_plus_delta, -momentum)
+                + kappa * (LocalParticle_get_delta(part) - (one_plus_delta - 1.));
+            const double p2 = momentum * momentum, e2 = 1. + p2;
+            const double e2_error = fma(momentum, momentum, -p2)
+                + (p2 >= 1. ? 1. - (e2 - p2) : p2 - (e2 - 1.));
+            recoil_residual[0] = (fma(-q[5], q[5], e2) + e2_error
+                                  + p_error * (2. * momentum + p_error)) / (2. * q[5]);
+        }
+#endif
     }
 
     // The frozen model's nominal particle: the reference on axis, at its arrival
@@ -290,9 +337,36 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         }
         int64_t parent_cells = track_rf_model_cells(el, frequency, voltage_over_energy, kappa,
                                         xt_float_or_tpsa_const_part(nominal_gain), inverse_beta_z);
+        if (el->num_kicks == 0 && el->model != RF_MODEL_PHASE_RESOLVED
+                && (el->voltage != 0. || effects.radiation_flag > 0 || effects.spin)) {
+            // The reduced maps sample radiation near the kick and use net body kicks for spin.
+            const double scale = fabs(chi) * kappa / slow_momentum;
+            const double quadrupole = el->order >= 1 ? hypot(
+                track_rf_magnet_coefficient(&source, 1, 0),
+                track_rf_magnet_coefficient(&source, 1, 1)) : 0.;
+            const double advance = sqrt(scale * quadrupole * el->length)
+                                   + scale * fabs(el->ks) * el->length;
+            parent_cells = (int64_t)fmax((double)parent_cells, ceil(advance / .05));
+        }
         cells = (int64_t)fmax(1., ceil(el->weight * (double)parent_cells - 1e-9));
     }
-    const RFEffects* turn = effects.spin ? &effects : NULL;
+#if defined(XO_CONTEXT_CPU_SERIAL) && !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    if (status == RF_MODEL_OK && effects.reference_replay) {
+        replay->cell_index = 0;
+        if (part->ipart == 0) {
+            if (cells <= 0 || (uint64_t)cells > SIZE_MAX / (3 * sizeof(double)))
+                status = RF_MODEL_ARGUMENT;
+            else {
+                replay->kicks = (double*)malloc((size_t)cells * 3 * sizeof(double));
+                if (replay->kicks == NULL) status = RF_MODEL_ARGUMENT;
+                else replay->cells = cells;
+            }
+        }
+        else if (!replay->ready || replay->cells != cells)
+            status = RF_MODEL_ARGUMENT;
+    }
+#endif
+    const RFEffects* turn = effects.spin || effects.radiation_flag > 0 ? &effects : NULL;
     const int first_face = reverse ? exit_face : entry_face;
     const int last_face = reverse ? entry_face : exit_face;
 
@@ -379,9 +453,26 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         result[3] = q[4] / kappa;
         result[4] = beta0 / source.k * (clock_base + (z + source.half_span) / beta0 - q[2]);
         result[5] = sqrt((q[5] - 1.) * (q[5] + 1.)) / kappa - 1.;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        if (effects.radiation_flag > 0) {
+            // Convert gamma - gamma0 to delta without subtracting nearly equal
+            // momenta, retaining the remainder of the compensated recoil.
+            const double p = sqrt((q[5] - 1.) * (q[5] + 1.)), p02 = kappa * kappa;
+            result[1] += recoil_residual[1] / kappa;
+            result[3] += recoil_residual[2] / kappa;
+            result[5] = (fma(q[5], q[5], -p02) - 1. - fma(kappa, kappa, -p02)
+                + recoil_residual[0] * (2. * q[5] + recoil_residual[0])) / (kappa * (p + kappa));
+        }
+#endif
         if (!track_rf_vector_finite(result, 6)) status = RF_MODEL_NONFINITE;
     }
 
+#if defined(XO_CONTEXT_CPU_SERIAL) && !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    if (status == RF_MODEL_OK && effects.reference_replay) {
+        if (replay->cell_index != cells) status = RF_MODEL_ARGUMENT;
+        else if (part->ipart == 0) replay->ready = 1;
+    }
+#endif
     if (status == RF_MODEL_OK) {
         LocalParticle_set_x(part, result[0]);
         LocalParticle_set_px(part, result[1]);
@@ -389,6 +480,13 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         LocalParticle_set_py(part, result[3]);
         LocalParticle_set_zeta(part, result[4]);
         LocalParticle_update_delta(part, result[5]);
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        if (effects.radiation_flag > 0) {
+            // The usual sqrt(...)-1 conversion of delta has the same cancellation.
+            const double d = result[5] * (2. + result[5]);
+            LocalParticle_set_pzeta(part, d / (1. + sqrt(1. + beta0 * beta0 * d)));
+        }
+#endif
         LocalParticle_add_to_s(part, direction * el->weight * el->length);
         if (el->ks != 0.) {
             const double gauge = .5 * chi * el->ks;
@@ -403,8 +501,9 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         }
 #endif
     }
-    // Failure to resolve a forward trajectory does not prove a physical turning point.
-    else
+    // Failure to resolve a forward trajectory does not prove a physical
+    // turning point. A particle that radiated all its energy has its state set.
+    else if (status != RF_MODEL_LOST)
         LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
 }
 
@@ -638,10 +737,14 @@ void track_rf_body_single_particle(
 GPUFUN
 void track_rf_settings_particles(LocalParticle* part0, const RFSettings* rf) {
     RFMagnusCache cache;
+    RFReferenceReplay replay = {NULL, 0, 0, 0};
     track_rf_magnus_cache_init(&cache);
     START_PER_PARTICLE_BLOCK(part0, part);
-        track_rf_model_single_particle(rf, part, &cache);
+        track_rf_model_single_particle(rf, part, &cache, &replay);
     END_PER_PARTICLE_BLOCK;
+#if defined(XO_CONTEXT_CPU_SERIAL) && !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    free(replay.kicks);
+#endif
     track_rf_magnus_cache_free(&cache);
 }
 
@@ -656,7 +759,9 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
                               int64_t edge_entry_active, int64_t edge_exit_active,
                               int64_t absolute_time, int64_t num_kicks, int64_t model,
                               int64_t integrator, double ks, int64_t order,
-                              GPUGLMEM const double* knl, GPUGLMEM const double* ksl) {
+                              GPUGLMEM const double* knl, GPUGLMEM const double* ksl,
+                              double multipole_scale, int64_t radiation_flag,
+                              SynchrotronRadiationRecordData radiation_record) {
     RFSettings rf;
     rf.weight = weight;
     rf.slice_offset = slice_offset;
@@ -680,6 +785,9 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
     rf.knl = knl;
     rf.ksl = ksl;
     rf.order = order;
+    rf.multipole_scale = multipole_scale;
+    rf.radiation_flag = radiation_flag;
+    rf.record = radiation_record;
     rf.num_harmonics = rf.table_points = 0;
     rf.wave_numbers = rf.amplitudes_re = rf.amplitudes_im = rf.table = rf.table_key = NULL;
     rf.calibration_beta = rf.table_z0 = rf.table_dz = 0.;
@@ -714,6 +822,7 @@ void track_rf_particles(
     int8_t default_integrator,
     int64_t radiation_flag,
     int64_t radiation_flag_parent,
+    SynchrotronRadiationRecordData radiation_record,
     double lag_taper,
     double phase_taper,
     int64_t body_active,
@@ -737,7 +846,10 @@ void track_rf_particles(
                                  harmonic, lag, phase, lag_taper, phase_taper,
                                  counter_amplitude, counter_phase, n_cells, radial_order,
                                  edge_entry_active, edge_exit_active, absolute_time,
-                                 num_kicks, model, integrator, 0., -1, NULL, NULL);
+                                 num_kicks, model, integrator, 0., -1, NULL, NULL, 1.,
+                                 radiation_flag == 10 ? radiation_flag_parent
+                                                         : radiation_flag,
+                                 radiation_record);
         return;
     }
 
@@ -864,7 +976,10 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
                                  GPUGLMEM const double* table, int64_t radial_order,
                                  int64_t edge_entry_active, int64_t edge_exit_active,
                                  int64_t absolute_time, int64_t num_kicks, int64_t model,
-                                 int64_t integrator, double slice_offset) {
+                                 int64_t integrator, int64_t radiation_flag,
+                                 int64_t radiation_flag_parent,
+                                 SynchrotronRadiationRecordData radiation_record,
+                                 double slice_offset) {
     RFSettings rf;
     rf.weight = weight;
     rf.slice_offset = slice_offset;
@@ -885,6 +1000,9 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
     rf.ks = 0.;
     rf.knl = rf.ksl = NULL;
     rf.order = -1;
+    rf.multipole_scale = 1.;
+    rf.radiation_flag = radiation_flag == 10 ? radiation_flag_parent : radiation_flag;
+    rf.record = radiation_record;
     rf.num_harmonics = num_harmonics;
     rf.wave_numbers = wave_numbers;
     rf.amplitudes_re = amplitudes_re;

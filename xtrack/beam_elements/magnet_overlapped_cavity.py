@@ -49,8 +49,11 @@ class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
         the nonquadratic kinematic remainder. Other multipoles use thin kicks. In
         every model the faces of the static fields are the magnet's, and inside
         the solenoid `px` and `py` are canonical with the particle's `ax` and
-        `ay`, as in a UniformSolenoid. The radiation of the static fields in
-        the RF models is not tracked yet.
+        `ay`, as in a UniformSolenoid. In the RF models, under the line's
+        radiation model, the coherent Lienard power of the total RF and
+        static Lorentz force is integrated along the body. Quantum radiation
+        uses Cavity's local transverse synchrotron spectrum and deterministic
+        longitudinal loss; the static-only path is the magnet convention.
     integrator : str
         As for Cavity's longitudinal or RF models, respectively.
     num_kicks : int

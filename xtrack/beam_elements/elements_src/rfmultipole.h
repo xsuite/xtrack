@@ -38,6 +38,7 @@ void RFMultipole_track_local_particle(RFMultipoleData el, LocalParticle* part0){
         /*default_integrator*/    0, // not used here
         /*radiation_flag*/        0, // not used here
         /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_record*/      NULL,
         /*lag_taper*/             0., // not used here
         /*phase_taper*/           0., // not used here
         /*body_active*/           1,

@@ -204,22 +204,13 @@ void track_magnet_overlapped_cavity_particles(
         track_magnet_overlapped_cavity_face(part0, backtrack, backtrack, length, order, knl, ksl,
                                             factor_knl_ksl_edge, ks);
 
-    if (body_active && rf_model) {
-        // The static fields' radiation is not tracked by the RF models yet.
-        #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
-        if (radiation_flag) {
-            START_PER_PARTICLE_BLOCK(part0, part);
-                LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
-            END_PER_PARTICLE_BLOCK;
-            return;
-        }
-        #endif
+    if (body_active && rf_model)
         track_rf_model_particles(part0, weight, slice_offset, length, voltage, frequency,
                                  harmonic, lag, phase, lag_taper, phase_taper,
                                  counter_amplitude, counter_phase, n_cells, radial_order,
                                  rf_edge_entry_active, rf_edge_exit_active, absolute_time,
-                                 num_kicks, model, integrator, ks, order, knl, ksl);
-    }
+                                 num_kicks, model, integrator, ks, order, knl, ksl,
+                                 factor_knl_ksl_edge, radiation_flag, radiation_record);
     else if (body_active) {
         if (backtrack) voltage = -voltage;
         #ifndef XTRACK_MULTIPOLE_NO_SYNRAD

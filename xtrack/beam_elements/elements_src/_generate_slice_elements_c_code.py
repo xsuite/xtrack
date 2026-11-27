@@ -27,7 +27,7 @@ to_do = [
 ]
 
 no_edge_for = ["Cavity", "CrabCavity", "Multipole", "FieldExpansionCavity"]
-# RF elements without the magnets' static strengths and radiation.
+# RF elements without the magnets' static strengths; CrabCavity has no radiation.
 rf_parents = ["Cavity", "CrabCavity", "FieldExpansionCavity"]
 # Elements with thick slices only: a solenoid's drift slices would drop its
 # field, and an RF model has no thin slices.
@@ -100,7 +100,7 @@ for td in to_do:
         # Handle "radiation_flag" and "radiation_flag_parent"
         out_lines = out_content.splitlines()
 
-        if parent_class not in rf_parents:
+        if parent_class != "CrabCavity":
             # Identify the line with "/*radiation_flag*/"
             i_radiation_flag_line = None
             for i, line in enumerate(out_lines):

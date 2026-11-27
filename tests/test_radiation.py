@@ -385,6 +385,48 @@ def test_radiation_analysis_counts_legacy_solenoid():
     xo.assert_allclose(res['energy_loss'], energy_loss, atol=0, rtol=1e-8)
 
 
+@pytest.mark.parametrize('slicing', [None, 'thick', 'thin'])
+def test_radiation_analysis_excludes_longitudinal_cavity_diffusion(slicing):
+    line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+    line.append('decelerating', xt.Cavity(length=1., voltage=20e6, harmonic=2852,
+                                          phase=1.5 * np.pi, rot_y_rad=.01))
+    if slicing is not None:
+        line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+            xt.Teapot(4, mode=slicing), name='decelerating')])
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    tw = line.twiss(radiation_analysis=True)
+    mask = np.char.startswith(tw.name[:-1].astype(str), 'decelerating')
+    assert np.any(mask)
+    assert np.all(tw.dl_radiation[mask] == 0.)
+
+
+@pytest.mark.parametrize('element, slicing, radiation_method', [
+    (xt.Cavity, None, 'kick_as_co'),
+    (xt.MagnetOverlappedCavity, 'thick', 'full'),
+    (xt.FieldExpansionCavity, 'thick', 'kick_as_co'),
+])
+def test_equilibrium_emittance_with_rf_radiation_is_unsupported(element, slicing,
+                                                              radiation_method):
+    line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+    settings = dict(length=.2, voltage=1e5, frequency=1e8, phase=np.pi/2,
+                    model='_phase-resolved', num_kicks=16)
+    if element is xt.FieldExpansionCavity:
+        settings.update(wave_numbers=[2*np.pi*settings['frequency']/clight], amplitudes=[1.])
+    line.append('active_rf', element(**settings))
+    if slicing is not None:
+        line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+            xt.Teapot(2, mode=slicing), name='active_rf')])
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    with pytest.raises(NotImplementedError, match='Equilibrium emittance with RF radiation'):
+        line.twiss(radiation_analysis=True, radiation_method=radiation_method)
+    if element is xt.Cavity:
+        tw = line.twiss(radiation_analysis=True, radiation_method='scale_as_co')
+        assert tw.energy_loss > 0.
+        assert 'eq_gemitt_x' not in tw._data
+
+
 def test_radiation_analysis_releases_its_record(monkeypatch):
     """Repeated analyses do not grow the io buffer; an error restores logging and flags."""
     line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')

@@ -17,6 +17,7 @@ from .radiation import (
 )
 from .spin import _add_spin_polarization
 from .strengths import _add_strengths_to_twiss_res
+from ..beam_elements.cavity import _RF_FIELD_MODELS
 
 import xtrack as xt  # To avoid circular imports
 
@@ -176,6 +177,18 @@ def _add_radiation_analysis_to_twiss_result(twiss_config, twiss_res):
         raise ValueError('method="4d" not supported for radiation_analysis=True')
 
     line = twiss_config['line']
+    if twiss_config['radiation_method'] in ('kick_as_co', 'full'):
+        for ee, flag in zip(line.tracker._tracker_data_base._elements,
+                            line.attr['radiation_flag']):
+            if isinstance(ee, (xt.ThickSliceCavity, xt.ThickSliceMagnetOverlappedCavity,
+                               xt.ThickSliceFieldExpansionCavity)):
+                ee = ee._parent
+            if (flag and (isinstance(ee, xt.FieldExpansionCavity)
+                          or (isinstance(ee, xt.Cavity) and ee._model in _RF_FIELD_MODELS))
+                    and ee.voltage != 0.):
+                raise NotImplementedError(
+                    'Equilibrium emittance with RF radiation is not supported. '
+                    'Use radiation_method="scale_as_co" for energy loss and damping only.')
     with xt.line._preserve_config(line):
         with xt.line._preserve_track_flags(line):
             line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = False
@@ -216,6 +229,16 @@ def _add_radiation_analysis_to_twiss_result(twiss_config, twiss_res):
         if key not in twiss_res._data:
             values = line.attr[key]
             twiss_res[key] = np.concatenate([values, [values[0] * 0]])
+
+    longitudinal_cavities = []
+    for name, ee in zip(line.element_names, line.tracker._tracker_data_base._elements):
+        if isinstance(ee, (xt.ThickSliceCavity, xt.ThinSliceCavity, xt.DriftSliceCavity)):
+            ee = ee._parent
+        if type(ee) is xt.Cavity and ee._model not in _RF_FIELD_MODELS:
+            longitudinal_cavities.append(name)
+    if longitudinal_cavities:
+        twiss_res['radiation_flag'] = twiss_res['radiation_flag'].copy()
+        twiss_res['radiation_flag'][np.isin(twiss_res.name, longitudinal_cavities)] = 0
 
     if twiss_config['radiation_method'] == 'kick_as_co':
         eq_emitts = _get_equilibrium_emittance_kick_as_co(
