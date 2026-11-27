@@ -262,7 +262,9 @@ RF_LAUNCH = dict(x=[1e-3, -2e-3, 5e-4], px=[1e-4, -2e-4, 0.], y=[-1.5e-3, 1e-3, 
 @pytest.mark.parametrize('ks', [0., .5])
 @pytest.mark.parametrize('gradient', [20e6, 0.])
 @pytest.mark.parametrize('species', ['electron', 'proton'])
-def test_rf_models_track_the_static_fields(species, gradient, ks, model):
+@for_all_test_contexts
+@allow_kernel_compilation
+def test_rf_models_track_the_static_fields(test_context, species, gradient, ks, model):
     """At gamma 400 against the Lorentz force and Thomas-BMT spin through the RF, the
     solenoid, B_z = Brho ks, and the uniform multipoles,
     B_y + i B_x = Brho (knl + i ksl)_n w^n / (n! L), with every face off: the
@@ -282,14 +284,16 @@ def test_rf_models_track_the_static_fields(species, gradient, ks, model):
     rf.model = model
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles(species, p0c=p0c)
+    line.build_tracker(_context=test_context)
     line.configure_spin(True)
     ax = -.5 * ks * np.array(RF_LAUNCH['y'])
     ay = .5 * ks * np.array(RF_LAUNCH['x'])
     particles = xt.Particles(species, p0c=p0c, **{**RF_LAUNCH, **spin,
                                                   'px': RF_LAUNCH['px'] + ax,
                                                   'py': RF_LAUNCH['py'] + ay},
-                             ax=ax, ay=ay)
+                             ax=ax, ay=ay, _context=test_context)
     line.track(particles)
+    particles.move(_context=xo.ContextCpu())
 
     truth = xt.Particles(species, p0c=p0c, **RF_LAUNCH, **spin)
     beta_c = min(rf.synchronous_beta, 1.)

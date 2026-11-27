@@ -9,8 +9,9 @@ import pathlib
 import numpy as np
 import pytest
 import xobjects as xo
-from xobjects.test_helpers import for_all_test_contexts, skip_if_forbid_compile, allow_kernel_compilation
+from xobjects.test_helpers import for_all_test_contexts, skip_if_forbid_compile
 from scipy.constants import alpha, c as clight
+from xobjects.test_helpers import allow_kernel_compilation
 
 import xtrack as xt
 from xtrack._temp.lorentz_reference import HarmonicField, LorentzIntegrator, StaticField
@@ -632,7 +633,8 @@ def test_weak_rf_mean_radiation_is_resolved_under_refinement(voltage):
 
 @pytest.mark.parametrize('element', ['backward harmonic', '_phase-resolved', '_phase-averaged',
                                      '_phase-resolved-paraxial'])
-def test_a_backward_wave_radiates_its_closed_form_lienard_power(element):
+@for_all_test_contexts
+def test_a_backward_wave_radiates_its_closed_form_lienard_power(test_context, element):
     """A TM wave at c against the beam: Maxwell's equations give E_r = k r E_0 sin / 2
     with c B_phi adding to it, so the Lienard power is gamma^2 (k x E_0)^2 / 2 +
     E_0^2 / 2 on the phase average, exact over L = 7 lambda / 4. A wave with the
@@ -653,7 +655,7 @@ def test_a_backward_wave_radiates_its_closed_form_lienard_power(element):
     expected = 2 / 3 * R_E * power / mass * length
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles(p0c=mass * np.sqrt(GAMMA**2 - 1), mass0=mass)
-    line.build_tracker()
+    line.build_tracker(_context=test_context)
     ends = []
     for radiation in (None, 'mean'):
         line.configure_radiation(model=radiation)
@@ -906,7 +908,8 @@ def test_combined_fields_radiate_the_local_curvature(radiation):
 
 @pytest.mark.parametrize('radiation', ['mean', 'quantum'])
 @pytest.mark.parametrize('model', MODELS[1:])
-def test_the_record_holds_the_radiated_energy(model, radiation):
+@for_all_test_contexts
+def test_the_record_holds_the_radiated_energy(test_context, model, radiation):
     """At high gamma the longitudinal loss is negligible. The photon sum, or
     the full mean steps under XS_FLAG_SR_RECORD_MEAN, measures the energy loss."""
     n = 2000
@@ -918,7 +921,7 @@ def test_the_record_holds_the_radiated_energy(model, radiation):
         line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(
             model=model, voltage=voltage, **{**QUADRUPOLE, 'counter_wave_amplitude': counter})})
         line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
-        line.build_tracker()
+        line.build_tracker(_context=test_context)
         line.configure_radiation(model=setting)
         if setting == 'mean':
             line.tracker.track_flags.XS_FLAG_SR_RECORD_MEAN = True

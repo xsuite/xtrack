@@ -4,6 +4,7 @@
 # ######################################### #
 import pytest
 import xobjects as xo
+from xobjects.test_helpers import for_all_test_contexts
 from scipy.constants import c as clight
 
 import xtrack as xt
@@ -46,7 +47,8 @@ def test_cavity_rf_model_thin_slice_optimization_refused():
 @pytest.mark.parametrize('model', MODELS)
 @pytest.mark.parametrize('num_slices', [2, 5])
 @pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
-def test_cavity_rf_model_thick_slices(num_slices, faces, model):
+@for_all_test_contexts
+def test_cavity_rf_model_thick_slices(test_context, num_slices, faces, model):
     """Each slice tracks its interval of the cavity's field, with the cavity's
     faces at the first and last slices and open planes between them: on the
     same cells the slices move the particles as the whole cavity, forward and
@@ -61,13 +63,15 @@ def test_cavity_rf_model_thick_slices(num_slices, faces, model):
         if sliced:
             line.slice_thick_elements([xt.Strategy(xt.Uniform(num_slices, mode='thick'))])
         line.particle_ref = xt.Particles('electron', gamma0=20.)
+        line.build_tracker(_context=test_context)
         lines.append(line)
     whole, sliced = lines
     assert sum(isinstance(sliced[name], xt.ThickSliceCavity)
                for name in sliced.element_names) == num_slices
 
     start = xt.Particles('electron', gamma0=20., x=[1e-2, -3e-3], px=[1e-3, 0.],
-                         y=[2e-3, 5e-3], py=[0., -1e-3], zeta=[1e-3, 0.], delta=[0., 1e-3])
+                         y=[2e-3, 5e-3], py=[0., -1e-3], zeta=[1e-3, 0.], delta=[0., 1e-3],
+                         _context=test_context)
     through_whole, through_slices = start.copy(), start.copy()
     whole.track(through_whole)
     sliced.track(through_slices)
