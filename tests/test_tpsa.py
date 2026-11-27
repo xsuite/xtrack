@@ -173,6 +173,19 @@ def test_tpsa_quadrupole_zero_strength_parameter_element_track():
         0.5 * length**2 * x0 * px0 + length**3 * px0**2 / 6.0)
 
 
+def test_tpsa_standalone_preserves_s():
+    ref = dict(p0c=P0C, mass0=MASS0, s=.2, x=.001, px=.0001)
+    p = xt.Particles(**ref)
+    m = xtpsa.ParticlesTpsa(order=1, **ref)
+    for element in (xt.Drift(length=.3), xt.Quadrupole(length=.4, k1=.1)):
+        element.track(p)
+        element.track(m)
+        np.testing.assert_allclose(m.const_part, [getattr(p, n)[0] for n in COORDS],
+                                   rtol=0, atol=1e-14)
+        assert m._local_series['s'].const_part == pytest.approx(p.s[0])
+        assert m.to_particles().s[0] == pytest.approx(p.s[0])
+
+
 def test_tracking_scopes_tracker_tpsa_config():
     line = _line()
     assert line.tracker.config.XTRACK_TPSA_TRACK is False
