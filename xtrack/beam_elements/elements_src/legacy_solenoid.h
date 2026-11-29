@@ -130,7 +130,7 @@ void Solenoid_track_local_particle(SolenoidData el, LocalParticle* part0) {
                 old_ay,
                 old_zeta,
                 ks,
-                NULL, //SynchrotronRadiationRecordData record
+                (SynchrotronRadiationRecordData) SolenoidData_getp_internal_record(el, part),
                 &dp_record_entry,
                 &dpx_record_entry,
                 &dpy_record_entry

@@ -44,7 +44,7 @@ def _get_eneloss_and_damping_rates(particle_on_co, R_matrix,
                                               io_buffer)
                 if radiating:
                     start_internal_logging(radiating, record, io_buffer)
-                line.track(particle_on_co.copy())
+                line.track(particle_on_co.copy(_context=line._context))
                 if record._index.num_recorded < capacity:
                     break
                 io_buffer.free(record._offset, record._xobject._size)
@@ -82,7 +82,8 @@ def _get_eneloss_and_damping_rates(particle_on_co, R_matrix,
     # https://cds.cern.ch/record/175614 , Eq. 4.24
     partition_numbers = (
         damping_constants_turns * 2
-        / np.sum(energy_radiated / particle_on_co._xobject.p0c[0] / (1 + ptau_radiated)))
+        / np.sum(energy_radiated / (particle_on_co.mass_ratio[0]
+                                   * particle_on_co._xobject.p0c[0]) / (1 + ptau_radiated)))
 
     eneloss_damp_res = {
         'eneloss_turn': float(eloss_turn), # deprecated
