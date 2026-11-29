@@ -92,6 +92,16 @@ def get_linear_normal_form(M, symplectify=False, only_4d_block=False,
         6x6 matrix
     eigenvalues : np.ndarray
         3x1 vector
+
+    Notes
+    -----
+    After identifying the longitudinal mode, the transverse mode with the
+    larger signed vertical symplectic contribution, divided by its total
+    symplectic norm, is labelled vertical. This assignment is independent of
+    eigenvector normalization and of symplectic coordinate changes within
+    each transverse plane. It is a local polarization convention, not mode
+    continuation: labels can exchange when the polarizations cross. Equal
+    vertical contributions do not define a unique transverse ordering.
     '''
 
     if only_4d_block:
@@ -259,8 +269,15 @@ def sort_modes(v0, w0):
         if abs(v0[:,modes[2]])[5] < abs(v0[:,modes[i]])[5]:
             modes[2], modes[i] = modes[i], modes[2]
 
-    # Identify the vertical mode
-    if abs(v0[:,modes[1]])[2] < abs(v0[:,modes[0]])[2]:
+    # Identify the vertical mode by its normalized symplectic contribution in
+    # (y, py). Raw |y| depends on the Euclidean normalization of the eigenvectors
+    # and can select the horizontal-like mode, e.g. at a small-beta waist.
+    a = a0[:, modes[:2]]
+    b = b0[:, modes[:2]]
+    norms = np.sum(a * (S @ b), axis=0)
+    vertical = a[2, :] * b[3, :] - a[3, :] * b[2, :]
+    # Compare vertical / norms using the positive signatures selected above.
+    if vertical[1] * norms[0] < vertical[0] * norms[1]:
         modes[0], modes[1] = modes[1], modes[0]
 
     return modes
