@@ -828,3 +828,42 @@ def test_analytical_energy_program_serialization_and_injection_extension():
     restored = xt.EnergyProgram.from_dict(legacy)
     restored.line = line
     xo.assert_allclose(restored.get_turn_at_t_s(times), turns, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('mode', ['thick', 'thin'])
+@pytest.mark.parametrize('element_type, voltage_attr', [
+    (xt.Cavity, 'voltage'),
+    (xt.CrabCavity, 'crab_voltage'),
+])
+def test_synctime_sliced_rf_cavity_on_ramp(mode, element_type, voltage_attr):
+    results = []
+    for explicit in (False, True):
+        line = xt.Line(elements={
+            'd0': xt.Drift(length=8.),
+            'rf': element_type(length=1., frequency=1e7, phase=1.2,
+                               absolute_time=True, **{voltage_attr: 1e6}),
+            'd1': xt.Drift(length=1.),
+        })
+        line.particle_ref = xt.Particles('proton', kinetic_energy0=20e6)
+        line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+            xt.Uniform(2, mode=mode), element_type=element_type)],
+            with_progress=False)
+        s_rf = line.get_table().rows['rf..0'].s[0]
+        line.vars['v0'] = 1e6
+        setattr(line['rf'], voltage_attr,
+                line.vars['v0'] * (1 + 1e6 * line.vars['t_turn_s']))
+        line.enable_time_dependent_vars = True
+        st.install_sync_time_at_collective_elements(line, with_progress=False,
+            at_element_names=['rf..0', 'rf..1'] if explicit else [])
+        line.build_tracker()
+        p = line.build_particles(x=.01, delta=-.35)
+        line.track(p, num_turns=1)
+        waiting_s = float(p.s[0])
+        waiting_state = int(p.state[0])
+        line.track(p, num_turns=1)
+        results.append((waiting_s, waiting_state, p.at_turn[0], p.energy[0], p.px[0]))
+
+    assert results[1][0] == pytest.approx(s_rf)
+    assert results[1][1] < 0
+    assert results[1][2] == 1
+    xo.assert_allclose(results[0], results[1], rtol=0, atol=0)
