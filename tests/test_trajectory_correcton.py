@@ -13,6 +13,52 @@ from xobjects.test_helpers import for_all_test_contexts
 test_data_folder = pathlib.Path(
     __file__).parent.joinpath('../test_data').absolute()
 
+
+def _ring_with_eight_monitors():
+
+    env = xt.Environment()
+    env.particle_ref = xt.Particles(p0c=450e9, mass0=xt.PROTON_MASS_EV, q0=1)
+    env.vars.default_to_zero = True
+
+    env.new('mq', 'Quadrupole', length=0.8)
+    env.new('bpm', 'Marker')
+    env.new('corrector', 'Multipole', knl=[0])
+
+    line = env.new_line(components=[
+
+        env.new('line.start', 'Marker'),
+        env.new('line.end', 'Marker', at=12.),
+
+        env.new('mq1', 'mq', k1=0.2, at=3.),
+        env.new('mq2', 'mq', k1=-0.2, at=5.),
+        env.new('mq3', 'mq', k1=0.2, at=7.),
+        env.new('mq4', 'mq', k1=-0.2, at=9.),
+
+        env.new('bpm.s.1', 'bpm', at=0.1),
+        env.new('bpm.s.2', 'bpm', at=0.5),
+        env.new('bpm.q.1', 'bpm', at='mq1@start'),
+        env.new('bpm.q.2', 'bpm', at='mq2@start'),
+        env.new('bpm.q.3', 'bpm', at='mq3@start'),
+        env.new('bpm.q.4', 'bpm', at='mq4@start'),
+        env.new('bpm.e.1', 'bpm', at=11.5),
+        env.new('bpm.e.2', 'bpm', at=11.9),
+
+        env.new('corr1', 'corrector', at=1., knl=['k0l_corr1'], ksl=['k0sl_corr1']),
+        env.new('corr2', 'corrector', at=2., knl=['k0l_corr2'], ksl=['k0sl_corr2']),
+        env.new('corr3', 'corrector', at=10., knl=['k0l_corr3'], ksl=['k0sl_corr3']),
+        env.new('corr4', 'corrector', at=11., knl=['k0l_corr4'], ksl=['k0sl_corr4']),
+    ])
+
+    line.steering_monitors_x = ['bpm.s.1', 'bpm.s.2',
+                                'bpm.q.1', 'bpm.q.2', 'bpm.q.3', 'bpm.q.4',
+                                'bpm.e.1', 'bpm.e.2']
+    line.steering_correctors_x = ['corr1', 'corr2', 'corr3', 'corr4']
+    line.steering_monitors_y = line.steering_monitors_x
+    line.steering_correctors_y = line.steering_correctors_x
+
+    return env, line
+
+
 @for_all_test_contexts
 def test_orbit_correction_basics(test_context):
 
@@ -743,3 +789,21 @@ def test_orbit_correction_with_delta_zero():
 
     assert np.abs(kicks_x).max() < 2.5e-6
     assert np.abs(kicks_y).max() < 1e-15
+
+
+def test_monitor_alignment_rejects_unknown_monitors():
+
+    _, line = _ring_with_eight_monitors()
+    tw0 = line.twiss4d()
+
+    # A name that is not in the line (e.g. a typo) is an error
+    with pytest.raises(ValueError, match='bpm.x'):
+        line.correct_trajectory(twiss_table=tw0, run=False,
+                                monitor_alignment={'bpm.x': {'shift_x': 1e-3}})
+
+    # An element of the line not used by this correction is accepted
+    correction = line.correct_trajectory(twiss_table=tw0, run=False,
+                                         monitor_names_x=['bpm.s.1'],
+                                         monitor_names_y=['bpm.s.1'],
+                                         monitor_alignment={'bpm.s.2': {'shift_x': 1e-3}})
+    assert correction.x_correction.shift_x_monitors.tolist() == [0.]

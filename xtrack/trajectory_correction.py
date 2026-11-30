@@ -248,6 +248,10 @@ class OrbitCorrectionSinglePlane:
 
         self.monitor_alignment = monitor_alignment
         if monitor_alignment is not None:
+            unknown = set(monitor_alignment) - set(line.element_names)
+            if unknown:
+                raise ValueError('`monitor_alignment` contains names that are '
+                                 f'not elements of the line: {sorted(unknown)}')
             for nn, alignment in monitor_alignment.items():
                 for kk in alignment.keys():
                     assert kk in ['shift_x', 'shift_y', 'rot_s_rad']
@@ -497,8 +501,9 @@ class TrajectoryCorrection:
             List of elements used as correctors in the vertical plane. They
             must have `knl` and `ksl` attributes.
         monitor_alignment : dict or None
-            Optional monitor alignment information passed to the response
-            matrix computation.
+            Monitor alignment keyed by monitor name, e.g.
+            ``{'bpm.1': {'shift_x': 1e-4, 'rot_s_rad': 1e-3}}``. Names must
+            be elements of the line.
         x_init, px_init, y_init, py_init, zeta_init, delta_init : float
             Initial trajectory coordinates used when correcting a line range.
         n_micado : int
