@@ -909,3 +909,65 @@ def test_orbit_correction_from_readings(test_context, monkeypatch):
                        rtol=0, atol=1e-7)
     xo.assert_allclose(correction.y_correction.get_kick_values(), y_kicks,
                        rtol=0, atol=1e-7)
+
+
+def test_orbit_correction_and_threading_to_target_trajectory():
+
+    env, line = _ring_with_eight_monitors()
+
+    tw0 = line.twiss4d()
+    env.set(['mq1', 'mq2', 'mq3', 'mq4'], shift_x=1e-3, shift_y=2e-3)
+
+    # Reading +1 mm at a monitor is the same as declaring that monitor shifted
+    # by +1 mm and reading zero: both centre the beam in the quadrupoles.
+    quad_bpms = ['bpm.q.1', 'bpm.q.2', 'bpm.q.3', 'bpm.q.4']
+    shifted = line.correct_trajectory(twiss_table=tw0, monitor_alignment={
+        nn: {'shift_x': 1e-3, 'shift_y': 2e-3} for nn in quad_bpms})
+    x_kicks = shifted.x_correction.get_kick_values()
+    y_kicks = shifted.y_correction.get_kick_values()
+    shifted.clear_correction_knobs()
+
+    target = {nn: {'x': 1e-3, 'y': 2e-3} for nn in quad_bpms}
+    correction = line.correct_trajectory(twiss_table=tw0, target_trajectory=target)
+
+    xo.assert_allclose(correction.x_correction.get_kick_values(), x_kicks,
+                       rtol=0, atol=1e-12)
+    xo.assert_allclose(correction.y_correction.get_kick_values(), y_kicks,
+                       rtol=0, atol=1e-12)
+    tw = line.twiss4d()
+    xo.assert_allclose(tw.rows[quad_bpms].x, 1e-3, rtol=0, atol=1e-9)
+    xo.assert_allclose(tw.rows[quad_bpms].y, 2e-3, rtol=0, atol=1e-9)
+
+    # Threading also steers to the target trajectory
+    correction.clear_correction_knobs()
+    shifted.thread(ds_thread=10)
+    tw_shifted = line.twiss4d()
+    shifted.clear_correction_knobs()
+
+    correction.thread(ds_thread=10)
+    tw_target = line.twiss4d()
+
+    xo.assert_allclose(tw_target.x, tw_shifted.x, rtol=0, atol=1e-12)
+    xo.assert_allclose(tw_target.y, tw_shifted.y, rtol=0, atol=1e-12)
+
+    # The same target as a table, set later, steers readings in the same way
+    correction.clear_correction_knobs()
+    correction.correct(n_iter=1)
+    x_kicks = correction.x_correction.get_kick_values()
+    y_kicks = correction.y_correction.get_kick_values()
+    correction.clear_correction_knobs()
+
+    later = line.correct_trajectory(twiss_table=tw0, run=False)
+    later.set_target_trajectory(xt.Table({'name': np.array(quad_bpms),
+                                          'x': np.full(4, 1e-3),
+                                          'y': np.full(4, 2e-3)}))
+    later.correct(readings=line.twiss4d())
+
+    # Readings from a separate Twiss: the closed-orbit searches agree to ~1e-8
+    xo.assert_allclose(later.x_correction.get_kick_values(), x_kicks,
+                       rtol=1e-6, atol=1e-12)
+    xo.assert_allclose(later.y_correction.get_kick_values(), y_kicks,
+                       rtol=1e-6, atol=1e-12)
+
+    with pytest.raises(ValueError, match='bpm.x'):
+        later.set_target_trajectory({'bpm.x': {'x': 1e-4}})

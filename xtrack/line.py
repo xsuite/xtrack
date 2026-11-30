@@ -3085,7 +3085,7 @@ class Line:
                  monitor_names_y=None, corrector_names_y=None,
                  n_micado=None, n_singular_values=None, rcond=None,
                  monitor_alignment=None, corrector_limits_x=None,
-                 corrector_limits_y=None, method=None):
+                 corrector_limits_y=None, method=None, target_trajectory=None):
 
         '''
         Correct the beam trajectory using a linearized response matrix computed
@@ -3144,6 +3144,10 @@ class Line:
             Monitor alignment keyed by monitor name, e.g.
             ``{'bpm.1': {'shift_x': 1e-4, 'rot_s_rad': 1e-3}}``. Names must
             be elements of the line.
+        target_trajectory : dict or Table or None
+            Monitor readings to steer to instead of zero, keyed by monitor
+            name, e.g. ``{'bpm.1': {'x': 1e-4, 'y': -2e-5}}``, or a table with
+            `name`, `x` and `y` columns.
         corrector_limits_x : tuple of array-like or None
             Limits for the horizontal corrector strengths. If not None, it should be a tuple
             of two arrays (lower_limits, upper_limits) with the same length as
@@ -3172,6 +3176,7 @@ class Line:
                  n_micado=n_micado, n_singular_values=n_singular_values,
                  rcond=rcond,
                  monitor_alignment=monitor_alignment,
+                 target_trajectory=target_trajectory,
                  corrector_limits_x=corrector_limits_x,
                  corrector_limits_y=corrector_limits_y, method=method)
 

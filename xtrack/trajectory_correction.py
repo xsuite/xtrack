@@ -148,7 +148,7 @@ class OrbitCorrectionSinglePlane:
                  start=None, end=None, twiss_table=None, n_micado=None,
                  n_singular_values=None, rcond=None, corrector_limits=None,
                  x_init=0, px_init=0, y_init=0, py_init=0, zeta_init=0, delta_init=0,
-                 monitor_alignment=None, method=None):
+                 monitor_alignment=None, method=None, target_trajectory=None):
 
         assert plane in ['x', 'y']
 
@@ -277,7 +277,32 @@ class OrbitCorrectionSinglePlane:
                     self.shift_y_monitors[i_monitor] = alignment.get('shift_y', 0)
                     self.rot_s_rad_monitors[i_monitor] = alignment.get('rot_s_rad', 0)
 
+        self.set_target_trajectory(target_trajectory)
+
         self._add_correction_knobs()
+
+    def set_target_trajectory(self, target_trajectory):
+        '''
+        Set the monitor readings to steer to (see `TrajectoryCorrection`).
+        '''
+        self.target_trajectory = target_trajectory
+        self.target_trajectory_monitors = 0*self.s_monitors
+        if target_trajectory is None:
+            return
+        if isinstance(target_trajectory, dict):
+            unknown = set(target_trajectory) - set(self.line.element_names)
+            if unknown:
+                raise ValueError('`target_trajectory` contains names that are '
+                                 f'not elements of the line: {sorted(unknown)}')
+            for reading in target_trajectory.values():
+                for kk in reading.keys():
+                    assert kk in ['x', 'y']
+        for i_monitor, nn in enumerate(self.monitor_names):
+            try:
+                self.target_trajectory_monitors[i_monitor] = _monitor_reading(
+                    target_trajectory, nn, self.plane)
+            except (KeyError, NameError):
+                continue  # Unlisted monitors and planes are steered to zero
 
     def correct(self, n_iter='auto', n_micado=None, n_singular_values=None,
                 rcond=None, stop_iter_factor=0.1, verbose=True, _tw_orbit=None,
@@ -308,7 +333,8 @@ class OrbitCorrectionSinglePlane:
         i_iter = 0
         while True:
             try:
-                position = (readings if readings is not None
+                position = (readings - self.target_trajectory_monitors
+                            if readings is not None
                             else self._measure_position(tw_orbit=_tw_orbit))
             except xt.twiss.ClosedOrbitSearchError:
                 raise RuntimeError('Closed orbit not found. '
@@ -388,7 +414,7 @@ class OrbitCorrectionSinglePlane:
 
         position = {'x': x_local, 'y': y_local}[self.plane]
 
-        return position
+        return position - self.target_trajectory_monitors
 
     def _get_correction(self, position, n_micado=None,
                             n_singular_values=None, rcond=None, corrector_limits=None):
@@ -491,7 +517,8 @@ class TrajectoryCorrection:
                  monitor_alignment=None,
                  x_init=0, px_init=0, y_init=0, py_init=0, zeta_init=0, delta_init=0,
                  n_micado=None, n_singular_values=None, rcond=None,
-                 corrector_limits_x=None, corrector_limits_y=None, method=None):
+                 corrector_limits_x=None, corrector_limits_y=None, method=None,
+                 target_trajectory=None):
 
         '''
         Build a trajectory correction from a linearized response matrix.
@@ -532,6 +559,11 @@ class TrajectoryCorrection:
             Monitor alignment keyed by monitor name, e.g.
             ``{'bpm.1': {'shift_x': 1e-4, 'rot_s_rad': 1e-3}}``. Names must
             be elements of the line.
+        target_trajectory : dict or Table or None
+            Monitor readings to steer to instead of zero, keyed by monitor
+            name, e.g. ``{'bpm.1': {'x': 1e-4, 'y': -2e-5}}``, or a table with
+            `name`, `x` and `y` columns, such as offsets from beam-based
+            alignment. Unlisted monitors and planes are steered to zero.
         x_init, px_init, y_init, py_init, zeta_init, delta_init : float
             Initial trajectory coordinates used when correcting a line range.
         n_micado : int
@@ -589,6 +621,7 @@ class TrajectoryCorrection:
         self.delta_init = delta_init
 
         self.monitor_alignment = monitor_alignment
+        self.target_trajectory = target_trajectory
 
         if (monitor_names_x is not None or corrector_names_x is not None
             or line.steering_correctors_x is not None
@@ -601,7 +634,8 @@ class TrajectoryCorrection:
                 corrector_limits=corrector_limits_x,
                 x_init=x_init, px_init=px_init, y_init=y_init, py_init=py_init,
                 zeta_init=zeta_init, delta_init=delta_init,
-                monitor_alignment=monitor_alignment, method=method)
+                monitor_alignment=monitor_alignment,
+                target_trajectory=target_trajectory, method=method)
         else:
             self.x_correction = None
 
@@ -616,7 +650,8 @@ class TrajectoryCorrection:
                 corrector_limits=corrector_limits_y,
                 x_init=x_init, px_init=px_init, y_init=y_init, py_init=py_init,
                 zeta_init=zeta_init, delta_init=delta_init,
-                monitor_alignment=monitor_alignment, method=method)
+                monitor_alignment=monitor_alignment,
+                target_trajectory=target_trajectory, method=method)
         else:
             self.y_correction = None
 
@@ -871,8 +906,19 @@ class TrajectoryCorrection:
                 monitor_names_y=self.y_correction.monitor_names,
                 corrector_names_x=self.x_correction.corrector_names,
                 corrector_names_y=self.y_correction.corrector_names,
-                monitor_alignment=self.monitor_alignment)
+                monitor_alignment=self.monitor_alignment,
+                target_trajectory=self.target_trajectory)
         return threader
+
+    def set_target_trajectory(self, target_trajectory):
+        '''
+        Replace the monitor readings to steer to, for example after a new
+        beam-based alignment (see the `target_trajectory` argument).
+        '''
+        self.target_trajectory = target_trajectory
+        for correction in (self.x_correction, self.y_correction):
+            if correction is not None:
+                correction.set_target_trajectory(target_trajectory)
 
     def clear_correction_knobs(self):
 
@@ -1002,7 +1048,7 @@ def _thread(line, ds_thread, twiss_table=None, rcond_short = None, rcond_long = 
             monitor_names_x=None, monitor_names_y=None,
             corrector_names_x=None, corrector_names_y=None,
             x_init=0, px_init=0, y_init=0, py_init=0, zeta_init=0, delta_init=0,
-            monitor_alignment=None,
+            monitor_alignment=None, target_trajectory=None,
             verbose=True):
 
     assert ds_thread is not None
@@ -1105,7 +1151,8 @@ def _thread(line, ds_thread, twiss_table=None, rcond_short = None, rcond_long = 
             corrector_names_y=[nn for nn in corrector_names_y if nn in tt_part.name],
             x_init=x_init, px_init=px_init, y_init=y_init, py_init=py_init,
             zeta_init=zeta_init, delta_init=delta_init,
-            monitor_alignment=monitor_alignment
+            monitor_alignment=monitor_alignment,
+            target_trajectory=target_trajectory,
         )
         ocorr.correct(rcond=rcond_long, n_iter=1, verbose=False)
 
