@@ -807,3 +807,38 @@ def test_monitor_alignment_rejects_unknown_monitors():
                                          monitor_names_y=['bpm.s.1'],
                                          monitor_alignment={'bpm.s.2': {'shift_x': 1e-3}})
     assert correction.x_correction.shift_x_monitors.tolist() == [0.]
+
+
+def test_orbit_correction_stops_on_rms_including_common_offset():
+
+    env = xt.Environment()
+    env.particle_ref = xt.Particles(p0c=450e9, mass0=xt.PROTON_MASS_EV, q0=1)
+    env.vars.default_to_zero = True
+
+    line = env.new_line(components=[
+        env.new('corr1', 'Multipole', knl=['k0l_corr1'], ksl=['k0sl_corr1'], at=1.),
+        env.new('bpm.1', 'Marker', at=2.),
+        env.new('mq1', 'Quadrupole', length=0.8, k1=0.2, at=3.),
+        env.new('corr2', 'Multipole', knl=['k0l_corr2'], ksl=['k0sl_corr2'], at=7.),
+        env.new('bpm.2', 'Marker', at=8.),
+        env.new('mq2', 'Quadrupole', length=0.8, k1=-0.2, at=9.),
+        env.new('line.end', 'Marker', at=12.),
+    ])
+    line.steering_monitors_x = ['bpm.1', 'bpm.2']
+    line.steering_monitors_y = ['bpm.1', 'bpm.2']
+    line.steering_correctors_x = ['corr1', 'corr2']
+    line.steering_correctors_y = ['corr1', 'corr2']
+    tw0 = line.twiss4d()
+    env.set(['mq1', 'mq2'], shift_x=1e-3, shift_y=2e-3)
+
+    # Equal quadrupole shifts give the same offset at both monitors: zero
+    # standard deviation, but a large rms to correct
+    correction = line.correct_trajectory(twiss_table=tw0)
+
+    x_position = correction.x_correction._measure_position()
+    y_position = correction.y_correction._measure_position()
+    xo.assert_allclose(x_position, 0, rtol=0, atol=1e-10)
+    xo.assert_allclose(y_position, 0, rtol=0, atol=1e-10)
+
+    with pytest.warns(FutureWarning, match='use `tol_position_rms`'):
+        correction.correct(tol_position_std=1e-10)
