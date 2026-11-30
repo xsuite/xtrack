@@ -842,3 +842,70 @@ def test_orbit_correction_stops_on_rms_including_common_offset():
 
     with pytest.warns(FutureWarning, match='use `tol_position_rms`'):
         correction.correct(tol_position_std=1e-10)
+
+
+@for_all_test_contexts
+def test_orbit_correction_from_readings(test_context, monkeypatch):
+
+    env, line = _ring_with_eight_monitors()
+    line.build_tracker(_context=test_context)
+    monitors = line.steering_monitors_x
+
+    tw0 = line.twiss4d()
+    env.set(['mq1', 'mq2', 'mq3', 'mq4'], shift_x=1e-3, shift_y=2e-3)
+
+    # One correction step computed with Twiss
+    correction = line.correct_trajectory(twiss_table=tw0, run=False)
+    correction.correct(n_iter=1)
+    x_kicks = correction.x_correction.get_kick_values()
+    y_kicks = correction.y_correction.get_kick_values()
+    readings = {nn: {'x': xx, 'y': yy} for nn, xx, yy in zip(monitors,
+        correction.x_correction._position_before,
+        correction.y_correction._position_before)}
+    correction.clear_correction_knobs()
+
+    # The same positions given as readings give the same step, without Twiss
+    def twiss_forbidden(*args, **kwargs):
+        raise AssertionError('Correction from readings must not compute Twiss')
+    with monkeypatch.context() as mp:
+        mp.setattr(xt.Line, 'twiss', twiss_forbidden)
+        mp.setattr(xt.Line, 'twiss4d', twiss_forbidden)
+        correction.correct(readings=readings)
+
+    xo.assert_allclose(correction.x_correction.get_kick_values(), x_kicks,
+                       rtol=1e-10, atol=0)
+    xo.assert_allclose(correction.y_correction.get_kick_values(), y_kicks,
+                       rtol=1e-10, atol=0)
+
+    with pytest.raises(ValueError):  # out of date after one step
+        correction.correct(readings=readings, n_iter=3)
+    with pytest.raises(ValueError):  # readings include the momentum offset
+        correction.correct(readings=readings, delta0=1e-4)
+    with pytest.raises(ValueError, match='bpm.e.2'):  # a reading per monitor and plane
+        correction.correct(readings={**readings, 'bpm.e.2': {'x': 0.}})
+
+    # Iterating on closed-orbit readings from tracking, averaged over turns,
+    # converges to the correction computed with Twiss
+    correction.clear_correction_knobs()
+    correction.correct()
+    x_kicks = correction.x_correction.get_kick_values()
+    y_kicks = correction.y_correction.get_kick_values()
+    correction.clear_correction_knobs()
+
+    i_bpms = [line.element_names.index(nn) for nn in monitors]
+    for i_step in range(3):
+        particles = line.build_particles(x=0, y=0)
+        x_sum, y_sum = 0, 0
+        for i_turn in range(200):
+            line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+            record = line.record_last_track
+            x_sum = x_sum + test_context.nparray_from_context_array(record.x)[0, i_bpms]
+            y_sum = y_sum + test_context.nparray_from_context_array(record.y)[0, i_bpms]
+        correction.correct(readings=xt.Table(
+            {'name': np.array(monitors), 'x': x_sum / 200, 'y': y_sum / 200}))
+
+    # Turn averaging leaves a small betatron residual in the readings
+    xo.assert_allclose(correction.x_correction.get_kick_values(), x_kicks,
+                       rtol=0, atol=1e-7)
+    xo.assert_allclose(correction.y_correction.get_kick_values(), y_kicks,
+                       rtol=0, atol=1e-7)
