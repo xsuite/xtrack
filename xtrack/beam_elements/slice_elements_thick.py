@@ -187,6 +187,14 @@ class ThickSliceCavity(_ThickSliceElementBase, BeamElement):
         super().__init__(**kwargs)
 
     @property
+    def _radiation_second_moment_recorded(self):
+        return self._parent._radiation_second_moment_recorded
+
+    @property
+    def _radiation_is_inactive(self):
+        return self._parent._radiation_is_inactive
+
+    @property
     def slice_offset(self):
         return self._slice_offset_fraction * self._parent.length
 
@@ -210,6 +218,10 @@ class ThickSliceMagnetOverlappedCavity(_ThickSliceElementBase, BeamElement):
         super().__init__(**kwargs)
 
     @property
+    def _radiation_second_moment_recorded(self):
+        return self._parent._radiation_second_moment_recorded
+
+    @property
     def slice_offset(self):
         return self._slice_offset_fraction * self._parent.length
 
@@ -231,6 +243,10 @@ class ThickSliceFieldExpansionCavity(_ThickSliceElementBase, BeamElement):
             parent = kwargs['_parent']
             kwargs['_slice_offset_fraction'] = slice_offset / parent.length
         super().__init__(**kwargs)
+
+    @property
+    def _radiation_second_moment_recorded(self):
+        return self._parent._radiation_second_moment_recorded
 
     @property
     def slice_offset(self):

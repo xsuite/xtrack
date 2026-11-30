@@ -19,13 +19,16 @@
 // One photon, or with XS_FLAG_SR_RECORD_MEAN one mean step, in the element's
 // record, as the magnets record theirs.
 GPUFUN
-void track_rf_radiation_record(const RFEffects* effects, double energy, double delta) {
+void track_rf_radiation_record(const RFEffects* effects, double energy, double delta,
+                               double second_moment) {
     if (!effects->record) return;
     const int64_t slot =
         RecordIndex_get_slot(SynchrotronRadiationRecordData_getp__index(effects->record));
     if (slot < 0) return;
     LocalParticle* part = effects->part;
     SynchrotronRadiationRecordData_set_photon_energy(effects->record, slot, energy);
+    SynchrotronRadiationRecordData_set_photon_energy_second_moment(effects->record, slot,
+                                                                 second_moment);
     SynchrotronRadiationRecordData_set_at_element(effects->record, slot,
                                                   LocalParticle_get_at_element(part));
     SynchrotronRadiationRecordData_set_at_turn(effects->record, slot,
@@ -59,7 +62,13 @@ void track_rf_radiation_static_field(const RFSource* source, double rigidity, do
 // Synchrotron photons for an integrated transverse loss and its critical energy.
 GPUFUN
 int track_rf_radiate_photons(const RFEffects* effects, double mass, double critical,
-                               double delta, double mean_loss, double* loss) {
+                               double delta, double mean_loss, double* loss,
+                               double* second_moment) {
+    // The compound-Poisson variance is N <epsilon^2>, not N Var(epsilon).
+    if (effects->radiation_flag == 1) {
+        *second_moment = (55. / (24. * SQRT3)) * mean_loss * mass * critical;
+        return isfinite(*second_moment) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
+    }
     LocalParticle* part = effects->part;
     const double average_nphotons = mean_loss * mass / (critical * 8. / (15. * SQRT3));
     if (!(average_nphotons >= 0. && average_nphotons < (double)INT64_MAX))
@@ -71,7 +80,7 @@ int track_rf_radiate_photons(const RFEffects* effects, double mass, double criti
     }
     for (int64_t i = 0; i < count; ++i) {
         const double photon = synrad_gen_photon_energy_normalized(part) * critical;
-        track_rf_radiation_record(effects, photon, delta);
+        track_rf_radiation_record(effects, photon, delta, 0.);
         *loss += photon / mass;
     }
     return isfinite(*loss) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
@@ -82,7 +91,8 @@ int track_rf_radiate_photons(const RFEffects* effects, double mass, double criti
 GPUFUN
 int track_rf_radiate_static(const RFEffects* effects, const RFSource* source, double x,
                              double y, double gamma, double p, const double n[3],
-                             double delta, double mean_loss, double* loss) {
+                             double delta, double mean_loss, double* loss,
+                             double* second_moment) {
     LocalParticle* part = effects->part;
     const double mass0 = LocalParticle_get_mass0(part);
     const double q0 = LocalParticle_get_q0(part);
@@ -100,7 +110,8 @@ int track_rf_radiate_static(const RFEffects* effects, const RFSource* source, do
     if (B_perp < 1e-4) return RF_MODEL_OK;
     const double curvature = B_perp * C_LIGHT * fabs(charge) / (p * mass);
     const double critical = 1.5 * 1.973269804593025e-07 * gamma * gamma * gamma * curvature;
-    return track_rf_radiate_photons(effects, mass, critical, delta, mean_loss, loss);
+    return track_rf_radiate_photons(effects, mass, critical, delta, mean_loss, loss,
+                                    second_moment);
 }
 
 // The coherent Lienard losses in the particle's own m c^2, transverse and
@@ -143,7 +154,9 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
     const double factor = 2. / 3. * r0 * source->k * source->k * Q * Q * length / beta[2];
     loss[0] += factor * gamma * gamma * across2;
     loss[1] += factor * along * along;
-    if (effects->radiation_flag > 1 && (source->forward != 0. || source->backward != 0.)) {
+    if ((effects->radiation_flag > 1
+         || (effects->record && LocalParticle_check_track_flag(part, XS_FLAG_SR_RECORD_MEAN)))
+        && (source->forward != 0. || source->backward != 0.)) {
         const double force_perp = fabs(Q) * source->k * sqrt(across2);
         const double B_perp = mass * force_perp * gamma / (C_LIGHT * fabs(charge) * p);
         const double curvature = force_perp * gamma / p2;
@@ -213,6 +226,9 @@ int track_rf_radiate_state(
     const double px = q[3] + .5 * solenoid * q[1] / k, py = q[4] - .5 * solenoid * q[0] / k;
     const double energy = q[5];
     double kick[3] = {0., 0., 0.};
+    double second_moment = 0.;
+    const int record_mean = effects->radiation_flag == 1 && effects->record
+        && LocalParticle_check_track_flag(part, XS_FLAG_SR_RECORD_MEAN);
     const double p2 = (energy - 1.) * (energy + 1.), p = sqrt(p2);
     const double pz2 = p2 - px * px - py * py;
     if (!(pz2 > 0.)) return RF_MODEL_DOMAIN;
@@ -247,17 +263,17 @@ int track_rf_radiate_state(
             // An unresolved signed quadrature must not accelerate a particle.
             if (loss < 0.) loss = 0.;
         }
-        else if (static_only) {
+        if (static_only && (effects->radiation_flag > 1 || record_mean)) {
             const double integrated_loss = mean_loss[0] + mean_loss[1];
             if (!isfinite(integrated_loss)) return RF_MODEL_NONFINITE;
             const int status = track_rf_radiate_static(effects, source, x, y,
-                energy, p, n, delta, fmax(0., integrated_loss), &loss);
+                energy, p, n, delta, fmax(0., integrated_loss), &loss, &second_moment);
             if (status != RF_MODEL_OK) return status;
         }
-        else {
+        else if (!static_only && (effects->radiation_flag > 1 || record_mean)) {
             // Longitudinal acceleration has no transverse synchrotron spectrum.
             // Keep its coherent loss deterministically, without recording photons.
-            loss = fmax(0., mean_loss[1]);
+            if (effects->radiation_flag > 1) loss = fmax(0., mean_loss[1]);
             // Apply the magnet cutoff to the physical cell, not the signed
             // integration stages of a higher-order composition. Positive
             // spectral averages cannot turn an unresolved loss into photons.
@@ -268,7 +284,7 @@ int track_rf_radiate_state(
                 const double mass = LocalParticle_get_mass0(part)
                     * (LocalParticle_get_charge_ratio(part) / LocalParticle_get_chi(part));
                 const int status = track_rf_radiate_photons(effects, mass, critical, delta,
-                    mean_loss[0], &loss);
+                    mean_loss[0], &loss, &second_moment);
                 if (status != RF_MODEL_OK) return status;
             }
         }
@@ -294,14 +310,13 @@ int track_rf_radiate_state(
         LocalParticle_set_state(part, XT_LOST_ALL_E_IN_SYNRAD);
         return RF_MODEL_LOST;
     }
-    if (effects->radiation_flag == 1 && kick[0] < 0.
-        && LocalParticle_check_track_flag(part, XS_FLAG_SR_RECORD_MEAN)) {
+    if (record_mean && (kick[0] < 0. || second_moment > 0.)) {
         const double mass = LocalParticle_get_mass0(part)
                           * (LocalParticle_get_charge_ratio(part) / LocalParticle_get_chi(part));
         const double after = energy + kick[0];
         track_rf_radiation_record(effects, -kick[0] * mass,
                                   sqrt((after - 1.) * (after + 1.)) * LocalParticle_get_mass0(part)
-                                  / LocalParticle_get_p0c(part) - 1.);
+                                  / LocalParticle_get_p0c(part) - 1., second_moment);
     }
     // Apply the kinetic recoil directly to the canonical state, at fixed position.
     // Carry the unrepresented part of each kick to the next cell.

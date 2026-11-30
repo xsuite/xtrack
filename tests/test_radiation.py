@@ -401,30 +401,103 @@ def test_radiation_analysis_excludes_longitudinal_cavity_diffusion(slicing):
     assert np.all(tw.dl_radiation[mask] == 0.)
 
 
-@pytest.mark.parametrize('element, slicing, radiation_method', [
-    (xt.Cavity, None, 'kick_as_co'),
-    (xt.MagnetOverlappedCavity, 'thick', 'full'),
-    (xt.FieldExpansionCavity, 'thick', 'kick_as_co'),
+@pytest.mark.parametrize('element, model, slices, radiation_method', [
+    (xt.Cavity, '_phase-resolved', 0, 'kick_as_co'),
+    (xt.MagnetOverlappedCavity, '_phase-averaged', 2, 'full'),
+    (xt.MagnetOverlappedCavity, '_phase-resolved-paraxial', 0, 'kick_as_co'),
+    (xt.MagnetOverlappedCavity, '_phase-resolved-frozen', 2, 'full'),
+    (xt.FieldExpansionCavity, '_phase-resolved', 2, 'kick_as_co'),
 ])
-def test_equilibrium_emittance_with_rf_radiation_is_unsupported(element, slicing,
-                                                              radiation_method):
-    line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
-    settings = dict(length=.2, voltage=1e5, frequency=1e8, phase=np.pi/2,
-                    model='_phase-resolved', num_kicks=16)
+def test_equilibrium_emittance_with_rf_radiation(element, model, slices, radiation_method):
+    # Isolate RF excitation in a periodic transport map with known damping.
+    # A displaced standing wave radiates even if its net deflection is small.
+    frequency = 1e9
+    settings = dict(length=.3, voltage=50e6, frequency=frequency, phase=.1,
+                    model=model, num_kicks=32, shift_x=-.003)
+    if element is xt.MagnetOverlappedCavity:
+        settings.update(knl=[.0001, .01], ks=.1)
+    if model == '_phase-resolved-frozen':
+        settings['counter_wave_amplitude'] = 0.
     if element is xt.FieldExpansionCavity:
-        settings.update(wave_numbers=[2*np.pi*settings['frequency']/clight], amplitudes=[1.])
-    line.append('active_rf', element(**settings))
-    if slicing is not None:
-        line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
-            xt.Teapot(2, mode=slicing), name='active_rf')])
+        k = 2 * np.pi * frequency / clight
+        settings.update(wave_numbers=[k, -k], amplitudes=[.5, .5])
+    rf = element(**settings)
+    ring = xt.LineSegmentMap(length=40., qx=.23, qy=.31, qs=.07,
+        betx=10., bety=12., bets=20.,
+        damping_rate_x=.001, damping_rate_px=.001, damping_rate_y=.001,
+        damping_rate_py=.001, damping_rate_zeta=.002, damping_rate_pzeta=.002)
+    line = xt.Line(elements={'rf': rf, 'ring': ring},
+                   particle_ref=xt.Particles('electron', p0c=45e9))
+    if slices:
+        line.slice_thick_elements([xt.Strategy(None),
+            xt.Strategy(xt.Teapot(slices, mode='thick'), name='rf')])
     line.build_tracker()
     line.configure_radiation(model='mean')
-    with pytest.raises(NotImplementedError, match='Equilibrium emittance with RF radiation'):
-        line.twiss(radiation_analysis=True, radiation_method=radiation_method)
-    if element is xt.Cavity:
-        tw = line.twiss(radiation_analysis=True, radiation_method='scale_as_co')
-        assert tw.energy_loss > 0.
-        assert 'eq_gemitt_x' not in tw._data
+    tw = line.twiss(radiation_analysis=True, radiation_method=radiation_method,
+                    matrix_stability_tol=.1)
+    if element is xt.FieldExpansionCavity:
+        tw_int = line.twiss(radiation_integrals=True, matrix_stability_tol=.1)
+        rf_rows = np.char.startswith(tw_int.name.astype(str), 'rf..')
+        assert np.sum(tw_int.rad_int_i2_integrand[rf_rows] * tw_int.length[rf_rows]) > 0.
+    expected = np.sum(tw.n_dot_delta_kick_sq_ave * tw.dl_radiation / clight)
+    assert expected > 0.
+    assert tw.energy_loss > 0.
+    assert tw.eq_gemitt_zeta > 0.
+
+    n = 10000
+    co = tw.particle_on_co
+    p = line.build_particles(**{name: np.full(n, getattr(co, name)[0])
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta')})
+    p._init_random_number_generator(seeds=np.arange(n) + 7)
+    line.configure_radiation(model='quantum-kick')
+    line.track(p, ele_stop='ring')
+    assert np.all(p.state == 1)
+    deviation = p.ptau - p.ptau.mean()
+    variance = np.mean(deviation**2)
+    error = np.sqrt((np.mean(deviation**4) - variance**2) / n)
+    assert abs(variance - expected) < 5 * error
+
+    if radiation_method == 'full':
+        # Independent one-turn noise covariance, propagated by the damped
+        # one-turn map. The cavity is short relative to the optical scales.
+        from scipy.linalg import solve_discrete_lyapunov
+        line.track(p, ele_start='ring')
+        coords = np.array([getattr(p, name) for name in
+                           ('x', 'px', 'y', 'py', 'zeta', 'pzeta')])
+        # The variance test above checks the absolute stochastic normalisation.
+        # Rescale the sampled one-turn covariance to remove its statistical
+        # normalisation uncertainty when testing the optical transport.
+        sigma = solve_discrete_lyapunov(tw.R_matrix, np.cov(coords) * expected / variance)
+        np.testing.assert_allclose(tw.eq_beam_covariance_matrix.Sigma[0, 4:, 4:],
+                                   sigma[4:, 4:], rtol=.05, atol=0.)
+
+
+def test_rf_diffusion_normalisation_at_low_beta():
+    # The straight dipole has the same curvature in either element. At low
+    # beta the RF model's Lienard loss per unit path has the beta**3 factor
+    # absent from the conventional ultrarelativistic magnetic estimate.
+    gamma0 = 2.
+    beta0 = np.sqrt(1. - gamma0**-2)
+    excitation = []
+    for element in (
+        xt.Magnet(length=.01, knl=[.003], num_multipole_kicks=16,
+                  integrator='uniform', edge_entry_active=False, edge_exit_active=False),
+        xt.MagnetOverlappedCavity(length=.01, knl=[.003], voltage=0.,
+            frequency=1e9, model='_phase-resolved', num_kicks=16,
+            edge_entry_active=False, edge_exit_active=False),
+    ):
+        ring = xt.LineSegmentMap(length=40., qx=.23, qy=.31, qs=.07,
+            betx=10., bety=12., bets=20.,
+            damping_rate_x=.001, damping_rate_px=.001, damping_rate_y=.001,
+            damping_rate_py=.001, damping_rate_zeta=.002, damping_rate_pzeta=.002)
+        line = xt.Line(elements={'field': element, 'ring': ring},
+                       particle_ref=xt.Particles('electron', gamma0=gamma0))
+        line.build_tracker()
+        line.configure_radiation(model='mean')
+        tw = line.twiss(radiation_analysis=True, matrix_stability_tol=.1)
+        excitation.append(tw.n_dot_delta_kick_sq_ave[0] * tw.dl_radiation[0] / clight)
+    assert min(excitation) > 0.
+    np.testing.assert_allclose(excitation[1], beta0**3 * excitation[0], rtol=2e-5, atol=0.)
 
 
 def test_radiation_analysis_releases_its_record(monkeypatch):

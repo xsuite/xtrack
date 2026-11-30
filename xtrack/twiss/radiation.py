@@ -25,7 +25,8 @@ def _get_eneloss_and_damping_rates(particle_on_co, R_matrix,
                                        px_co, py_co, ptau_co, W_matrix,
                                        t_rev0, line, radiation_method):
     # U0 is the energy radiated over one closed-orbit turn, summed from the record
-    radiating = list({id(ee): ee for ee in line.tracker._tracker_data_base._elements
+    elements = line.tracker._tracker_data_base._elements
+    radiating = list({id(ee): ee for ee in elements
                       if getattr(ee, '_internal_record_class', None)
                       is SynchrotronRadiationRecord}.values())
     io_buffer = line.tracker.io_buffer
@@ -53,6 +54,13 @@ def _get_eneloss_and_damping_rates(particle_on_co, R_matrix,
         num_recorded = record._index.num_recorded
         energy_radiated = ctx2np(record.photon_energy)[:num_recorded].copy()
         delta_radiated = ctx2np(record.particle_delta)[:num_recorded].copy()
+        recorded_indices = [ii for ii, ee in enumerate(elements)
+                            if getattr(ee, '_radiation_second_moment_recorded', False)]
+        if recorded_indices:
+            at_element = ctx2np(record.at_element)[:num_recorded]
+            second_moment = ctx2np(record.photon_energy_second_moment)[:num_recorded]
+            recorded_energy2 = np.bincount(at_element, weights=second_moment,
+                                    minlength=len(line.element_names))
     finally:
         for ee, (offset, buffer_id, ee_io_buffer, ee_record) in zip(radiating,
                                                                     logging_before):
@@ -93,6 +101,10 @@ def _get_eneloss_and_damping_rates(particle_on_co, R_matrix,
         'partition_numbers': partition_numbers,
     }
 
+    if recorded_indices:
+        eneloss_damp_res['_recorded_radiation_second_moment'] = {
+            line._element_names_unique[ii]: recorded_energy2[ii] for ii in recorded_indices}
+
     return eneloss_damp_res
 
 
@@ -129,6 +141,14 @@ def _extract_sr_distribution_properties(twiss_res):
     E0_J = mass0_kg * clight**2 * gamma0
 
     n_dot_delta_kick_sq_ave = n_dot * E_sq_ave_J / E0_J**2
+
+    # Use recorded photon moments (eV^2) where the element provides them.
+    recorded_energy2 = twiss_res._data.get('_recorded_radiation_second_moment', {})
+    if recorded_energy2:
+        factor = clight * qe**2 / E0_J**2
+        for ii, name in enumerate(twiss_res.name):
+            if name in recorded_energy2 and dl[ii] > 0:
+                n_dot_delta_kick_sq_ave[ii] = recorded_energy2[name] * factor / dl[ii]
 
     res = {
         'B_T': B_T,

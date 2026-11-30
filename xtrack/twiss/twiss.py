@@ -193,7 +193,10 @@ def twiss_line(line, particle_ref=None, method=None,
         radiation kicks as the closed orbit. If 'scale_as_co' all particles
         momenta are scaled by radiation as much as the closed orbit.
     radiation_integrals : bool, optional
-        If True, the radiation integrals are computed.
+        If True, the conventional magnetic radiation integrals are computed
+        from element-averaged trajectory curvature, including RF deflections.
+        Use radiation_analysis=True for energy loss, damping and equilibrium
+        emittances using the RF models' radiation moments.
     spin : bool, optional
         If True, for periodic twiss compute spin closed solution (n0);
         for open twiss, propagate spin components.

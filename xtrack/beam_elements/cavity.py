@@ -161,10 +161,15 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         The longitudinal Lienard loss is deterministic in every radiation
         mode and is not included in the photon record.
         Recoil is collinear, not a model of the full photon angular distribution.
-        With active RF radiation, equilibrium-emittance analysis is not
-        supported; use Twiss radiation_method="scale_as_co" for energy loss
-        and damping only. The conventional Twiss radiation_integrals and
-        polarization_analysis estimates do not account for RF emission.
+        Twiss radiation_analysis uses the RF models' transverse photon second
+        moment for equilibrium emittances, with the same element-level
+        transport approximation as the magnets. Refine thick slicing if the
+        optics varies appreciably through the cavity. The conventional Twiss
+        radiation_integrals and polarization_analysis use the element-averaged
+        trajectory curvature, including RF deflections, with magnetic radiation
+        formulae. Finer slicing resolves body curvature as for a wiggler,
+        but the hard-face impulses can enter the endpoint curvature estimate.
+        Use radiation_analysis for the integrated body emission.
         Reference radiation kick and scale replay are supported
         on serial CPU and require the same number of integration cells for all
         particles (set num_kicks explicitly if needed).
@@ -177,6 +182,14 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
     # The RF code's radiation: its random numbers and record.
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
+
+    @property
+    def _radiation_second_moment_recorded(self):
+        return self._model in _RF_FIELD_MODELS
+
+    @property
+    def _radiation_is_inactive(self):
+        return self._model not in _RF_FIELD_MODELS
 
     isthick = True
     has_backtrack = True

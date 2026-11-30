@@ -107,6 +107,10 @@ class DriftSliceCavity(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_cavity.h"'
     ]
 
+    @property
+    def _radiation_is_inactive(self):
+        return self._parent._radiation_is_inactive
+
     def get_equivalent_element(self):
         out = Drift(length=self._parent.length * self.weight,
                      _buffer=self._buffer)

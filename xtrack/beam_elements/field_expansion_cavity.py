@@ -85,6 +85,7 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
     # The RF code's radiation: its random numbers and record.
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
+    _radiation_second_moment_recorded = True
 
     isthick = True
     has_backtrack = True

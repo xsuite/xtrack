@@ -140,6 +140,10 @@ class ThinSliceCavity(_ThinSliceElementBase, BeamElement):
         _pkg_root.joinpath('beam_elements/elements_src/thin_slice_cavity.h'),
     ]
 
+    @property
+    def _radiation_is_inactive(self):
+        return self._parent._radiation_is_inactive
+
     def get_equivalent_element(self):
 
         if self._parent._model in _RF_FIELD_MODELS:

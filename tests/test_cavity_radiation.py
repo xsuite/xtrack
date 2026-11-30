@@ -520,8 +520,16 @@ def test_frozen_on_axis_radiates_deterministically(radiation):
         particle_ref=xt.Particles(p0c=.75 * mass, mass0=mass))
     line.build_tracker()
     line.configure_radiation(model='mean')
+    line.tracker.track_flags.XS_FLAG_SR_RECORD_MEAN = True
     reference = line.build_particles()
+    mean_record = line.start_internal_logging_for_elements_of_type(xt.Cavity, capacity=1024)
     line.track(reference)
+    count = mean_record._index.num_recorded
+    assert count > 0
+    assert np.sum(mean_record.photon_energy[:count]) > 0.
+    np.testing.assert_array_equal(mean_record.photon_energy_second_moment[:count], 0.)
+    line.stop_internal_logging_for_elements_of_type(xt.Cavity)
+    line.tracker.track_flags.XS_FLAG_SR_RECORD_MEAN = False
     line.configure_radiation(model=radiation)
     record = line.start_internal_logging_for_elements_of_type(xt.Cavity, capacity=1024)
     p = line.build_particles()

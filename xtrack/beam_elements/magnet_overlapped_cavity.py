@@ -91,6 +91,7 @@ class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
     _depends_on = [RandomUniformAccurate, RandomExponential]
 
     _internal_record_class = SynchrotronRadiationRecord
+    _radiation_is_inactive = False
 
     def __init__(self, **kwargs):
         if '_xobject' in kwargs and kwargs['_xobject'] is not None:

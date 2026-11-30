@@ -183,6 +183,8 @@ class SynchrotronRadiationRecord(xo.HybridClass):
     _xofields = {
         '_index': RecordIndex,
         'photon_energy': xo.Float64[:],
+        # Compound-Poisson energy variance (eV^2) in RF mean-radiation records.
+        'photon_energy_second_moment': xo.Float64[:],
         'at_element': xo.Int64[:],
         'at_turn': xo.Int64[:],
         'particle_id': xo.Int64[:],
