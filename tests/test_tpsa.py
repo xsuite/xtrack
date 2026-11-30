@@ -4,6 +4,7 @@ import pytest
 
 import xobjects as xo
 import madng_tpsa
+from scipy.constants import c as clight
 import xtrack as xt
 import xtrack.tpsa as xtpsa
 from xobjects.test_helpers import allow_kernel_compilation
@@ -173,6 +174,19 @@ def test_tpsa_quadrupole_zero_strength_parameter_element_track():
         0.5 * length**2 * x0 * px0 + length**3 * px0**2 / 6.0)
 
 
+def test_tpsa_standalone_preserves_s():
+    ref = dict(p0c=P0C, mass0=MASS0, s=.2, x=.001, px=.0001)
+    p = xt.Particles(**ref)
+    m = xtpsa.ParticlesTpsa(order=1, **ref)
+    for element in (xt.Drift(length=.3), xt.Quadrupole(length=.4, k1=.1)):
+        element.track(p)
+        element.track(m)
+        np.testing.assert_allclose(m.const_part, [getattr(p, n)[0] for n in COORDS],
+                                   rtol=0, atol=1e-14)
+        assert m._local_series['s'].const_part == pytest.approx(p.s[0])
+        assert m.to_particles().s[0] == pytest.approx(p.s[0])
+
+
 def test_tracking_scopes_tracker_tpsa_config():
     line = _line()
     assert line.tracker.config.XTRACK_TPSA_TRACK is False
@@ -247,6 +261,198 @@ def test_tpsa_element_track_matches_scalar_const_part():
         rtol=0,
         atol=1e-15,
     )
+
+
+# Slow protons over five cells at 1.3 GHz.
+_CELLS = 5 * np.sqrt(1 - 1 / 1.3**2) * clight / 1.3e9 / 2
+# Each case: the element, the protons' gamma and the settings.
+TPSA_RF_CASES = [
+    pytest.param('Cavity', 1.3,
+                 dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
+                      phase=1.2, n_cells=5, counter_wave_amplitude=ratio,
+                      _rf_edge_entry_active=faces, _rf_edge_exit_active=faces),
+                 id=f'Cavity-{model}-{wave}-{edge}')
+    for model in ['_phase-resolved', '_phase-averaged',
+                  '_phase-resolved-paraxial']
+    for ratio, wave in [(0., 'travelling'), (1., 'standing')]
+    for faces, edge in [(1, 'hard'), (0, 'open')]]
+# The frozen model's nominal particle gains 2 % of its energy.
+TPSA_RF_CASES += [
+    pytest.param('Cavity', 1.2,
+                 dict(model='_phase-resolved-frozen',
+                      length=5 * np.sqrt(1 - 1 / 1.2**2) * clight / 1.3e9 / 2, voltage=3e7,
+                      frequency=1.3e9, phase=1.1, counter_wave_amplitude=0.,
+                      integrator=integrator, num_kicks=0 if integrator == 'adaptive' else 6,
+                      _rf_edge_entry_active=faces, _rf_edge_exit_active=faces),
+                 id=f'Cavity-frozen-{integrator}-{edge}')
+    for integrator in ['adaptive', 'yoshida-4']
+    for faces, edge in [(1, 'hard'), (0, 'open')]]
+# The static fields and their faces: the reduced models' exact bodies of the
+# solenoid or the normal quadrupole and thin kicks, the potential's in
+# "_phase-resolved".
+TPSA_RF_CASES += [
+    pytest.param('MagnetOverlappedCavity', 1.3,
+                 dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
+                      phase=1.2, counter_wave_amplitude=0., ks=ks, knl=[0., .02, .5],
+                      ksl=[0., -.01]),
+                 id=f'MagnetOverlappedCavity-{model}-ks{ks}')
+    for model in ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial',
+                  '_phase-resolved-frozen']
+    for ks in [0., .5]]
+# Space harmonics large at the hard faces, from their table or summed.
+TPSA_RF_CASES += [
+    pytest.param('FieldExpansionCavity', 1.3,
+                 dict(wave_numbers=[0., 25., -40., 60.], amplitudes=[.3, 1., .4j, -.2 + .1j],
+                      length=.4, voltage=1.2e6, frequency=1.3e9, phase=1.2,
+                      calibration_beta=.6, field_table_points=points),
+                 id=f'FieldExpansionCavity-{name}')
+    for points, name in [(None, 'table'), (0, 'summed')]]
+# Reversed, the field read from the exit.
+TPSA_RF_CASES += [
+    pytest.param('Cavity', 1.3,
+                 dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
+                      phase=1.2, n_cells=5, counter_wave_amplitude=.5, _rf_reversed=1),
+                 id=f'Cavity-{model}-reversed')
+    for model in ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial']]
+TPSA_RF_CASES += [
+    pytest.param('FieldExpansionCavity', 1.3,
+                 dict(wave_numbers=[0., 25., -40., 60.], amplitudes=[.3, 1., .4j, -.2 + .1j],
+                      length=.4, voltage=1.2e6, frequency=1.3e9, phase=1.2,
+                      calibration_beta=.6, _rf_reversed=1),
+                 id='FieldExpansionCavity-reversed')]
+
+
+@pytest.mark.parametrize('slices', [0, 3], ids=['whole', 'thick slices'])
+@pytest.mark.parametrize('element_class, gamma, settings', TPSA_RF_CASES)
+def test_tpsa_rf_matches_scalar_tracking(element_class, gamma, settings, slices):
+    """Protons 1 cm off axis through an RF model's map, whose steps and faces solve
+    implicit equations, whole or in thick slices: the map's constant part is the
+    scalar orbit, and its linear part the Jacobian of scalar tracking, by central
+    differences refined by Richardson to 1e-9."""
+    p0c = MASS0 * np.sqrt(gamma**2 - 1)
+    start = dict(x=8e-3, px=1e-3, y=-6e-3, py=2e-3, zeta=1e-3, delta=2e-3)
+
+    def line():
+        rf = xt.Line(elements={'rf': getattr(xt, element_class)(**settings)})
+        if slices:
+            rf.slice_thick_elements([xt.Strategy(xt.Teapot(slices, mode='thick'))])
+        rf.particle_ref = xt.Particles(mass0=MASS0, p0c=p0c)
+        rf.build_tracker()
+        return rf
+
+    line_scalar = line()
+
+    def scalar(shifts):
+        particles = xt.Particles(mass0=MASS0, p0c=p0c,
+                                 **{n: start[n] + shift for n, shift in zip(COORDS, shifts)})
+        line_scalar.track(particles)
+        assert np.all(particles.state == 1)
+        return np.array([getattr(particles, n) for n in COORDS])
+
+    m = xtpsa.ParticlesTpsa(order=1, mass0=MASS0, p0c=p0c, **start)
+    line().track(m)
+
+    def central(h):
+        end = scalar(np.concatenate([h*np.eye(6), -h*np.eye(6)], axis=1))
+        return (end[:, :6] - end[:, 6:]) / (2 * h)
+
+    jacobian = (4 * central(5e-6) - central(1e-5)) / 3
+    np.testing.assert_allclose(m.const_part, scalar(np.zeros((6, 1)))[:, 0],
+                               rtol=0, atol=1e-15)
+    assert np.max(abs(jacobian - np.eye(6))) > 1e-3
+    np.testing.assert_allclose(m.jacobian(), jacobian, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize('order', [1, 3])
+def test_tpsa_rf_on_axis_convergence(order):
+    rf = xt.MagnetOverlappedCavity(
+        model='_phase-resolved', length=1., frequency=1.3e9, voltage=0.,
+        knl=[0., 1.], num_kicks=1)
+    ref = dict(mass0=MASS0, p0c=1e9)
+    m = xtpsa.ParticlesTpsa(order=order, **ref)
+    rf.track(m)
+
+    def slope(h):
+        p = xt.Particles(x=[h, -h], **ref)
+        rf.track(p)
+        assert np.all(p.state == 1)
+        return np.array([p.x[0] - p.x[1], p.px[0] - p.px[1]]) / (2*h)
+
+    jacobian = (4*slope(5e-6) - slope(1e-5)) / 3
+    np.testing.assert_allclose(m.jacobian()[:2, 0], jacobian, rtol=0, atol=1e-9)
+
+    if order == 3:
+        # The third-order coefficient, refined by Richardson to remove the
+        # fifth-order contribution to the odd central differences.
+        h = .012
+        coarse = (slope(2*h) - slope(h)) / (3*h*h)
+        fine = (slope(h) - slope(h/2)) / (3*(h/2)**2)
+        cubic = (4*fine - coarse) / 3
+        coefficients = [m.coefficient(n, (3, 0, 0, 0, 0, 0)) for n in ('x', 'px')]
+        assert np.max(abs(cubic)) > 1e-3
+        np.testing.assert_allclose(coefficients, cubic, rtol=0, atol=2e-7)
+
+
+@pytest.mark.parametrize('entrance', ['nonzero_s', 'drift', 'drift_marker'])
+def test_tpsa_absolute_time_standalone_cavity_position(entrance):
+    settings = dict(p0c=1e8, pdg_id_0='electron', time_s=1.23456e-7,
+                    x=.001, px=.0002, zeta=.001, delta=.001,
+                    s=.12 if entrance == 'nonzero_s' else 0.)
+    elements = [xt.Cavity(length=.3, voltage=2e6, frequency=1.3e9, phase=.3,
+                          absolute_time=True, counter_wave_amplitude=0., num_kicks=8,
+                          model='_phase-resolved')]
+    if entrance != 'nonzero_s':
+        elements.insert(0, xt.Drift(length=.12))
+    if entrance == 'drift_marker':
+        elements.insert(1, xt.Marker())
+    m = xtpsa.ParticlesTpsa(order=1, **settings)
+    for element in elements:
+        element.track(m)
+
+    def scalar(h):
+        step = np.concatenate([h*np.eye(6), -h*np.eye(6)], axis=1)
+        coords = {n: settings.get(n, 0.) + shifts for n, shifts in zip(COORDS, step)}
+        p = xt.Particles(**{**settings, **coords})
+        for element in elements:
+            element.track(p)
+        assert np.all(p.state == 1)
+        end = np.array([getattr(p, n) for n in COORDS])
+        return (end[:, :6] - end[:, 6:]) / (2*h)
+
+    p = xt.Particles(**settings)
+    for element in elements:
+        element.track(p)
+    np.testing.assert_allclose(m.const_part, [getattr(p, n)[0] for n in COORDS],
+                               rtol=0, atol=1e-14)
+    np.testing.assert_allclose(m.jacobian(), (4*scalar(5e-6) - scalar(1e-5))/3,
+                               rtol=0, atol=1e-9)
+    assert m.to_particles().s[0] == pytest.approx(p.s[0])
+
+
+@pytest.mark.parametrize('model, voltage', [('_phase-resolved', 1e8),
+                                          ('_phase-averaged', 3e8),
+                                          ('_phase-resolved-paraxial', 3e8)])
+def test_tpsa_rf_synchronous_zero_crossing(model, voltage):
+    gamma = 1.3
+    beta = np.sqrt(1 - 1/gamma**2)
+    ref = dict(mass0=MASS0, p0c=MASS0*np.sqrt(gamma**2 - 1))
+    frequency = .5e9
+    rf = xt.Cavity(model=model, length=beta*clight/(2*frequency),
+                   voltage=voltage, frequency=frequency, n_cells=1,
+                   counter_wave_amplitude=0., phase=0., num_kicks=1)
+    m = xtpsa.ParticlesTpsa(order=1, **ref)
+    rf.track(m)
+
+    def central(h):
+        p = xt.Particles(**ref, **{n: shifts for n, shifts in zip(
+            COORDS, np.concatenate([h*np.eye(6), -h*np.eye(6)], axis=1))})
+        rf.track(p)
+        assert np.all(p.state == 1)
+        end = np.array([getattr(p, n) for n in COORDS])
+        return (end[:, :6] - end[:, 6:]) / (2*h)
+
+    jacobian = (4*central(8e-5) - central(1.6e-4)) / 3
+    np.testing.assert_allclose(m.jacobian(), jacobian, rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize('change_time', [False, True])

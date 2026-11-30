@@ -217,6 +217,14 @@ def _add_radiation_analysis_to_twiss_result(twiss_config, twiss_res):
             values = line.attr[key]
             twiss_res[key] = np.concatenate([values, [values[0] * 0]])
 
+    nonradiating = [
+        name for name, ee in zip(line._element_names_unique,
+                                 line.tracker._tracker_data_base._elements)
+        if getattr(ee, '_radiation_is_inactive', False)]
+    if nonradiating:
+        twiss_res['radiation_flag'] = twiss_res['radiation_flag'].copy()
+        twiss_res['radiation_flag'][np.isin(twiss_res.name, nonradiating)] = 0
+
     if twiss_config['radiation_method'] == 'kick_as_co':
         eq_emitts = _get_equilibrium_emittance_kick_as_co(
             twiss_res=twiss_res,

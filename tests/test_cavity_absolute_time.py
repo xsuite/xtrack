@@ -1,5 +1,6 @@
 import pathlib
 import numpy as np
+import pytest
 
 import xobjects as xo
 import xtrack as xt
@@ -9,6 +10,47 @@ from scipy.constants import c as clight
 
 test_data_folder = pathlib.Path(
     __file__).parent.joinpath('../test_data').absolute()
+
+@pytest.mark.parametrize('model', ('_phase-resolved', '_phase-averaged',
+                                   '_phase-resolved-paraxial', '_phase-resolved-frozen'))
+def test_cavity_rf_model_absolute_time_clock(model):
+    cavity = xt.Cavity(model=model, length=1., frequency=1.3e9, voltage=0.,
+                       absolute_time=True, counter_wave_amplitude=0., num_kicks=16)
+    reference = xt.Particles(p0c=1e9, x=1e-3, px=1e-4, zeta=1e-3, s=.13)
+    drift = reference.copy()
+    xt.Drift(length=1.).track(drift)
+    gains = []
+    for voltage, time_s in ((0., 0.), (1e6, 2.**-18),
+                            (1e6, 2.**-18 + 2.**-31)):
+        cavity.voltage = voltage
+        # Both time offsets are binary fractions and the frequency is an
+        # integer, so reducing the number of periods is exact here.
+        phase = 2 * np.pi * ((cavity.frequency * time_s) % 1.
+                            + cavity.frequency * reference.s[0]
+                            / (reference.beta0[0] * clight))
+        relative = cavity.copy()
+        relative.absolute_time = False
+        relative.phase += phase
+        expected = reference.copy()
+        relative.track(expected)
+        assert expected.state[0] == 1
+        exits = []
+        for t in (time_s, time_s + 1e6):
+            particles = reference.copy()
+            particles.time_s = t
+            cavity.track(particles)
+            assert particles.state[0] == 1
+            exits.append(particles)
+        for particles in exits:
+            for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+                xo.assert_allclose(getattr(particles, name), getattr(expected, name),
+                                   rtol=0, atol=1e-13)
+        if voltage == 0.:
+            xo.assert_allclose(exits[1].zeta, drift.zeta, rtol=0, atol=1e-13)
+        else:
+            gains.append(exits[0].delta[0])
+    assert abs(gains[0] - gains[1]) > 1e-5
+
 
 @for_all_test_contexts
 def test_cavity_absolute_time(test_context):

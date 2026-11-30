@@ -21,10 +21,17 @@ to_do = [
     ("UniformSolenoid", "uniform_solenoid.h"),
     ("Cavity", "cavity.h"),
     ("CrabCavity", "crab_cavity.h"),
-    ("Multipole", "multipole.h")
+    ("Multipole", "multipole.h"),
+    ("MagnetOverlappedCavity", "magnet_overlapped_cavity.h"),
+    ("FieldExpansionCavity", "field_expansion_cavity.h"),
 ]
 
-no_edge_for = ["Cavity", "CrabCavity", "Multipole"]
+no_edge_for = ["Cavity", "CrabCavity", "Multipole", "FieldExpansionCavity"]
+# RF elements without the magnets' static strengths; CrabCavity has no radiation.
+rf_parents = ["Cavity", "CrabCavity", "FieldExpansionCavity"]
+# Elements with thick slices only: a solenoid's drift slices would drop its
+# field, and an RF model has no thin slices.
+thick_only = ["UniformSolenoid", "FieldExpansionCavity"]
 
 for td in to_do:
 
@@ -38,7 +45,7 @@ for td in to_do:
 
     for generating in ['thick_slice', 'thin_slice', 'entry_slice', 'exit_slice']:
 
-        if parent_class == "UniformSolenoid" and generating == "thin_slice":
+        if parent_class in thick_only and generating == "thin_slice":
             continue # Does not exist
 
         if parent_class in no_edge_for and generating == "entry_slice":
@@ -81,19 +88,19 @@ for td in to_do:
 
 
 
-        if parent_class not in ['Cavity', 'CrabCavity']:
+        if parent_class not in rf_parents:
             assert generated_data_class + '_getp1_' in out_content
         out_content = out_content.replace(generated_data_class + '_getp1_', generated_data_class + '_getp1__parent_')
 
         # delta_taper must come from the slice and not from the parent
-        if parent_class not in ['Cavity', 'CrabCavity']:
+        if parent_class not in rf_parents:
             assert "_get__parent_delta_taper" in out_content
         out_content = out_content.replace("_get__parent_delta_taper", "_get_delta_taper")
 
         # Handle "radiation_flag" and "radiation_flag_parent"
         out_lines = out_content.splitlines()
 
-        if parent_class not in ['Cavity', 'CrabCavity']:
+        if parent_class != "CrabCavity":
             # Identify the line with "/*radiation_flag*/"
             i_radiation_flag_line = None
             for i, line in enumerate(out_lines):
@@ -112,9 +119,12 @@ for td in to_do:
             ln_parent_radiation_flag = ln_parent_radiation_flag.split('0')[0]
             out_lines[i_parent_line] = ln_parent_radiation_flag + generated_data_class + "_get__parent_radiation_flag(el),"
 
-        # Disable edges where needed
+        # Disable edges where needed. An element without edge slices keeps its
+        # faces in its slices, which apply them at the element's ends, as do the
+        # RF models of an element with edge slices.
         for i, line in enumerate(out_lines):
-            if "edge_entry" in line or "edge_exit" in line:
+            if (parent_class not in no_edge_for and "_rf_edge" not in line
+                    and ("edge_entry" in line or "edge_exit" in line)):
                 if generating == 'entry_slice' and 'edge_entry' in line:
                     continue # leave untouched
                 if generating == 'exit_slice' and 'edge_exit' in line:
@@ -152,6 +162,12 @@ for td in to_do:
                 done_weight = True
         assert done_weight, "Did not find weight line to modify"
 
+        # pass the slice's position in its parent
+        for i, line in enumerate(out_lines):
+            if "/*slice_offset*/" in line:
+                assert line.rstrip().endswith('0.'), "Expected '0.' in slice_offset line"
+                out_lines[i] = line.rstrip()[:-2] + generated_data_class + "_get_slice_offset(el)"
+
         found_integrator = False
         found_model = False
         found_num_multipole_kicks = False
@@ -186,7 +202,12 @@ for td in to_do:
                     ll = ll.split('-2')[0]
                 else:
                     raise ValueError
-                if generating == "thin_slice":
+                if generating == "thin_slice" and parent_class in ["Cavity",
+                                                                   "MagnetOverlappedCavity"]:
+                    # An RF model, set after slicing, has no thin slices.
+                    ll += ("(" + generated_data_class + "_get__parent_model(el) >= "
+                           "RF_MODEL_PHASE_RESOLVED ? RF_MODEL_THIN_SLICE : -1), // kick only")
+                elif generating == "thin_slice":
                     ll += "-1, // kick only"
                 elif generating == "entry_slice" or generating == "exit_slice":
                     ll += "0, // unused"
@@ -238,17 +259,22 @@ for td in to_do:
                 ll = line
                 if '_getp_' in ll:
                     assert '(SynchrotronRadiationRecordData)' in ll
-                    ll = ll.split('(SynchrotronRadiationRecordData)')[0]
-                    ll += 'NULL,' # Not yet supported in slices
+                    if generating == "entry_slice" or generating == "exit_slice":
+                        ll = ll.split('(SynchrotronRadiationRecordData)')[0]
+                        ll += 'NULL,' # Edge slices do not radiate
+                    else:  # Own record, not the parent's
+                        ll = ll.replace('_getp__parent_internal_record', '_getp_internal_record')
                 out_lines[i] = ll
         assert found_integrator, "Did not find integrator line to modify"
         assert found_model, "Did not find model line to modify"
-        if parent_class in ["Cavity", "CrabCavity"]:
+        if parent_class in rf_parents:
             assert found_num_kicks, "Did not find num_kicks line to modify"
         else:
             assert found_num_multipole_kicks, "Did not find num_multipole_kicks line to modify"
             assert found_radiation_record, "Did not find radiation_record line to modify"
-        assert found_enable_body, "Did not find enable_body line to modify"
+        # A field of space harmonics has no static fields to switch off.
+        assert found_enable_body or parent_class == "FieldExpansionCavity", \
+            "Did not find enable_body line to modify"
 
         # generated_class from camel case to snake case
         generated_class_snake = ''.join(['_' + c.lower() if c.isupper() else c for c in generated_class]).lstrip('_')
@@ -258,6 +284,18 @@ for td in to_do:
 
         out_content = "\n".join(out_lines)
 
+        if ((generating == "thick_slice" and parent_class in (
+                "Cavity", "MagnetOverlappedCavity", "FieldExpansionCavity"))
+                or (generating == "exit_slice" and parent_class == "MagnetOverlappedCavity")):
+            out_content = out_content.replace(
+                f"GPUFUN\nvoid {generated_class}_track_local_particle(",
+                f"GPUFUN\ndouble {generated_data_class}_get_slice_offset("
+                f"{generated_data_class} el) {{\n"
+                f"    return {generated_data_class}_get__slice_offset_fraction(el)\n"
+                f"        * {generated_data_class}_get__parent_length(el);\n"
+                "}\n\n"
+                f"GPUFUN\nvoid {generated_class}_track_local_particle(")
+
         # Save
         out_file = os.path.join(current_directory, f"{generated_class_snake}.h")
         with open(out_file, 'w') as f:
@@ -265,6 +303,9 @@ for td in to_do:
             f.write("// Do not edit it directly.\n\n")
             f.write(out_content)
 
+
+    if parent_class == "FieldExpansionCavity":
+        continue  # No thin slices, hence no drift slices
 
     drift_slice_template = '''
     // copyright ############################### //
@@ -374,4 +415,4 @@ for td in to_do:
     with open(out_drift_slice_path, 'w') as f:
         f.write("// This file is generated by _generate_slice_elements_c_code.py\n")
         f.write("// Do not edit it directly.\n\n")
-        f.write(out_drift_slice)
+        f.write(out_drift_slice.rstrip() + '\n')

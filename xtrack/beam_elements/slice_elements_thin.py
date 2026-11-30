@@ -1,13 +1,15 @@
 import xobjects as xo
 
 from ..general import _pkg_root
+from ._common import SynchrotronRadiationRecord
 from .slice_base import (
     _SliceBase, COMMON_SLICE_XO_FIELDS, ID_RADIATION_FROM_PARENT,
     _raise_if_parent_has_transverse_rotation,
 )
 from .bend import Bend
-from .cavity import Cavity
+from .cavity import Cavity, _RF_FIELD_MODELS
 from .crab_cavity import CrabCavity
+from .magnet_overlapped_cavity import MagnetOverlappedCavity
 from .multipole import Multipole
 from .octupole import Octupole
 from .quadrupole import Quadrupole
@@ -17,6 +19,8 @@ from ..base_element import BeamElement
 
 class _ThinSliceElementBase(_SliceBase):
 
+    # The element metaclass reads this from direct bases only
+    _internal_record_class = SynchrotronRadiationRecord
     rot_and_shift_from_parent = True
     allow_loss_refinement = False
     isthick = False
@@ -136,7 +140,15 @@ class ThinSliceCavity(_ThinSliceElementBase, BeamElement):
         _pkg_root.joinpath('beam_elements/elements_src/thin_slice_cavity.h'),
     ]
 
+    @property
+    def _radiation_is_inactive(self):
+        return self._parent._radiation_is_inactive
+
     def get_equivalent_element(self):
+
+        if self._parent._model in _RF_FIELD_MODELS:
+            raise NotImplementedError(f'Thin slicing is not supported for the {self._parent.model} '
+                                      "model; use mode='thick'")
 
         out = Cavity(length=0,
                      voltage=self._parent.voltage * self.weight,
@@ -149,6 +161,16 @@ class ThinSliceCavity(_ThinSliceElementBase, BeamElement):
                      _buffer=self._buffer)
 
         return out
+
+
+class ThinSliceMagnetOverlappedCavity(_ThinSliceElementBase, BeamElement):
+    """No equivalent element: the slice carries both the RF and the static kick."""
+
+    _xofields = {'_parent': xo.Ref(MagnetOverlappedCavity), **COMMON_SLICE_XO_FIELDS}
+
+    _extra_c_sources = [
+        _pkg_root.joinpath('beam_elements/elements_src/thin_slice_magnet_overlapped_cavity.h'),
+    ]
 
 
 class ThinSliceCrabCavity(_ThinSliceElementBase, BeamElement):

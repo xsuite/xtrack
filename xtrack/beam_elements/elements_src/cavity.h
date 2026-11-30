@@ -36,13 +36,20 @@ void Cavity_track_local_particle(CavityData el, LocalParticle* part0)
         /*default_model*/         6, // drift-kick-drift-expanded
         /*integrator*/            CavityData_get_integrator(el),
         /*default_integrator*/    3, // Uniform
-        /*radiation_flag*/        0, // not used here
+        /*radiation_flag*/        CavityData_get_radiation_flag(el),
         /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_record*/      (SynchrotronRadiationRecordData) CavityData_getp_internal_record(el, part0),
         /*lag_taper*/             CavityData_get_lag_taper(el),
         /*phase_taper*/           CavityData_get_phase_taper(el),
         /*body_active*/           1,
-        /*edge_entry_active*/     0, // not used here
-        /*edge_exit_active*/      0  // not used here
+        /*edge_entry_active*/     CavityData_get__rf_edge_entry_active(el),
+        /*edge_exit_active*/      CavityData_get__rf_edge_exit_active(el),
+        /*counter_amplitude*/     CavityData_get_counter_wave_amplitude(el),
+        /*counter_phase*/         CavityData_get_counter_wave_phase(el),
+        /*n_cells*/               CavityData_get_n_cells(el),
+        /*radial_order*/          CavityData_get_radial_order(el),
+        /*rf_reversed*/           CavityData_get__rf_reversed(el),
+        /*slice_offset*/          0.
     );
 
 }

@@ -31,6 +31,8 @@ ONLY_XTRACK_ELEMENTS = [
     ReferenceEnergyChange,
     Cavity,
     CrabCavity,
+    MagnetOverlappedCavity,
+    FieldExpansionCavity,
     Elens,
     ElectronCooler,
     Wire,
@@ -60,6 +62,7 @@ ONLY_XTRACK_ELEMENTS = [
     DriftSliceSextupole,
     DriftSliceCavity,
     DriftSliceCrabCavity,
+    DriftSliceMagnetOverlappedCavity,
     DriftSliceMultipole,
     # Thick slices
     ThickSliceBend,
@@ -70,6 +73,8 @@ ONLY_XTRACK_ELEMENTS = [
     ThickSliceUniformSolenoid,
     ThickSliceCavity,
     ThickSliceCrabCavity,
+    ThickSliceMagnetOverlappedCavity,
+    ThickSliceFieldExpansionCavity,
     ThickSliceMultipole,
     ThickSliceBFieldExpansion,
     # Thin slices
@@ -80,8 +85,11 @@ ONLY_XTRACK_ELEMENTS = [
     ThinSliceSextupole,
     ThinSliceCavity,
     ThinSliceCrabCavity,
+    ThinSliceMagnetOverlappedCavity,
     ThinSliceMultipole,
     # Edge slices
+    ThinSliceMagnetOverlappedCavityEntry,
+    ThinSliceMagnetOverlappedCavityExit,
     ThinSliceBendEntry,
     ThinSliceBendExit,
     ThinSliceRBendEntry,

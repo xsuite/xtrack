@@ -2,11 +2,14 @@ import numpy as np
 import xobjects as xo
 
 from ..base_element import BeamElement
+from ._common import SynchrotronRadiationRecord
 from .slice_base import _SliceBase, COMMON_SLICE_XO_FIELDS
 from .bend import Bend
 from .bfield_expansion import BFieldExpansion
 from .cavity import Cavity
 from .crab_cavity import CrabCavity
+from .magnet_overlapped_cavity import MagnetOverlappedCavity
+from .field_expansion_cavity import FieldExpansionCavity
 from .device import Device
 from .multipole import Multipole
 from .octupole import Octupole
@@ -18,6 +21,8 @@ from .uniform_solenoid import UniformSolenoid
 
 class _ThickSliceElementBase(_SliceBase):
 
+    # The element metaclass reads this from direct bases only
+    _internal_record_class = SynchrotronRadiationRecord
     rot_and_shift_from_parent = True
     allow_loss_refinement = True
     isthick = True
@@ -164,11 +169,88 @@ class ThickSliceOctupole(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceCavity(_ThickSliceElementBase, BeamElement):
 
-    _xofields = {'_parent': xo.Ref(Cavity), **COMMON_SLICE_XO_FIELDS}
+    _xofields = {
+        '_parent': xo.Ref(Cavity),
+        **COMMON_SLICE_XO_FIELDS,
+        '_slice_offset_fraction': xo.Float64,
+    }
+    del _xofields['slice_offset']
 
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/thick_slice_cavity.h"'
     ]
+
+    def __init__(self, slice_offset=None, **kwargs):
+        if slice_offset is not None:
+            parent = kwargs['_parent']
+            kwargs['_slice_offset_fraction'] = slice_offset / parent.length
+        super().__init__(**kwargs)
+
+    @property
+    def _radiation_second_moment_recorded(self):
+        return self._parent._radiation_second_moment_recorded
+
+    @property
+    def _radiation_is_inactive(self):
+        return self._parent._radiation_is_inactive
+
+    @property
+    def slice_offset(self):
+        return self._slice_offset_fraction * self._parent.length
+
+class ThickSliceMagnetOverlappedCavity(_ThickSliceElementBase, BeamElement):
+
+    _xofields = {
+        '_parent': xo.Ref(MagnetOverlappedCavity),
+        **COMMON_SLICE_XO_FIELDS,
+        '_slice_offset_fraction': xo.Float64,
+    }
+    del _xofields['slice_offset']
+
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thick_slice_magnet_overlapped_cavity.h"'
+    ]
+
+    def __init__(self, slice_offset=None, **kwargs):
+        if slice_offset is not None:
+            parent = kwargs['_parent']
+            kwargs['_slice_offset_fraction'] = slice_offset / parent.length
+        super().__init__(**kwargs)
+
+    @property
+    def _radiation_second_moment_recorded(self):
+        return self._parent._radiation_second_moment_recorded
+
+    @property
+    def slice_offset(self):
+        return self._slice_offset_fraction * self._parent.length
+
+class ThickSliceFieldExpansionCavity(_ThickSliceElementBase, BeamElement):
+
+    _xofields = {
+        '_parent': xo.Ref(FieldExpansionCavity),
+        **COMMON_SLICE_XO_FIELDS,
+        '_slice_offset_fraction': xo.Float64,
+    }
+    del _xofields['slice_offset']
+
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thick_slice_field_expansion_cavity.h"'
+    ]
+
+    def __init__(self, slice_offset=None, **kwargs):
+        if slice_offset is not None:
+            parent = kwargs['_parent']
+            kwargs['_slice_offset_fraction'] = slice_offset / parent.length
+        super().__init__(**kwargs)
+
+    @property
+    def _radiation_second_moment_recorded(self):
+        return self._parent._radiation_second_moment_recorded
+
+    @property
+    def slice_offset(self):
+        return self._slice_offset_fraction * self._parent.length
 
 class ThickSliceCrabCavity(_ThickSliceElementBase, BeamElement):
 

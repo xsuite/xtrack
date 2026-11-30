@@ -37,8 +37,9 @@ void VariableSolenoid_track_local_particle(
 
     START_PER_PARTICLE_BLOCK(part0, part);
         // Update ax and ay (Wolsky Eq. 3.114 and Eq. 2.74)
-        double const new_ax = -0.5 * ks_entry * (LocalParticle_get_y(part) - y0);
-        double const new_ay = 0.5 * ks_entry * (LocalParticle_get_x(part) - x0);
+        double const chi = LocalParticle_get_chi(part);
+        double const new_ax = -0.5 * chi * ks_entry * (LocalParticle_get_y(part) - y0);
+        double const new_ay = 0.5 * chi * ks_entry * (LocalParticle_get_x(part) - x0);
         LocalParticle_set_ax(part, new_ax);
         LocalParticle_set_ay(part, new_ay);
     END_PER_PARTICLE_BLOCK;
@@ -63,7 +64,7 @@ void VariableSolenoid_track_local_particle(
         /*default_integrator*/    SOLENOID_DEFAULT_INTEGRATOR,
         /*radiation_flag*/        VariableSolenoidData_get_radiation_flag(el),
         /*radiation_flag_parent*/ 0, // not used here
-        /*radiation_record*/      NULL,
+        /*radiation_record*/      (SynchrotronRadiationRecordData) VariableSolenoidData_getp_internal_record(el, part0),
         /*delta_taper*/           VariableSolenoidData_get_delta_taper(el),
         /*h*/                     0.,
         /*hxl*/                   0.,
@@ -101,8 +102,9 @@ void VariableSolenoid_track_local_particle(
 
     START_PER_PARTICLE_BLOCK(part0, part);
         // Update ax and ay (Wolsky Eq. 3.114 and Eq. 2.74)
-        double const new_ax = -0.5 * ks_exit * (LocalParticle_get_y(part) - y0);
-        double const new_ay = 0.5 * ks_exit * (LocalParticle_get_x(part) - x0);
+        double const chi = LocalParticle_get_chi(part);
+        double const new_ax = -0.5 * chi * ks_exit * (LocalParticle_get_y(part) - y0);
+        double const new_ay = 0.5 * chi * ks_exit * (LocalParticle_get_x(part) - x0);
         LocalParticle_set_ax(part, new_ax);
         LocalParticle_set_ay(part, new_ay);
     END_PER_PARTICLE_BLOCK;

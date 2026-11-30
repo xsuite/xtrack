@@ -136,7 +136,8 @@ void magnet_spin(
             double const beta = beta0 * rvv;
             double const mass0_kg = mass0 * QELEM / C_LIGHT / C_LIGHT;
             double const P_J = mass0_kg * beta * gamma * C_LIGHT;
-            double const brho_part = P_J / (q0 * QELEM);
+            // P_J uses the reference mass; m/m0 divided by q/q0 is 1/chi.
+            double const brho_part = P_J / (q0 * QELEM * LocalParticle_get_chi(part));
 
             double const new_ax = LocalParticle_get_ax(part);
             double const new_ay = LocalParticle_get_ay(part);
@@ -248,8 +249,14 @@ void magnet_radiation(
     LocalParticle_add_to_py(part, -new_ay);
 
     if (radiation_flag == 1){
-        synrad_average_kick(part, B_perp_T, l_path,
-            dp_record_exit, dpx_record_exit, dpy_record_exit);
+        uint8_t const record_mean = record
+            && LocalParticle_check_track_flag(part, XS_FLAG_SR_RECORD_MEAN);
+        double const energy_loss = synrad_average_kick(part, B_perp_T, l_path,
+            dp_record_exit, dpx_record_exit, dpy_record_exit, record_mean);
+        if (record_mean){
+            synrad_record_mean_step(part, energy_loss,
+                SynchrotronRadiationRecordData_getp__index(record), record);
+        }
     }
     else if (radiation_flag == 2){
         RecordIndex record_index = NULL;

@@ -194,6 +194,8 @@ class ParticlesTpsa:
         p.reference_turns = self.reference_turns
         for c, v in zip(COORDS, self.const_part):
             setattr(p, c, [v])
+        if self._xobject is not None:
+            p.s = [float(self._local_series['s'].const_part)]
         return p
 
     def __getattr__(self, name: str) -> madng_tpsa.Tpsa | float:

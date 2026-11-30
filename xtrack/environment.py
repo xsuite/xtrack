@@ -2436,7 +2436,16 @@ class Environment:
         """
 
         for field_name, value in value_kwargs.items():
-            if hasattr(value, '__iter__') and not isinstance(value, str):
+            if field_name == 'amplitudes' and isinstance(container[name], xt.FieldExpansionCavity):
+                container[name].amplitudes = value
+                if not isinit:
+                    amplitudes = container[name].amplitudes
+                    for field, values in (('amplitudes_re', amplitudes.real),
+                                          ('amplitudes_im', amplitudes.imag)):
+                        attr_ref = getattr(container_refs[name], field)
+                        for ii, item in enumerate(values):
+                            attr_ref[ii] = item
+            elif hasattr(value, '__iter__') and not isinstance(value, str):
                 len_value = len(value)
                 target = getattr(container[name], field_name)
                 if len(target) < len_value:
@@ -3146,7 +3155,8 @@ def _reverse_element(env, name):
     SUPPORTED = {'RBend', 'Bend', 'Quadrupole', 'Sextupole', 'Octupole',
                 'Multipole', 'Cavity', 'UniformSolenoid',
                 'Marker', 'Drift', 'Device', 'LimitRect', 'LimitEllipse', 'LimitPolygon',
-                'LimitRectEllipse', 'CrabCavity'}
+                'LimitRectEllipse', 'CrabCavity', 'MagnetOverlappedCavity',
+                'FieldExpansionCavity'}
 
     ee = env.get(name)
     ee_ref = env.ref[name]
@@ -3156,6 +3166,11 @@ def _reverse_element(env, name):
             f'Cannot reverse the element `{name}`, as reversing elements '
             f'of type `{ee.__class__.__name__}` is not supported!'
         )
+
+    if getattr(ee, 'model', None) == '_phase-resolved-frozen':
+        raise NotImplementedError(
+            f'Cannot reverse `{name}`: _phase-resolved-frozen tracks one wave moving with '
+            'the nominal particle, which a reversed cavity runs against.')
 
     def _reverse_field(key):
         if hasattr(ee, key):
@@ -3217,6 +3232,13 @@ def _reverse_element(env, name):
         for i in range(0, len(ee.ksl), 2):
             ee_ref.ksl[i] = -(ee_ref.ksl[i]._expr or ee_ref.ksl[i]._value)
 
+    # The RF models read the field from the exit: a travelling wave meets the beam as
+    # a backward wave.
+    if hasattr(ee, '_rf_reversed'):
+        ee_ref._rf_reversed = 1 - ee._rf_reversed
+
+    _exchange_fields('edge_entry_active', 'edge_exit_active')
+    _exchange_fields('_rf_edge_entry_active', '_rf_edge_exit_active')
     _exchange_fields('edge_entry_model', 'edge_exit_model')
     _exchange_fields('edge_entry_angle', 'edge_exit_angle')
     _exchange_fields('edge_entry_angle_fdown', 'edge_exit_angle_fdown')
@@ -3238,6 +3260,13 @@ def _deserialize_elements(dct, classes, _buffer, _context,
             element_items = progress(
                 element_items, desc='Loading line from dict')
         for kk, ee in element_items:
+            if (ee.get('__class__') in ('ThickSliceCavity', 'ThickSliceMagnetOverlappedCavity',
+                                        'ThickSliceFieldExpansionCavity', 'ThinSliceMagnetOverlappedCavityExit')
+                    and 'slice_offset' in ee):
+                ee = ee.copy()
+                parent_length = dct['elements'][ee['parent_name']].get('length', 0.)
+                offset = ee.pop('slice_offset')
+                ee['_slice_offset_fraction'] = offset / parent_length if parent_length else 0.
             elements[kk] = xt.line._deserialize_element(ee, class_dict, _buffer)
     elif isinstance(dct['elements'], list):
         elements = []
