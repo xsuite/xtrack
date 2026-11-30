@@ -19,14 +19,18 @@ def _get_correction(x_iter, response_matrix, n_micado=None, rcond=None,
             U = U[:, :n_singular_values]
             S = S[:n_singular_values]
             Vh = Vh[:n_singular_values, :]
-        response_matrix = U @ np.diag(S) @ Vh
+        # The full matrix is only needed for MICADO and for bounded solutions
+        if n_micado is not None or corrector_limits is not None:
+            response_matrix = (U * S) @ Vh
+        else:
+            response_matrix = None
+        n_hcorrectors = Vh.shape[1]
     else:
         assert n_singular_values is None
         U = None
         S = None
         Vh = None
-
-    n_hcorrectors = response_matrix.shape[1]
+        n_hcorrectors = response_matrix.shape[1]
 
     if n_micado is not None:
         used_correctors = []
@@ -71,7 +75,7 @@ def _get_correction(x_iter, response_matrix, n_micado=None, rcond=None,
         S_inv[S > 0] = 1 / S[S > 0]
         if rcond is not None:
             S_inv[S < rcond * S[0]] = 0
-        correction_masked = Vh.T.conj() @ (np.diag(S_inv) @ (U.T.conj() @ (-x_iter)))
+        correction_masked = Vh.T.conj() @ (S_inv * (U.T.conj() @ (-x_iter)))
     else:
         if corrector_limits is None:
             correction_masked, residual_x, rank_x, sval_x = np.linalg.lstsq(
