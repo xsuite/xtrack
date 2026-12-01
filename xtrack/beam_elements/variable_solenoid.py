@@ -45,6 +45,8 @@ class VariableSolenoid(_HasKnlKsl, _HasIntegrator, BeamElement):
 
     isthick = True
     has_backtrack = True
+    # No thick slice class: losses stay at the downstream aperture.
+    skip_in_loss_location_refinement = True
 
     _xofields={
         'ks_profile': xo.Float64[2],
