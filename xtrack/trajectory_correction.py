@@ -771,7 +771,8 @@ class TrajectoryCorrection:
             Length of the portion added at each iteration.
         rcond_short : float or tuple of float
             Cutoff for small singular values used for the correction of the
-            newly added part.
+            newly added part. Currently has no effect, as this step is
+            disabled.
         rcond_long : float or tuple of float
             Cutoff for small singular values (relative to the largest singular
             value) used for the correction of the whole portion up to the end
@@ -790,6 +791,10 @@ class TrajectoryCorrection:
             correction = line.correct_trajectory(run=False)
             threader = correction.thread(ds_thread=500)
         '''
+
+        if rcond_short is not None:
+            warn('`rcond_short` has no effect: the correction of only the newly '
+                 'added part is currently disabled.')
 
         if self.start is not None or self.end is not None:
             raise NotImplementedError('Thread not implemented for line portions')
@@ -1017,10 +1022,10 @@ def _thread(line, ds_thread, twiss_table=None, rcond_short = None, rcond_long = 
         #     y_meas_print = ocprint.y_correction._measure_position(tw_orbit_print)
         #     str_2print = f'Stop at s={s_corr_end}, '
         #     str_2print += 'local rms  = ['
-        #     str_2print += (f'x: {ocprint.x_correction._position_before.std():.2e}'
-        #         f' -> {x_meas_print.std():.2e}, ')
-        #     str_2print += (f'y: {ocprint.y_correction._position_before.std():.2e}'
-        #         f' -> {y_meas_print.std():.2e}]')
+        #     str_2print += (f'x: {_rms(ocprint.x_correction._position_before):.2e}'
+        #         f' -> {_rms(x_meas_print):.2e}, ')
+        #     str_2print += (f'y: {_rms(ocprint.y_correction._position_before):.2e}'
+        #         f' -> {_rms(y_meas_print):.2e}]')
         #     print(str_2print)
 
         # Correct from start of line to end of newly added portion
