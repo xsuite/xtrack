@@ -15,6 +15,7 @@ from .quadrupole import Quadrupole
 from .rbend import RBend
 from .sextupole import Sextupole
 from .solenoid import Solenoid
+from .splineboris import SplineBoris
 from .uniform_solenoid import UniformSolenoid
 
 class _ThickSliceElementBase(_SliceBase):
@@ -106,6 +107,25 @@ class ThickSliceBFieldExpansion(_ThickSliceElementBase, BeamElement):
     def track(self, particles=None, increment_at_element=False):
         self._parent._check_spin_tracking(particles)
         return super().track(particles, increment_at_element=increment_at_element)
+
+
+class ThickSliceSplineBoris(_ThickSliceElementBase, BeamElement):
+    """A longitudinal interval of a SplineBoris field map, tracked with the
+    parent's fields and ceil(n_steps * weight) Boris steps."""
+
+    # Like its parent, the slice takes no misalignment.
+    allow_rot_and_shift = False
+    rot_and_shift_from_parent = False
+
+    _xofields = {'_parent': xo.Ref(SplineBoris), **COMMON_SLICE_XO_FIELDS}
+
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thick_slice_splineboris.h"'
+    ]
+
+    def get_field(self, x, y, s_local):
+        """Evaluate the field at distances s_local from this slice's entrance."""
+        return self._parent.get_field(x, y, np.asarray(s_local) + self.slice_offset)
 
 
 class ThickSliceBend(_ThickSliceElementBase, BeamElement):

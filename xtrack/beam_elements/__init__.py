@@ -102,7 +102,7 @@ from .slice_elements_thick import (ThickSliceDevice, ThickSliceBFieldExpansion,
                                    ThickSliceQuadrupole, ThickSliceSextupole,
                                    ThickSliceOctupole, ThickSliceUniformSolenoid,
                                    ThickSliceCavity, ThickSliceCrabCavity,
-                                   ThickSliceMultipole)
+                                   ThickSliceMultipole, ThickSliceSplineBoris)
 from .slice_elements_drift import (DriftSliceOctupole, DriftSliceSextupole,
                                    DriftSliceQuadrupole, DriftSliceBend,
                                    DriftSliceRBend, DriftSlice, DriftSliceCavity,
