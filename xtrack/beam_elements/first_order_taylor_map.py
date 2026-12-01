@@ -27,6 +27,8 @@ class FirstOrderTaylorMap(BeamElement):
     """
 
     isthick = True
+    # No thick slice class: losses stay at the downstream aperture.
+    skip_in_loss_location_refinement = True
 
     _xofields = {
         'length': xo.Float64,

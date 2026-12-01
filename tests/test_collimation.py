@@ -485,6 +485,47 @@ def test_losslocationrefinement_skip_leaves_other_apertures_refined():
     assert np.all(particles.s[lost_refined]
                   <= s_cross[lost_refined] + loss_loc_refinement.ds)
 
+@pytest.mark.parametrize('element', [
+    lambda: xt.VariableSolenoid(length=1., ks_profile=[0., 0.]),
+    lambda: xt.LineSegmentMap(length=1., betx=10., bety=10., qx=0.05, qy=0.05),
+    lambda: xt.FirstOrderTaylorMap(length=1., m1=np.eye(6) + np.diag([1., 0., 1., 0., 0.], k=1)),
+    lambda: xt.SecondOrderTaylorMap(length=1., R=np.eye(6) + np.diag([1., 0., 1., 0., 0.], k=1),
+                                    T=np.zeros((6, 6, 6))),
+    ], ids=['VariableSolenoid', 'LineSegmentMap',
+            'FirstOrderTaylorMap', 'SecondOrderTaylorMap'])
+def test_losslocationrefinement_around_element(element):
+
+    env = xt.Environment()
+    env.elements['el'] = element()
+    line = env.new_line(components=[
+        env.new('d0', xt.Drift, length=0.5),
+        env.new('ap0', xt.LimitEllipse, a=2e-2, b=2e-2),
+        'el',
+        env.new('ap1', xt.LimitEllipse, a=2e-2, b=2e-2),
+        env.new('d1', xt.Drift, length=1.),
+        env.new('ap2', xt.LimitEllipse, a=2e-2, b=2e-2),
+        ])
+    line.particle_ref = xt.Particles('proton', p0c=1e9)
+    line.build_tracker()
+
+    particles = line.build_particles(x=np.linspace(0, 3e-2, 25),
+                                     px=np.linspace(0, 1e-2, 25))
+    line.track(particles)
+
+    loss_loc_refinement = xt.LossLocationRefinement(line,
+                                                n_theta = 360,
+                                                r_max = 0.5, # m
+                                                dr = 50e-6,
+                                                ds = 0.05)
+    loss_loc_refinement.refine_loss_location(particles)
+
+    lost_ap1 = (particles.state == 0) & (particles.at_element == line.element_names.index('ap1'))
+    lost_ap2 = (particles.state == 0) & (particles.at_element == line.element_names.index('ap2'))
+    assert np.sum(lost_ap1) > 0 and np.sum(lost_ap2) > 0
+    # At the aperture if the element is skipped, inside it if it can be sliced
+    assert np.all((particles.s[lost_ap1] > 0.5) & (particles.s[lost_ap1] <= 1.5))
+    assert np.all((particles.s[lost_ap2] > 1.5) & (particles.s[lost_ap2] < 2.5))
+
 def test_memory_dealloc_repeated_refinements():
 
     def _occupied_size(buffer):
