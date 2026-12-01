@@ -491,8 +491,10 @@ def test_losslocationrefinement_skip_leaves_other_apertures_refined():
     lambda: xt.FirstOrderTaylorMap(length=1., m1=np.eye(6) + np.diag([1., 0., 1., 0., 0.], k=1)),
     lambda: xt.SecondOrderTaylorMap(length=1., R=np.eye(6) + np.diag([1., 0., 1., 0., 0.], k=1),
                                     T=np.zeros((6, 6, 6))),
+    lambda: xt.Magnet(length=1.),
+    lambda: xt.Solenoid(length=1.),
     ], ids=['VariableSolenoid', 'LineSegmentMap',
-            'FirstOrderTaylorMap', 'SecondOrderTaylorMap'])
+            'FirstOrderTaylorMap', 'SecondOrderTaylorMap', 'Magnet', 'Solenoid'])
 def test_losslocationrefinement_around_element(element):
 
     env = xt.Environment()
