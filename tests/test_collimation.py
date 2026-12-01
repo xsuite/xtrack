@@ -448,6 +448,43 @@ def test_losslocationrefinement_skip_refinement_for_collimators():
 
     assert np.all(part_before.s == particles.s)
 
+def test_losslocationrefinement_skip_leaves_other_apertures_refined():
+
+    line = xt.Line(elements=[
+        xt.Drift(length=0.5),
+        xt.LimitEllipse(a=2e-2, b=2e-2),
+        xt.Drift(length=1.),
+        xt.LimitEllipse(a=2e-2, b=2e-2),
+        xt.Drift(length=1.),
+        xt.LimitEllipse(a=2e-2, b=2e-2),
+        ])
+    line.build_tracker()
+    line[line.element_names[2]].skip_in_loss_location_refinement = True
+
+    particles = xp.Particles(p0c=1e9, x=np.linspace(0, 3e-2, 25),
+                             px=np.linspace(0, 1e-2, 25))
+    line.track(particles)
+
+    loss_loc_refinement = xt.LossLocationRefinement(line,
+                                                n_theta = 360,
+                                                r_max = 0.5, # m
+                                                dr = 50e-6,
+                                                ds = 0.05)
+    loss_loc_refinement.refine_loss_location(particles)
+
+    # Behind the skipped element: losses stay at the aperture
+    lost_skipped = (particles.state == 0) & (particles.at_element == 3)
+    assert np.sum(lost_skipped) > 0
+    xo.assert_allclose(particles.s[lost_skipped], 1.5, rtol=0, atol=1e-12)
+
+    # Further downstream: refined to where the straight track reaches r = a
+    lost_refined = (particles.state == 0) & (particles.at_element == 5)
+    assert np.sum(lost_refined) > 0
+    s_cross = (2e-2 - (particles.x - particles.s * particles.px)) / particles.px
+    assert np.all(particles.s[lost_refined] >= s_cross[lost_refined] - 1e-9)
+    assert np.all(particles.s[lost_refined]
+                  <= s_cross[lost_refined] + loss_loc_refinement.ds)
+
 def test_memory_dealloc_repeated_refinements():
 
     def _occupied_size(buffer):
