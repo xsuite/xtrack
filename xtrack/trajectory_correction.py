@@ -3,8 +3,9 @@ from scipy.optimize import lsq_linear
 import xtrack as xt
 
 import logging
+from warnings import warn
 
-from .general import _print
+from .general import _print, DEPRECATION_INFO_PREP_1_0
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.StreamHandler())
 
@@ -18,14 +19,18 @@ def _get_correction(x_iter, response_matrix, n_micado=None, rcond=None,
             U = U[:, :n_singular_values]
             S = S[:n_singular_values]
             Vh = Vh[:n_singular_values, :]
-        response_matrix = U @ np.diag(S) @ Vh
+        # The full matrix is only needed for MICADO and for bounded solutions
+        if n_micado is not None or corrector_limits is not None:
+            response_matrix = (U * S) @ Vh
+        else:
+            response_matrix = None
+        n_hcorrectors = Vh.shape[1]
     else:
         assert n_singular_values is None
         U = None
         S = None
         Vh = None
-
-    n_hcorrectors = response_matrix.shape[1]
+        n_hcorrectors = response_matrix.shape[1]
 
     if n_micado is not None:
         used_correctors = []
@@ -70,7 +75,7 @@ def _get_correction(x_iter, response_matrix, n_micado=None, rcond=None,
         S_inv[S > 0] = 1 / S[S > 0]
         if rcond is not None:
             S_inv[S < rcond * S[0]] = 0
-        correction_masked = Vh.T.conj() @ (np.diag(S_inv) @ (U.T.conj() @ (-x_iter)))
+        correction_masked = Vh.T.conj() @ (S_inv * (U.T.conj() @ (-x_iter)))
     else:
         if corrector_limits is None:
             correction_masked, residual_x, rank_x, sval_x = np.linalg.lstsq(
@@ -88,6 +93,17 @@ def _get_correction(x_iter, response_matrix, n_micado=None, rcond=None,
     correction_x[mask_corr] = correction_masked
 
     return correction_x
+
+
+def _rms(position):
+    return np.sqrt(np.mean(np.square(position)))
+
+
+def _monitor_reading(readings, name, plane):
+    # A dict keyed by monitor name, or a table with name, x and y columns
+    if isinstance(readings, dict):
+        return readings[name][plane]
+    return readings[plane, name]
 
 
 def _build_response_matrix(tw, monitor_names, corrector_names,
@@ -248,6 +264,10 @@ class OrbitCorrectionSinglePlane:
 
         self.monitor_alignment = monitor_alignment
         if monitor_alignment is not None:
+            unknown = set(monitor_alignment) - set(line.element_names)
+            if unknown:
+                raise ValueError('`monitor_alignment` contains names that are '
+                                 f'not elements of the line: {sorted(unknown)}')
             for nn, alignment in monitor_alignment.items():
                 for kk in alignment.keys():
                     assert kk in ['shift_x', 'shift_y', 'rot_s_rad']
@@ -261,10 +281,21 @@ class OrbitCorrectionSinglePlane:
 
     def correct(self, n_iter='auto', n_micado=None, n_singular_values=None,
                 rcond=None, stop_iter_factor=0.1, verbose=True, _tw_orbit=None,
-                corrector_limits=None):
+                corrector_limits=None, readings=None):
 
         if _tw_orbit is not None and n_iter !=1:
             raise ValueError('`_tw_orbit` can only be used with `n_iter=1`')
+
+        if readings is not None:
+            if n_iter not in ('auto', 1):
+                raise ValueError('`readings` are out of date once a correction is '
+                                 'applied: measure again to iterate')
+            n_iter = 1
+            readings = np.asarray(readings, dtype=float)
+            if (readings.shape != (len(self.monitor_names),)
+                    or not np.isfinite(readings).all()):
+                raise ValueError('`readings` must be finite, one per monitor, '
+                                 'in the order of `monitor_names`')
 
         assert n_iter == 'auto' or np.isscalar(n_iter)
         if n_iter == 'auto':
@@ -277,7 +308,8 @@ class OrbitCorrectionSinglePlane:
         i_iter = 0
         while True:
             try:
-                position = self._measure_position(tw_orbit=_tw_orbit)
+                position = (readings if readings is not None
+                            else self._measure_position(tw_orbit=_tw_orbit))
             except xt.twiss.ClosedOrbitSearchError:
                 raise RuntimeError('Closed orbit not found. '
                     'Please use the `thread(...)` method to obtain a first guess, '
@@ -287,12 +319,12 @@ class OrbitCorrectionSinglePlane:
                 self._position_before = position
             if verbose:
                 _print(
-                    f'Trajectory correction - iter {i_iter}, rms: {position.std()}')
+                    f'Trajectory correction - iter {i_iter}, rms: {_rms(position)}')
 
             if n_iter == 'auto':
-                if i_iter > 0 and position.std() > (1. - stop_iter_factor) * pos_rms_prev:
+                if i_iter > 0 and _rms(position) > (1. - stop_iter_factor) * pos_rms_prev:
                     break
-                pos_rms_prev = position.std()
+                pos_rms_prev = _rms(position)
 
             correction = self._get_correction(position=position,
                                     n_micado=n_micado, rcond=rcond,
@@ -309,12 +341,12 @@ class OrbitCorrectionSinglePlane:
                 relative_limits = (corrector_limits[0] - current_correction,
                                          corrector_limits[1] - current_correction)
 
-        if _tw_orbit is None:
+        if _tw_orbit is None and readings is None:
             position = self._measure_position()
             self._position_after = position
             if verbose:
                 _print(
-                    f'Trajectory correction - iter {i_iter}, rms: {position.std()}')
+                    f'Trajectory correction - iter {i_iter}, rms: {_rms(position)}')
         else:
             self._position_after = None
 
@@ -497,8 +529,9 @@ class TrajectoryCorrection:
             List of elements used as correctors in the vertical plane. They
             must have `knl` and `ksl` attributes.
         monitor_alignment : dict or None
-            Optional monitor alignment information passed to the response
-            matrix computation.
+            Monitor alignment keyed by monitor name, e.g.
+            ``{'bpm.1': {'shift_x': 1e-4, 'rot_s_rad': 1e-3}}``. Names must
+            be elements of the line.
         x_init, px_init, y_init, py_init, zeta_init, delta_init : float
             Initial trajectory coordinates used when correcting a line range.
         n_micado : int
@@ -589,10 +622,15 @@ class TrajectoryCorrection:
 
     def correct(self, planes=None, n_micado=None, n_singular_values=None,
                 rcond=None, n_iter='auto', verbose=True, stop_iter_factor=0.1,
-                tol_position_std=1e-10, delta0=None):
+                tol_position_rms=1e-10, delta0=None, readings=None,
+                tol_position_std=None):
 
         '''
         Correct the trajectory in the horizontal and/or vertical plane.
+
+        By default the positions at the monitors are computed from Twiss of
+        the line. With `readings`, measured positions are used instead, for
+        example BPM records from tracking.
 
         Parameters
         ----------
@@ -618,12 +656,19 @@ class TrajectoryCorrection:
             If `n_iter` is 'auto', the correction stops when the rms of the
             position does not decrease by more than `stop_iter_factor` with
             respect to the previous iteration.
-        tol_position_std : float
+        tol_position_rms : float
             Stop the automatic iteration when the rms position is below this
             value.
         delta0 : float or None
             Closed-orbit momentum deviation used when recomputing the orbit
             during iterative correction. Cannot be supplied with method='6d'.
+        readings : dict or Table, optional
+            Measured monitor readings keyed by monitor name, e.g.
+            ``{'bpm.1': {'x': 1e-4, 'y': -2e-5}}``, or a table with `name`,
+            `x` and `y` columns. One step is applied, as the readings are out
+            of date after it.
+        tol_position_std : float
+            Deprecated, use `tol_position_rms`.
 
         Examples
         --------
@@ -633,6 +678,14 @@ class TrajectoryCorrection:
             correction = line.correct_trajectory(run=False)
             correction.correct(planes='xy', n_singular_values=20)
         '''
+
+        if tol_position_std is not None:
+            warn('`tol_position_std` is deprecated and will be removed in a '
+                 'future version. The automatic iteration stops on the rms of '
+                 'the positions, which includes an offset common to all '
+                 'monitors. Please use `tol_position_rms` instead.'
+                 + DEPRECATION_INFO_PREP_1_0, FutureWarning)
+            tol_position_rms = tol_position_std
 
         assert n_iter == 'auto' or np.isscalar(n_iter)
         if n_iter == 'auto':
@@ -658,6 +711,29 @@ class TrajectoryCorrection:
             planes = 'xy'
         assert planes in ['x', 'y', 'xy']
 
+        if readings is not None:
+            if n_iter not in ('auto', 1):
+                raise ValueError('`readings` are out of date once a correction is '
+                                 'applied: measure again to iterate')
+            if delta0 is not None:
+                raise ValueError('`delta0` cannot be used with `readings`, which '
+                                 'include the momentum offset of the beam')
+            # Per-plane arrays in the monitor order of each correction
+            by_plane = {}
+            for plane in planes:
+                correction = getattr(self, f'{plane}_correction')
+                if correction is None:
+                    continue
+                values = []
+                for nn in correction.monitor_names:
+                    try:
+                        values.append(_monitor_reading(readings, nn, plane))
+                    except (KeyError, NameError):
+                        raise ValueError(f'No reading in plane {plane} for '
+                                         f'monitor {nn}') from None
+                by_plane[plane] = np.array(values, dtype=float)
+            readings = by_plane
+
         i_iter = 0
         stop_x = self.x_correction is None or 'x' not in planes
         stop_y = self.y_correction is None or 'y' not in planes
@@ -670,7 +746,10 @@ class TrajectoryCorrection:
         if self.y_correction is not None:
             a_correction = self.y_correction
 
-        tw_orbit = a_correction._get_tw_orbit(delta0=delta0)
+        if readings is None:
+            tw_orbit = a_correction._get_tw_orbit(delta0=delta0)
+        else:
+            tw_orbit = None
 
         while True:
 
@@ -685,7 +764,8 @@ class TrajectoryCorrection:
                             n_singular_values=n_singular_values_x,
                             rcond=rcond_x, verbose=False, n_iter=1,
                             _tw_orbit=tw_orbit,
-                            corrector_limits=relative_limits_x)
+                            corrector_limits=relative_limits_x,
+                            readings=None if readings is None else readings['x'])
 
             if self.y_correction is not None and 'y' in planes:
                 relative_limits_y = self.y_correction.corrector_limits
@@ -697,7 +777,17 @@ class TrajectoryCorrection:
                             n_singular_values=n_singular_values_y,
                             rcond=rcond_y, verbose=False, n_iter=1,
                             _tw_orbit=tw_orbit,
-                            corrector_limits=relative_limits_y)
+                            corrector_limits=relative_limits_y,
+                            readings=None if readings is None else readings['y'])
+
+            if readings is not None:
+                if verbose:
+                    _print('Correction from readings, rms: ' + ', '.join(
+                        f'{plane} {_rms(correction._position_before):.2e}'
+                        for plane, correction in (('x', self.x_correction),
+                                                  ('y', self.y_correction))
+                        if correction is not None and plane in planes))
+                break
 
             tw_orbit_prev = tw_orbit
             tw_orbit = a_correction._get_tw_orbit(delta0=delta0)
@@ -705,27 +795,27 @@ class TrajectoryCorrection:
             if n_iter == 'auto' and self.x_correction is not None and 'x' in planes:
                 new_position = self.x_correction._measure_position(tw_orbit)
                 old_position = self.x_correction._measure_position(tw_orbit_prev)
-                stop_x = (new_position.std() < tol_position_std or
-                    new_position.std() > (1. - stop_iter_factor) * old_position.std())
+                stop_x = (_rms(new_position) < tol_position_rms or
+                    _rms(new_position) > (1. - stop_iter_factor) * _rms(old_position))
 
             if n_iter == 'auto' and self.y_correction is not None and 'y' in planes:
                 new_position = self.y_correction._measure_position(tw_orbit)
                 old_position = self.y_correction._measure_position(tw_orbit_prev)
-                stop_y = (new_position.std() < tol_position_std or
-                    new_position.std() > (1. - stop_iter_factor) * old_position.std())
+                stop_y = (_rms(new_position) < tol_position_rms or
+                    _rms(new_position) > (1. - stop_iter_factor) * _rms(old_position))
 
             if verbose:
                 str_2print = f'Iteration {i_iter}, '
                 if self.x_correction is not None and 'x' in planes:
                     new_position = self.x_correction._measure_position(tw_orbit)
                     old_position = self.x_correction._measure_position(tw_orbit_prev)
-                    str_2print += (f'x_rms: {old_position.std():.2e}'
-                        f' -> {new_position.std():.2e}, ')
+                    str_2print += (f'x_rms: {_rms(old_position):.2e}'
+                        f' -> {_rms(new_position):.2e}, ')
                 if self.y_correction is not None and 'y' in planes:
                     new_position = self.y_correction._measure_position(tw_orbit)
                     old_position = self.y_correction._measure_position(tw_orbit_prev)
-                    str_2print += (f'y_rms: {old_position.std():.2e}'
-                        f' -> {new_position.std():.2e}')
+                    str_2print += (f'y_rms: {_rms(old_position):.2e}'
+                        f' -> {_rms(new_position):.2e}')
                 _print(str_2print)
             if stop_x and stop_y:
                 break
@@ -747,7 +837,8 @@ class TrajectoryCorrection:
             Length of the portion added at each iteration.
         rcond_short : float or tuple of float
             Cutoff for small singular values used for the correction of the
-            newly added part.
+            newly added part. Currently has no effect, as this step is
+            disabled.
         rcond_long : float or tuple of float
             Cutoff for small singular values (relative to the largest singular
             value) used for the correction of the whole portion up to the end
@@ -766,6 +857,10 @@ class TrajectoryCorrection:
             correction = line.correct_trajectory(run=False)
             threader = correction.thread(ds_thread=500)
         '''
+
+        if rcond_short is not None:
+            warn('`rcond_short` has no effect: the correction of only the newly '
+                 'added part is currently disabled.')
 
         if self.start is not None or self.end is not None:
             raise NotImplementedError('Thread not implemented for line portions')
@@ -993,10 +1088,10 @@ def _thread(line, ds_thread, twiss_table=None, rcond_short = None, rcond_long = 
         #     y_meas_print = ocprint.y_correction._measure_position(tw_orbit_print)
         #     str_2print = f'Stop at s={s_corr_end}, '
         #     str_2print += 'local rms  = ['
-        #     str_2print += (f'x: {ocprint.x_correction._position_before.std():.2e}'
-        #         f' -> {x_meas_print.std():.2e}, ')
-        #     str_2print += (f'y: {ocprint.y_correction._position_before.std():.2e}'
-        #         f' -> {y_meas_print.std():.2e}]')
+        #     str_2print += (f'x: {_rms(ocprint.x_correction._position_before):.2e}'
+        #         f' -> {_rms(x_meas_print):.2e}, ')
+        #     str_2print += (f'y: {_rms(ocprint.y_correction._position_before):.2e}'
+        #         f' -> {_rms(y_meas_print):.2e}]')
         #     print(str_2print)
 
         # Correct from start of line to end of newly added portion
@@ -1021,10 +1116,10 @@ def _thread(line, ds_thread, twiss_table=None, rcond_short = None, rcond_long = 
             y_meas_print = ocprint.y_correction._measure_position(tw_orbit_print)
             str_2print = f'Stop at s={s_corr_end}, '
             str_2print += 'global rms = ['
-            str_2print += (f'x: {ocprint.x_correction._position_before_iter.std():.2e}'
-                f' -> {x_meas_print.std():.2e}, ')
-            str_2print += (f'y: {ocprint.y_correction._position_before_iter.std():.2e}'
-                f' -> {y_meas_print.std():.2e}]')
+            str_2print += (f'x: {_rms(ocprint.x_correction._position_before_iter):.2e}'
+                f' -> {_rms(x_meas_print):.2e}, ')
+            str_2print += (f'y: {_rms(ocprint.y_correction._position_before_iter):.2e}'
+                f' -> {_rms(y_meas_print):.2e}]')
             _print(str_2print)
 
         s_corr_end += ds_thread
