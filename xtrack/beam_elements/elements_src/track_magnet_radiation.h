@@ -249,8 +249,14 @@ void magnet_radiation(
     LocalParticle_add_to_py(part, -new_ay);
 
     if (radiation_flag == 1){
-        synrad_average_kick(part, B_perp_T, l_path,
-            dp_record_exit, dpx_record_exit, dpy_record_exit);
+        uint8_t const record_mean = record
+            && LocalParticle_check_track_flag(part, XS_FLAG_SR_RECORD_MEAN);
+        double const energy_loss = synrad_average_kick(part, B_perp_T, l_path,
+            dp_record_exit, dpx_record_exit, dpy_record_exit, record_mean);
+        if (record_mean){
+            synrad_record_mean_step(part, energy_loss,
+                SynchrotronRadiationRecordData_getp__index(record), record);
+        }
     }
     else if (radiation_flag == 2){
         RecordIndex record_index = NULL;

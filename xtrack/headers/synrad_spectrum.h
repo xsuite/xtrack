@@ -19,9 +19,18 @@
 #endif
 
 GPUFUN
-void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
-                         double* dp_record, double* dpx_record, double* dpy_record
+double synrad_average_kick(LocalParticle* part, double B_T, double lpath,
+                         double* dp_record, double* dpx_record, double* dpy_record,
+                         const uint8_t record_mean
                         ){
+    // Followers receive the reference kick rather than their local mean power.
+#ifdef XTRACK_SYNRAD_SCALE_SAME_AS_FIRST
+    const int replay = record_mean && part->ipart != 0;
+#else
+    const int replay = record_mean && part->ipart != 0
+        && LocalParticle_check_track_flag(part, XS_FLAG_SR_KICK_SAME_AS_FIRST);
+#endif
+    double const ptau_before = replay ? LocalParticle_get_ptau(part) : 0.;
     double const gamma0  = LocalParticle_get_gamma0(part);
     double const charge_ratio = LocalParticle_get_charge_ratio(part);
     double const mass_ratio = charge_ratio / LocalParticle_get_chi(part);
@@ -76,6 +85,21 @@ void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
       LocalParticle_add_to_py(part, *dpy_record);
     }
   }
+
+    if (!record_mean) return 0.;
+
+    // Replay followers have only the representable decrement available.
+    if (replay){
+        double const decrement = (ptau_before - LocalParticle_get_ptau(part))
+            * LocalParticle_get_p0c(part);
+        return decrement < 0. ? 0. : decrement;
+    }
+    // The legacy kick reduces p by beta0 * Delta_E_eV. Rationalize its
+    // energy decrement before rounding, so bucket balance follows the map.
+    const double p_before = LocalParticle_get_p0c(part) * (1. + delta);
+    const double dp = LocalParticle_get_beta0(part) * Delta_E_eV;
+    const double p_after = p_before - dp;
+    return dp * ((p_before + p_after) / (hypot(p_before, mass0) + hypot(p_after, mass0)));
 }
 
 GPUFUN
@@ -462,6 +486,27 @@ int64_t synrad_emit_total_energy_loss(LocalParticle *part, double B_T,
     }
 
     return nphot;
+}
+
+// Mean energy loss, recorded when twiss sets XS_FLAG_SR_RECORD_MEAN
+GPUFUN
+void synrad_record_mean_step(LocalParticle *part, double energy, RecordIndex record_index,
+                             SynchrotronRadiationRecordData record){
+    int64_t i_slot = RecordIndex_get_slot(record_index);
+    if (i_slot>=0){
+        // The legacy recoil's loss is in reference-mass units; record particle eV.
+        if (energy != 0.)
+            energy *= LocalParticle_get_charge_ratio(part) / LocalParticle_get_chi(part);
+        SynchrotronRadiationRecordData_set_photon_energy(record, i_slot, energy);
+        SynchrotronRadiationRecordData_set_at_element(record, i_slot,
+                                    LocalParticle_get_at_element(part));
+        SynchrotronRadiationRecordData_set_at_turn(record, i_slot,
+                                    LocalParticle_get_at_turn(part));
+        SynchrotronRadiationRecordData_set_particle_id(record, i_slot,
+                                    LocalParticle_get_particle_id(part));
+        SynchrotronRadiationRecordData_set_particle_delta(record, i_slot,
+                                    LocalParticle_get_delta(part));
+    }
 }
 
 GPUFUN

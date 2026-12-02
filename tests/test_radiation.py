@@ -13,6 +13,7 @@ from scipy.constants import epsilon_0, hbar
 import xobjects as xo
 import xpart as xp
 import xtrack as xt
+from xtrack.twiss import radiation as twiss_radiation
 from xobjects.test_helpers import for_all_test_contexts, fix_random_seed
 
 import pytest
@@ -216,6 +217,200 @@ def test_radiation_analysis_with_decelerating_cavity():
     xo.assert_allclose(
         twiss_one_decelerating.partition_numbers.sum(), 4, rtol=1e-4)
 
+
+
+@pytest.mark.parametrize('strength', [0., 1e-4])
+def test_weak_mean_radiation_record(strength):
+    length = .3
+    element = xt.Quadrupole(length=length, k1=strength, num_multipole_kicks=64)
+    transverse = dict(x=.001)
+    h_perp = strength * transverse['x']
+
+    line = xt.Line(elements=[element],
+                   particle_ref=xt.Particles('electron', p0c=20e9))
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    p = line.build_particles(delta=.001, **transverse)
+    q = p.copy()
+    line.track(q)
+    line.tracker.track_flags.XS_FLAG_SR_RECORD_MEAN = True
+    record = line.start_internal_logging_for_elements_of_type(type(element), capacity=1024)
+    line.track(p)
+    assert p.state[0] == 1
+    assert record._index.num_recorded > 0
+    losses = record.photon_energy[:record._index.num_recorded]
+    assert np.all(losses >= 0)
+    if strength == 0.:
+        assert np.all(losses == 0.)
+    else:
+        gamma0 = p.gamma0[0]
+        gamma = 1.001 * gamma0
+        r0 = qe / (4 * np.pi * epsilon_0 * p.mass0)
+        expected = (2. / 3. * r0 * p.mass0 * gamma**2
+                    * (p.p0c[0] / p.mass0)**2 * h_perp**2 * length)
+        # In these weak fields the changes in trajectory and the path-length
+        # correction are below 1e-5.
+        xo.assert_allclose(losses.sum(), expected, rtol=1e-4, atol=0.)
+        res = twiss_radiation._get_eneloss_and_damping_rates(
+            line.build_particles(delta=.001, **transverse),
+            .999 * np.eye(6), None, None, None, None, 1., line, 'full')
+        xo.assert_allclose(res['energy_loss'], expected, rtol=1e-4, atol=0.)
+    for key in ('x', 'px', 'y', 'py', 'zeta', 'delta', 'ptau', 'state'):
+        assert np.array_equal(getattr(p, key), getattr(q, key))
+
+
+@pytest.mark.parametrize('mode', ['kick', 'scale'])
+def test_mean_radiation_record_replay(mode):
+    line = xt.Line(elements=[xt.Multipole(length=.3, knl=[0., .03])],
+                   particle_ref=xt.Particles('electron', p0c=20e9))
+    if mode == 'scale':
+        line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = True
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = mode == 'kick'
+    line.tracker.track_flags.XS_FLAG_SR_RECORD_MEAN = True
+    record = line.start_internal_logging_for_elements_of_type(xt.Multipole, capacity=16)
+    p = line.build_particles(delta=[.001, .001], x=[.001, 0.])
+    ptau_before = p.ptau.copy()
+    line.track(p)
+    losses = record.photon_energy[:record._index.num_recorded]
+    ids = record.particle_id[:record._index.num_recorded]
+    assert np.all(p.state == 1)
+    assert record._index.num_recorded == 2
+    assert losses[ids == 0][0] > 0.
+    expected = max(0., (ptau_before[1] - p.ptau[1]) * p.p0c[1])
+    assert expected > 0.
+    xo.assert_allclose(losses[ids == 1], expected, atol=1.e-9, rtol=0.)
+
+
+def test_mean_radiation_record_uses_particle_energy():
+    element = xt.Multipole(length=.3, knl=[.01])
+    launch = dict(x=.003, px=.001)
+    line = xt.Line(elements=[element],
+                   particle_ref=xt.Particles('electron', p0c=45e9))
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    line.tracker.track_flags.XS_FLAG_SR_RECORD_MEAN = True
+    record = line.start_internal_logging_for_elements_of_type(type(element), capacity=1024)
+    for mass_ratio in (1., 2.):
+        p = xt.Particles('electron', p0c=45e9, chi=1.,
+                         charge_ratio=mass_ratio, delta=0., **launch)
+        q = p.copy()
+        record._index.num_recorded = 0
+        line.track(q)
+        assert q.state[0] == 1
+        loss = record.photon_energy[:record._index.num_recorded].sum()
+        xo.assert_allclose(loss, (p.energy - q.energy)[0], rtol=1e-7, atol=0.)
+        res = twiss_radiation._get_eneloss_and_damping_rates(
+            p, .999 * np.eye(6), None, None, None, None, 1., line, 'full')
+        xo.assert_allclose(res['energy_loss'], loss, rtol=1e-12, atol=0.)
+        assert record._index.num_recorded == 1
+        fraction = loss / (mass_ratio * p.p0c[0] * (1 + q.ptau[0]))
+        xo.assert_allclose(res['partition_numbers'], -2 * np.log(.999) / fraction,
+                           rtol=1e-12, atol=0.)
+
+
+@for_all_test_contexts
+def test_radiation_analysis_record_turn_uses_tracker_context(test_context, monkeypatch):
+    line = xt.Line(elements=[xt.Multipole(length=.3, knl=[.01])],
+                   particle_ref=xt.Particles('electron', p0c=45e9))
+    line.build_tracker(_context=test_context)
+    line.configure_radiation(model='mean')
+    p = xt.Particles('electron', p0c=45e9, _context=xo.ContextCpu())
+    track = line.track
+
+    def check_context(particles, *args, **kwargs):
+        assert particles._context is line._context
+        return track(particles, *args, **kwargs)
+
+    monkeypatch.setattr(line, 'track', check_context)
+    res = twiss_radiation._get_eneloss_and_damping_rates(
+        p, .999 * np.eye(6), None, None, None, None, 1., line, 'full')
+    assert res['energy_loss'] > 0.
+
+
+@pytest.mark.parametrize('form', ['thick slices', 'thin slices', 'RFMultipole'])
+def test_radiation_analysis_counts_only_the_radiated_energy(form):
+    """Only radiation enters U0: a decelerating Cavity, its slices and an RFMultipole
+    give the same U0 and partition numbers. A user's record stays attached and empty."""
+    result = {}
+    for case in ('Cavity', form):
+        line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+        if case == 'RFMultipole':
+            line.append('decelerating', xt.RFMultipole(
+                voltage=20e6, frequency=2852 * clight / line.get_length(), phase=1.5 * np.pi,
+                knl=[0.], ksl=[0.], pn=[0.], ps=[0.]))
+        else:
+            line.append('decelerating', xt.Cavity(length=1., voltage=20e6, harmonic=2852,
+                                                  phase=1.5 * np.pi))
+        if case.endswith('slices'):
+            line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+                xt.Teapot(4, mode=case.split()[0]), name='decelerating')])
+        line.build_tracker()
+        line.configure_radiation(model='mean')
+        record = line.start_internal_logging_for_elements_of_type(
+            xt.Multipole, capacity=1000)
+        tw = line.twiss(radiation_analysis=True)
+        multipole = next(ee for ee in line.element_dict.values()
+                         if isinstance(ee, xt.Multipole))
+        assert multipole.record is record
+        line.track(tw.particle_on_co.copy())
+        assert record._index.num_recorded == 0
+        result[case] = tw
+
+    assert result[form].energy_loss > 2e8
+    xo.assert_allclose(result[form].energy_loss, result['Cavity'].energy_loss,
+                       rtol=1e-6, atol=0)
+    xo.assert_allclose(result[form].partition_numbers.sum(), 4, rtol=1e-4, atol=0)
+    xo.assert_allclose(result[form].partition_numbers,
+                       result['Cavity'].partition_numbers, rtol=1e-5, atol=0)
+
+
+def test_radiation_analysis_counts_legacy_solenoid():
+    with pytest.warns(FutureWarning, match='Solenoid.*deprecated'):
+        solenoid = xt.Solenoid(length=2., ks=.1)
+    line = xt.Line(elements=[solenoid])
+    line.particle_ref = xt.Particles(p0c=45e9, mass0=xt.ELECTRON_MASS_EV)
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+
+    p = line.build_particles(x=.003, px=.001)
+    p_out = p.copy()
+    line.track(p_out)
+    energy_loss = (p.energy - p_out.energy)[0]
+    assert energy_loss > 0
+
+    res = twiss_radiation._get_eneloss_and_damping_rates(
+        p, .999 * np.eye(6), None, None, None, None, 1., line, 'full')
+    xo.assert_allclose(res['energy_loss'], energy_loss, atol=0, rtol=1e-8)
+
+
+def test_radiation_analysis_releases_its_record(monkeypatch):
+    """Repeated analyses do not grow the io buffer; an error restores logging and flags."""
+    line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    record = line.start_internal_logging_for_elements_of_type(xt.Multipole, capacity=1000)
+    multipole = next(ee for ee in line.element_dict.values() if isinstance(ee, xt.Multipole))
+    io_buffer = line.tracker.io_buffer
+    in_use = lambda: io_buffer.capacity - sum(ch.end - ch.start for ch in io_buffer.chunks)
+
+    line.twiss(radiation_analysis=True)
+    used = in_use()
+    for _ in range(3):
+        line.twiss(radiation_analysis=True)
+    assert in_use() == used
+
+    start_internal_logging = twiss_radiation.start_internal_logging
+    def start_then_fail(*args, **kwargs):
+        start_internal_logging(*args, **kwargs)
+        raise RuntimeError('record turn failed')
+    monkeypatch.setattr(twiss_radiation, 'start_internal_logging', start_then_fail)
+    with pytest.raises(RuntimeError, match='record turn failed'):
+        line.twiss(radiation_analysis=True)
+    assert multipole.record is record
+    assert not line.tracker.track_flags.XS_FLAG_SR_RECORD_MEAN
+    assert in_use() == used
 
 @for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 @pytest.mark.parametrize('thick', [False, True])
