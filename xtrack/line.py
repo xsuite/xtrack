@@ -3141,8 +3141,9 @@ class Line:
             Cutoff for small singular values (relative to the largest singular
             value). Singular values smaller than `rcond` are considered zero.
         monitor_alignment : dict or None
-            Optional monitor alignment information passed to the response
-            matrix computation.
+            Monitor alignment keyed by monitor name, e.g.
+            ``{'bpm.1': {'shift_x': 1e-4, 'rot_s_rad': 1e-3}}``. Names must
+            be elements of the line.
         corrector_limits_x : tuple of array-like or None
             Limits for the horizontal corrector strengths. If not None, it should be a tuple
             of two arrays (lower_limits, upper_limits) with the same length as
