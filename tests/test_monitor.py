@@ -522,6 +522,45 @@ def test_beam_position_monitor(test_context):
     assert_allclose(monitor.x_cen, expected_x_centroid, err_msg="Monitor x centroid does not match expected values")
     assert_allclose(monitor.y_cen, -expected_x_centroid, err_msg="Monitor y centroid does not match expected values")
 
+def test_multi_element_monitor_mapping_reuse(temp_context_default_func):
+    line = xt.Line(elements={
+        'start': xt.Marker(), 'kick': xt.Multipole(knl=[-1e-4]),
+        'd1': xt.Drift(length=1.), 'bpm1': xt.Marker(),
+        'd2': xt.Drift(length=2.), 'bpm2': xt.Marker()})
+    launch = xt.Particles(p0c=1e9)
+    names = ['bpm2', 'bpm1']
+    line.track(launch.copy(), multi_element_monitor_at=names)
+    first = line.record_multi_element_last_track
+    expected = first.get('x').copy()
+    np.testing.assert_allclose(expected[0, 0], [3e-4, 1e-4], rtol=1e-6)
+    cached = line.tracker._multi_element_monitor_mapping_cache
+
+    # The cache accepts an equivalent tuple, and does not share mutable names
+    # or recording data with an earlier monitor.
+    first.obs_names[0] = 'edited'
+    line.track(launch.copy(), multi_element_monitor_at=tuple(names))
+    second = line.record_multi_element_last_track
+    assert line.tracker._multi_element_monitor_mapping_cache is cached
+    assert second.obs_names.tolist() == names
+    np.testing.assert_array_equal(second.get('x'), expected)
+    second.data[:] = 0.
+    np.testing.assert_array_equal(first.get('x'), expected)
+
+    # In-place selection changes must miss the cache, preserving output order.
+    names.reverse()
+    line.track(launch.copy(), multi_element_monitor_at=names)
+    assert line.tracker._multi_element_monitor_mapping_cache is not cached
+    np.testing.assert_array_equal(line.record_multi_element_last_track.get('x'),
+                                  expected[:, :, ::-1])
+
+    # Cycling changes element indices and rebuilds the tracker.
+    line.cycle('bpm1')
+    line.track(launch.copy(), multi_element_monitor_at=names)
+    np.testing.assert_array_equal(line.record_multi_element_last_track.get('x'), 0.)
+    line.track(launch.copy(), multi_element_monitor_at='_all_')
+    assert line.record_multi_element_last_track.obs_names.tolist() == list(line.element_names)
+
+
 @pytest.mark.parametrize("with_progress_bar", [False, True])
 @pytest.mark.parametrize("iscollective", [False, True])
 def test_multi_element_monitor(with_progress_bar, iscollective):
