@@ -157,6 +157,7 @@ TPSA_SUPPORTED_ELEMENTS = [
     CrabCavity,
     RFMultipole,
     UniformSolenoid,
+    VariableSolenoid,
     BFieldExpansion,
     Translation,
     Rotation,
