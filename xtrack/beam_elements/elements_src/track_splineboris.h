@@ -26,6 +26,8 @@ void SplineBoris_single_particle(
     const double* const *bx,
     const int      multipole_order,
     const double   length,
+    const double   track_length,
+    const double   s_start,
     const int      n_steps,
     const double   shift_x,
     const double   shift_y,
@@ -85,16 +87,17 @@ void SplineBoris_single_particle(
     const double q_coulomb = q0 * qe;  // [C]
 
     // ----------------------------------------------------------------------
-    //  Set up longitudinal stepping in local s \in [0, length]
+    //  Set up longitudinal stepping in local s \in [s_start, s_start + track_length]
+    //  of the field map defined on [0, length]
     // ----------------------------------------------------------------------
     const double L    = length;
     const int8_t backtrack = LocalParticle_check_track_flag(part, XS_FLAG_BACKTRACK);
-    const double ds   = (backtrack ? -L : L) / (double) n_steps;
+    const double ds   = (backtrack ? -track_length : track_length) / (double) n_steps;
     const double half_ds = 0.5 * ds;
-    
-    // Local s coordinate for stepping through the element.
-    // Backtracking traverses the same field map from L to 0.
-    double s_local = backtrack ? L : 0.0;
+
+    // Local s coordinate for stepping through the field map.
+    // Backtracking traverses the same interval from its end to its start.
+    double s_local = backtrack ? s_start + track_length : s_start;
 
     #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
     // Variables for radiation tracking (if needed)
@@ -339,8 +342,8 @@ void SplineBoris_single_particle(
     LocalParticle_set_x(part, x);
     LocalParticle_set_y(part, y);
 
-    // s: Add signed element length to particle's s coordinate (like Drift element)
-    LocalParticle_add_to_s(part, backtrack ? -L : L);
+    // s: Add signed interval length to particle's s coordinate (like Drift element)
+    LocalParticle_add_to_s(part, backtrack ? -track_length : track_length);
 
     // Convert physical momenta back to dimensionless px, py (relative to p0)
     LocalParticle_set_px(part, px / P0);
