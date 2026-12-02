@@ -72,8 +72,9 @@ def install_sync_time_at_collective_elements(
         at_element_names=()):
     """Install time-window boundaries at the ends of the line and at elements.
 
-    Synchronize before collective elements, RF cavities and any specified
-    ``at_element_names``. The common clock is ``Particles.time_s``; ``num_turns``
+    Synchronize before collective elements, RF cavities (including their thin
+    and thick RF-bearing slices), and any specified ``at_element_names``.
+    The common clock is ``Particles.time_s``; ``num_turns``
     counts frames, while each particle's ``at_turn`` counts revolutions.
     Enable ``line.enable_time_dependent_vars`` to drive ramp/RF expressions
     with this clock.
@@ -98,7 +99,9 @@ def install_sync_time_at_collective_elements(
 
     ltab = line.get_table()
     selected = ltab.iscollective | np.isin(ltab.name, list(at_element_names))
-    selected |= np.isin(ltab.element_type, ['Cavity', 'CrabCavity'])
+    selected |= np.isin(ltab.element_type, ['Cavity', 'CrabCavity',
+                                          'ThickSliceCavity', 'ThinSliceCavity',
+                                          'ThickSliceCrabCavity', 'ThinSliceCrabCavity'])
     tab_collective = ltab.rows[selected]
 
     env = line.env
