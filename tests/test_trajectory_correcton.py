@@ -13,6 +13,52 @@ from xobjects.test_helpers import for_all_test_contexts
 test_data_folder = pathlib.Path(
     __file__).parent.joinpath('../test_data').absolute()
 
+
+def _ring_with_eight_monitors():
+
+    env = xt.Environment()
+    env.particle_ref = xt.Particles(p0c=450e9, mass0=xt.PROTON_MASS_EV, q0=1)
+    env.vars.default_to_zero = True
+
+    env.new('mq', 'Quadrupole', length=0.8)
+    env.new('bpm', 'Marker')
+    env.new('corrector', 'Multipole', knl=[0])
+
+    line = env.new_line(components=[
+
+        env.new('line.start', 'Marker'),
+        env.new('line.end', 'Marker', at=12.),
+
+        env.new('mq1', 'mq', k1=0.2, at=3.),
+        env.new('mq2', 'mq', k1=-0.2, at=5.),
+        env.new('mq3', 'mq', k1=0.2, at=7.),
+        env.new('mq4', 'mq', k1=-0.2, at=9.),
+
+        env.new('bpm.s.1', 'bpm', at=0.1),
+        env.new('bpm.s.2', 'bpm', at=0.5),
+        env.new('bpm.q.1', 'bpm', at='mq1@start'),
+        env.new('bpm.q.2', 'bpm', at='mq2@start'),
+        env.new('bpm.q.3', 'bpm', at='mq3@start'),
+        env.new('bpm.q.4', 'bpm', at='mq4@start'),
+        env.new('bpm.e.1', 'bpm', at=11.5),
+        env.new('bpm.e.2', 'bpm', at=11.9),
+
+        env.new('corr1', 'corrector', at=1., knl=['k0l_corr1'], ksl=['k0sl_corr1']),
+        env.new('corr2', 'corrector', at=2., knl=['k0l_corr2'], ksl=['k0sl_corr2']),
+        env.new('corr3', 'corrector', at=10., knl=['k0l_corr3'], ksl=['k0sl_corr3']),
+        env.new('corr4', 'corrector', at=11., knl=['k0l_corr4'], ksl=['k0sl_corr4']),
+    ])
+
+    line.steering_monitors_x = ['bpm.s.1', 'bpm.s.2',
+                                'bpm.q.1', 'bpm.q.2', 'bpm.q.3', 'bpm.q.4',
+                                'bpm.e.1', 'bpm.e.2']
+    line.steering_correctors_x = ['corr1', 'corr2', 'corr3', 'corr4']
+    line.steering_monitors_y = line.steering_monitors_x
+    line.steering_correctors_y = line.steering_correctors_x
+
+    return env, line
+
+
 @for_all_test_contexts
 def test_orbit_correction_basics(test_context):
 
@@ -743,3 +789,185 @@ def test_orbit_correction_with_delta_zero():
 
     assert np.abs(kicks_x).max() < 2.5e-6
     assert np.abs(kicks_y).max() < 1e-15
+
+
+def test_monitor_alignment_rejects_unknown_monitors():
+
+    _, line = _ring_with_eight_monitors()
+    tw0 = line.twiss4d()
+
+    # A name that is not in the line (e.g. a typo) is an error
+    with pytest.raises(ValueError, match='bpm.x'):
+        line.correct_trajectory(twiss_table=tw0, run=False,
+                                monitor_alignment={'bpm.x': {'shift_x': 1e-3}})
+
+    # An element of the line not used by this correction is accepted
+    correction = line.correct_trajectory(twiss_table=tw0, run=False,
+                                         monitor_names_x=['bpm.s.1'],
+                                         monitor_names_y=['bpm.s.1'],
+                                         monitor_alignment={'bpm.s.2': {'shift_x': 1e-3}})
+    assert correction.x_correction.shift_x_monitors.tolist() == [0.]
+
+
+def test_orbit_correction_stops_on_rms_including_common_offset():
+
+    env = xt.Environment()
+    env.particle_ref = xt.Particles(p0c=450e9, mass0=xt.PROTON_MASS_EV, q0=1)
+    env.vars.default_to_zero = True
+
+    line = env.new_line(components=[
+        env.new('corr1', 'Multipole', knl=['k0l_corr1'], ksl=['k0sl_corr1'], at=1.),
+        env.new('bpm.1', 'Marker', at=2.),
+        env.new('mq1', 'Quadrupole', length=0.8, k1=0.2, at=3.),
+        env.new('corr2', 'Multipole', knl=['k0l_corr2'], ksl=['k0sl_corr2'], at=7.),
+        env.new('bpm.2', 'Marker', at=8.),
+        env.new('mq2', 'Quadrupole', length=0.8, k1=-0.2, at=9.),
+        env.new('line.end', 'Marker', at=12.),
+    ])
+    line.steering_monitors_x = ['bpm.1', 'bpm.2']
+    line.steering_monitors_y = ['bpm.1', 'bpm.2']
+    line.steering_correctors_x = ['corr1', 'corr2']
+    line.steering_correctors_y = ['corr1', 'corr2']
+    tw0 = line.twiss4d()
+    env.set(['mq1', 'mq2'], shift_x=1e-3, shift_y=2e-3)
+
+    # Equal quadrupole shifts give the same offset at both monitors: zero
+    # standard deviation, but a large rms to correct
+    correction = line.correct_trajectory(twiss_table=tw0)
+
+    x_position = correction.x_correction._measure_position()
+    y_position = correction.y_correction._measure_position()
+    xo.assert_allclose(x_position, 0, rtol=0, atol=1e-10)
+    xo.assert_allclose(y_position, 0, rtol=0, atol=1e-10)
+
+    with pytest.warns(FutureWarning, match='use `tol_position_rms`'):
+        correction.correct(tol_position_std=1e-10)
+
+
+@for_all_test_contexts
+def test_orbit_correction_from_readings(test_context, monkeypatch):
+
+    env, line = _ring_with_eight_monitors()
+    line.build_tracker(_context=test_context)
+    monitors = line.steering_monitors_x
+
+    tw0 = line.twiss4d()
+    env.set(['mq1', 'mq2', 'mq3', 'mq4'], shift_x=1e-3, shift_y=2e-3)
+
+    # One correction step computed with Twiss
+    correction = line.correct_trajectory(twiss_table=tw0, run=False)
+    correction.correct(n_iter=1)
+    x_kicks = correction.x_correction.get_kick_values()
+    y_kicks = correction.y_correction.get_kick_values()
+    readings = {nn: {'x': xx, 'y': yy} for nn, xx, yy in zip(monitors,
+        correction.x_correction._position_before,
+        correction.y_correction._position_before)}
+    correction.clear_correction_knobs()
+
+    # The same positions given as readings give the same step, without Twiss
+    def twiss_forbidden(*args, **kwargs):
+        raise AssertionError('Correction from readings must not compute Twiss')
+    with monkeypatch.context() as mp:
+        mp.setattr(xt.Line, 'twiss', twiss_forbidden)
+        mp.setattr(xt.Line, 'twiss4d', twiss_forbidden)
+        correction.correct(readings=readings)
+
+    xo.assert_allclose(correction.x_correction.get_kick_values(), x_kicks,
+                       rtol=1e-10, atol=0)
+    xo.assert_allclose(correction.y_correction.get_kick_values(), y_kicks,
+                       rtol=1e-10, atol=0)
+
+    with pytest.raises(ValueError):  # out of date after one step
+        correction.correct(readings=readings, n_iter=3)
+    with pytest.raises(ValueError):  # readings include the momentum offset
+        correction.correct(readings=readings, delta0=1e-4)
+    with pytest.raises(ValueError, match='bpm.e.2'):  # a reading per monitor and plane
+        correction.correct(readings={**readings, 'bpm.e.2': {'x': 0.}})
+
+    # Iterating on closed-orbit readings from tracking, averaged over turns,
+    # converges to the correction computed with Twiss
+    correction.clear_correction_knobs()
+    correction.correct()
+    x_kicks = correction.x_correction.get_kick_values()
+    y_kicks = correction.y_correction.get_kick_values()
+    correction.clear_correction_knobs()
+
+    i_bpms = [line.element_names.index(nn) for nn in monitors]
+    for i_step in range(3):
+        particles = line.build_particles(x=0, y=0)
+        x_sum, y_sum = 0, 0
+        for i_turn in range(200):
+            line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+            record = line.record_last_track
+            x_sum = x_sum + test_context.nparray_from_context_array(record.x)[0, i_bpms]
+            y_sum = y_sum + test_context.nparray_from_context_array(record.y)[0, i_bpms]
+        correction.correct(readings=xt.Table(
+            {'name': np.array(monitors), 'x': x_sum / 200, 'y': y_sum / 200}))
+
+    # Turn averaging leaves a small betatron residual in the readings
+    xo.assert_allclose(correction.x_correction.get_kick_values(), x_kicks,
+                       rtol=0, atol=1e-7)
+    xo.assert_allclose(correction.y_correction.get_kick_values(), y_kicks,
+                       rtol=0, atol=1e-7)
+
+
+def test_orbit_correction_and_threading_to_target_trajectory():
+
+    env, line = _ring_with_eight_monitors()
+
+    tw0 = line.twiss4d()
+    env.set(['mq1', 'mq2', 'mq3', 'mq4'], shift_x=1e-3, shift_y=2e-3)
+
+    # Reading +1 mm at a monitor is the same as declaring that monitor shifted
+    # by +1 mm and reading zero: both centre the beam in the quadrupoles.
+    quad_bpms = ['bpm.q.1', 'bpm.q.2', 'bpm.q.3', 'bpm.q.4']
+    shifted = line.correct_trajectory(twiss_table=tw0, monitor_alignment={
+        nn: {'shift_x': 1e-3, 'shift_y': 2e-3} for nn in quad_bpms})
+    x_kicks = shifted.x_correction.get_kick_values()
+    y_kicks = shifted.y_correction.get_kick_values()
+    shifted.clear_correction_knobs()
+
+    target = {nn: {'x': 1e-3, 'y': 2e-3} for nn in quad_bpms}
+    correction = line.correct_trajectory(twiss_table=tw0, target_trajectory=target)
+
+    xo.assert_allclose(correction.x_correction.get_kick_values(), x_kicks,
+                       rtol=0, atol=1e-12)
+    xo.assert_allclose(correction.y_correction.get_kick_values(), y_kicks,
+                       rtol=0, atol=1e-12)
+    tw = line.twiss4d()
+    xo.assert_allclose(tw.rows[quad_bpms].x, 1e-3, rtol=0, atol=1e-9)
+    xo.assert_allclose(tw.rows[quad_bpms].y, 2e-3, rtol=0, atol=1e-9)
+
+    # Threading also steers to the target trajectory
+    correction.clear_correction_knobs()
+    shifted.thread(ds_thread=10)
+    tw_shifted = line.twiss4d()
+    shifted.clear_correction_knobs()
+
+    correction.thread(ds_thread=10)
+    tw_target = line.twiss4d()
+
+    xo.assert_allclose(tw_target.x, tw_shifted.x, rtol=0, atol=1e-12)
+    xo.assert_allclose(tw_target.y, tw_shifted.y, rtol=0, atol=1e-12)
+
+    # The same target as a table, set later, steers readings in the same way
+    correction.clear_correction_knobs()
+    correction.correct(n_iter=1)
+    x_kicks = correction.x_correction.get_kick_values()
+    y_kicks = correction.y_correction.get_kick_values()
+    correction.clear_correction_knobs()
+
+    later = line.correct_trajectory(twiss_table=tw0, run=False)
+    later.set_target_trajectory(xt.Table({'name': np.array(quad_bpms),
+                                          'x': np.full(4, 1e-3),
+                                          'y': np.full(4, 2e-3)}))
+    later.correct(readings=line.twiss4d())
+
+    # Readings from a separate Twiss: the closed-orbit searches agree to ~1e-8
+    xo.assert_allclose(later.x_correction.get_kick_values(), x_kicks,
+                       rtol=1e-6, atol=1e-12)
+    xo.assert_allclose(later.y_correction.get_kick_values(), y_kicks,
+                       rtol=1e-6, atol=1e-12)
+
+    with pytest.raises(ValueError, match='bpm.x'):
+        later.set_target_trajectory({'bpm.x': {'x': 1e-4}})
