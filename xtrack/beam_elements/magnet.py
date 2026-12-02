@@ -15,7 +15,7 @@ from ._common import (
     _BendCommon,
     _HasKnlKsl,
 )
-from ._edge import BEND_EDGE_MODELS, BEND_EDGE_PARAMS, EDGE_ACTIVE, edge_xofields
+from ._edge import BEND_EDGE_MODELS, edge_xofields
 
 
 class Magnet(_BendCommon, BeamElement):
@@ -108,7 +108,6 @@ class Magnet(_BendCommon, BeamElement):
         in the middle for straight magnets, or ~2 kicks/mrad otherwise.
     edge_entry_active : bool, optional
         Whether to include the edge effect at entry. Enabled by default.
-        See :ref:`edge_label` for all edge parameters.
     edge_exit_active : bool, optional
         Whether to include the edge effect at exit. Enabled by default.
     edge_entry_model : str, optional
@@ -178,7 +177,7 @@ class Magnet(_BendCommon, BeamElement):
         'angle': xo.Float64,
         'h': xo.Float64,
         'k0_from_h': xo.Field(xo.UInt64, default=1),
-        **edge_xofields(EDGE_ACTIVE | BEND_EDGE_MODELS['linear'], BEND_EDGE_PARAMS),
+        **edge_xofields(model='linear', body='bend', active=True),
         'model': xo.Int64,
         'integrator': xo.Int64,
         'radiation_flag': xo.Int64,

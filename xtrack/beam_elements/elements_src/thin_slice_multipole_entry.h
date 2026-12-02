@@ -13,11 +13,11 @@
 #include "xtrack/headers/factorial.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by ThinSliceMultipoleEntry_prepare_plan, track_local_particle_with_transformations.h)
+// added by ThinSliceMultipoleEntry_prepare_plan, track_magnet_element.h)
 GPUFUN
 void ThinSliceMultipoleEntry_prepare_magnet(
         ThinSliceMultipoleEntryData el,
@@ -30,7 +30,6 @@ void ThinSliceMultipoleEntry_prepare_magnet(
     // The faces (none on a thin multipole), one line each for the slice generator
     if (ThinSliceMultipoleEntryData_get__parent_isthick(el)) EDGE_LOAD_STRAIGHT(entry_face, ThinSliceMultipoleEntryData_get__parent_, el, entry);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

@@ -10,10 +10,10 @@
 #include "xtrack/headers/factorial.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by Octupole_prepare_plan, track_local_particle_with_transformations.h)
+// added by Octupole_prepare_plan, track_magnet_element.h)
 GPUFUN
 void Octupole_prepare_magnet(
         OctupoleData el,
@@ -26,7 +26,6 @@ void Octupole_prepare_magnet(
     MagnetFace exit_face = MagnetFace_empty(1);
     EDGE_LOAD_STRAIGHT(exit_face, OctupoleData_get_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);
@@ -43,11 +42,15 @@ void Octupole_prepare_magnet(
     magnet.model                    = magnet_or_default(OctupoleData_get_model(el), OCTUPOLE_DEFAULT_MODEL);
     magnet.integrator               = magnet_or_default(OctupoleData_get_integrator(el), OCTUPOLE_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = OctupoleData_get_radiation_flag(el);
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        OctupoleData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = OctupoleData_get_delta_taper(el);
     magnet.k3                       = OctupoleData_get_k3(el);
     magnet.k3s                      = OctupoleData_get_k3s(el);
     // Kept at default (MagnetSettings_init_default):
-    //     weight, radiation_record, h, hxl, k0, k1, k2,
+    //     weight, h, hxl, k0, k1, k2,
     //     k0s, k1s, k2s, ks, dks_ds, x0_solenoid, y0_solenoid, rbend_model,
     //     rbend_compensate_sagitta, rbend_shift, rbend_angle_diff,
     //     length_straight, body_active

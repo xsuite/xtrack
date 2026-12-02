@@ -7,6 +7,7 @@
 #define XTRACK_MAGNET_EDGE_H
 
 #include "xtrack/headers/track.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_edge.h"
 
 GPUFUN
@@ -66,8 +67,7 @@ void MagnetEdge_track_local_particle(MagnetEdgeData el, LocalParticle* part0)
     MagnetField_prepare(&field);
     MagnetFace_prepare(&face, &field, backtrack);
 
-    START_PER_PARTICLE_BLOCK(part0, part)
-        ;
+    START_PER_PARTICLE_BLOCK(part0, part);
         MagnetFace_track_single_particle(part, &face);
     END_PER_PARTICLE_BLOCK;
 }

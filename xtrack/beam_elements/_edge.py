@@ -86,12 +86,32 @@ def edge_bits_to_model(models, bits):
     return bits
 
 
-def edge_xofields(default_flags, params=()):
-    """Flat xofields of the edges of both faces.
+def edge_xofields(*, model, body, active):
+    """Build the xofields for the entry and exit edges of a magnet.
 
-    The edge model and the active switch of a face are stored in one mask,
-    ``_edge_<face>_flags``; the parameters in ``edge_<face>_<param>``.
+    Parameters
+    ----------
+    model : str
+        Default edge model for both faces. Straight bodies support ``"full"``
+        and ``"suppressed"``; bends also support ``"linear"`` and ``"dipole-only"``.
+    body : {"straight", "bend"}
+        Body type, selecting the available edge models and parameters. Both
+        types include fringe integrals; bends also include face angles.
+    active : bool
+        Whether both edges are active by default.
+
+    Returns
+    -------
+    dict
+        Field definitions to merge into an element's ``_xofields``. Each face
+        has an ``_edge_<face>_flags`` mask storing its model and active switch,
+        and ``edge_<face>_<param>`` fields storing its parameters.
     """
+    models, params = {
+        'straight': (STRAIGHT_EDGE_MODELS, STRAIGHT_EDGE_PARAMS),
+        'bend': (BEND_EDGE_MODELS, BEND_EDGE_PARAMS),
+    }[body]
+    default_flags = models[model] | (EDGE_ACTIVE if active else 0)
     out = {}
     for face in FACES:
         out[f'_edge_{face}_flags'] = xo.Field(xo.Int64, default=default_flags)
@@ -104,25 +124,23 @@ def edge_xofields(default_flags, params=()):
 class _HasEdges:
     """Mixin for elements with an edge at each face.
 
-    ``_edge_models`` maps the model names of the element to mask bits; None
-    if the element only has ``edge_*_active``. The default mask is the one of
-    the ``_edge_<face>_flags`` xofields.
-
-    Each face has its own settings.
-
-    Wanted, not implemented: an exit setting given as None would follow the
-    entry one (live) until set again. It was removed as too large a change
-    for now; see the notes at EDGE_ACTIVE in edge_flags.h.
+    Properties
+    ----------
+    _edge_models
+        Maps the available edge model names of the element to mask bits. Can be None if not
+        provided by the element (i.e. if only ``_edge_<face>_active`` is defined).
+    _edge_<face>_flags
+        Flags of the ``<face>`` (``entry`` or ``exit``) face. See ``FLAGS`` for more details.
+        Defaults to the settings implied by the ``edge_<face>_active`` and ``edge_<face>_model``
+        attributes, depending on the element.
+    _edge_<face>_active
+        Whether the edge on the ``<face>`` side is enabled.
     """
-
-    _edge_models = None
-
-    @classmethod
-    def get_available_edge_models(cls):
-        """List of the edge models of this element."""
-        if cls._edge_models is None:
-            return []
-        return list(cls._edge_models)
+    _edge_models: dict[str, int] | None
+    _edge_entry_flags: int
+    _edge_exit_flags: int
+    _edge_entry_active: bool
+    _edge_exit_active: bool
 
     @classmethod
     def _edge_model_to_bits(cls, model):

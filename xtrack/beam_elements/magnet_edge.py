@@ -34,8 +34,9 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
     Parameters
     ----------
     model : str
-        "linear", "full", "dipole-only" or "suppressed". See
-        :ref:`edge_label`.
+        "linear" applies the linear dipole edge; "full" includes all fringe
+        maps; "dipole-only" is "full" without the hard-edge multipole fringe;
+        "suppressed" applies no edge effect.
     is_exit : bool
         If False, the edge is the entrance edge. If True, the edge is an exit edge.
     kn : list of floats

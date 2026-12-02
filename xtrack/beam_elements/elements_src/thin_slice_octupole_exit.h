@@ -13,10 +13,10 @@
 #include "xtrack/headers/factorial.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by ThinSliceOctupoleExit_prepare_plan, track_local_particle_with_transformations.h)
+// added by ThinSliceOctupoleExit_prepare_plan, track_magnet_element.h)
 GPUFUN
 void ThinSliceOctupoleExit_prepare_magnet(
         ThinSliceOctupoleExitData el,
@@ -28,7 +28,6 @@ void ThinSliceOctupoleExit_prepare_magnet(
     MagnetFace exit_face = MagnetFace_empty(1);
     EDGE_LOAD_STRAIGHT(exit_face, ThinSliceOctupoleExitData_get__parent_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

@@ -10,10 +10,10 @@
 #include "xtrack/headers/factorial.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by RBend_prepare_plan, track_local_particle_with_transformations.h)
+// added by RBend_prepare_plan, track_magnet_element.h)
 GPUFUN
 void RBend_prepare_magnet(
         RBendData el,
@@ -26,7 +26,6 @@ void RBend_prepare_magnet(
     MagnetFace exit_face = MagnetFace_empty(1);
     EDGE_LOAD_BEND(exit_face, RBendData_get_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);
@@ -43,6 +42,10 @@ void RBend_prepare_magnet(
     magnet.model                    = magnet_or_default(RBendData_get_model(el), RBEND_DEFAULT_MODEL);
     magnet.integrator               = magnet_or_default(RBendData_get_integrator(el), RBEND_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = RBendData_get_radiation_flag(el);
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        RBendData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = RBendData_get_delta_taper(el);
     magnet.h                        = RBendData_get_h(el);
     magnet.k0                       = RBendData_get_k0(el);
@@ -54,7 +57,7 @@ void RBend_prepare_magnet(
     magnet.rbend_angle_diff         = RBendData_get_rbend_angle_diff(el);
     magnet.length_straight          = RBendData_get_length_straight(el);
     // Kept at default (MagnetSettings_init_default):
-    //     weight, radiation_record, hxl, k3, k0s, k1s,
+    //     weight, hxl, k3, k0s, k1s,
     //     k2s, k3s, ks, dks_ds, x0_solenoid, y0_solenoid, body_active
     // clang-format on
     MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);

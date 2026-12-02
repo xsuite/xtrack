@@ -119,6 +119,7 @@ from .slice_elements_thick import (
     ThickSliceQuadrupole,
     ThickSliceRBend,
     ThickSliceSextupole,
+    ThickSliceSplineBoris,
     ThickSliceUniformSolenoid,
 )
 from .slice_elements_thin import (

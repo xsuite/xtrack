@@ -13,9 +13,9 @@ void bfieldexpansion_update_evaluation_bounds(BFieldExpansionData el) {
     GPUGLMEM const double *c = BFieldExpansionData_getp1__c(el, 0);
     // The (i, offset m) of the nonzero polynomials c[i,m](s), in increasing
     // i and then m: the evaluators visit only these
-    GPUGLMEM int64_t* nz_i = BFieldExpansionData_getp1__nz_i(el, 0);
-    GPUGLMEM int64_t* nz_m = BFieldExpansionData_getp1__nz_m(el, 0);
-    int64_t n_nz = 0;
+    GPUGLMEM int64_t* nonzero_i_indices = BFieldExpansionData_getp1__nonzero_i_indices(el, 0);
+    GPUGLMEM int64_t* nonzero_m_indices = BFieldExpansionData_getp1__nonzero_m_indices(el, 0);
+    int64_t num_nonzero_terms = 0;
     int last_i = -1, first_m = nm, last_m = -1, last_k = 0;
     for (int i = 0; i < ncoef; ++i) {
         for (int m = 0; m < nm; ++m) {
@@ -30,13 +30,13 @@ void bfieldexpansion_update_evaluation_bounds(BFieldExpansionData el) {
                 }
             }
             if (nonzero) {
-                nz_i[n_nz] = i;
-                nz_m[n_nz] = m;
-                n_nz++;
+                nonzero_i_indices[num_nonzero_terms] = i;
+                nonzero_m_indices[num_nonzero_terms] = m;
+                num_nonzero_terms++;
             }
         }
     }
-    BFieldExpansionData_set__n_nz(el, n_nz);
+    BFieldExpansionData_set__num_nonzero_terms(el, num_nonzero_terms);
     // Vector potentials can require one more y power than the scalar potential.
     const int requested = BFieldExpansionData_get_num_phi(el);
     int num_phi = last_i < 0 ? -1 : last_i + 1;

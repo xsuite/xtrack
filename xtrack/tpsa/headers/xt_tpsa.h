@@ -50,6 +50,10 @@ namespace xt_tpsa {
     struct tpsa : public mad::tpsa {
         inline static thread_local tpsa_t* default_proto = nullptr;
 
+        // Default to zero using the active tracking descriptor, as for scalar promotion.
+        // Allow structs with TPSA fields to use = {0}: omitted fields are default-constructed.
+        tpsa() : tpsa(0.) {}
+
         // Promote scalar constants using the active descriptor at first order only.
         tpsa(double value)
             : mad::tpsa(mad::tpsa_ref(default_proto)) {

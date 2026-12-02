@@ -10,11 +10,11 @@
 #include "xtrack/headers/factorial.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by Multipole_prepare_plan, track_local_particle_with_transformations.h)
+// added by Multipole_prepare_plan, track_magnet_element.h)
 GPUFUN
 void Multipole_prepare_magnet(
         MultipoleData el,
@@ -28,7 +28,6 @@ void Multipole_prepare_magnet(
     if (MultipoleData_get_isthick(el)) EDGE_LOAD_STRAIGHT(entry_face, MultipoleData_get_, el, entry);
     if (MultipoleData_get_isthick(el)) EDGE_LOAD_STRAIGHT(exit_face, MultipoleData_get_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);
@@ -47,9 +46,7 @@ void Multipole_prepare_magnet(
                                       : MODEL_KICK_ONLY;
     magnet.integrator               = magnet_or_default(MultipoleData_get_integrator(el), MULTIPOLE_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = MultipoleData_get_radiation_flag(el);
-    #ifdef XTRACK_TPSA_TRACK
-    magnet.radiation_record         = NULL;
-    #else
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     magnet.radiation_record         = (SynchrotronRadiationRecordData) MultipoleData_getp_internal_record(el, part0);
     #endif
     magnet.delta_taper              = MultipoleData_get_delta_taper(el);

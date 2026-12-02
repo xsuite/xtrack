@@ -12,10 +12,10 @@
 #include "xtrack/headers/track.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by ThinSliceUniformSolenoidEntry_prepare_plan, track_local_particle_with_transformations.h)
+// added by ThinSliceUniformSolenoidEntry_prepare_plan, track_magnet_element.h)
 GPUFUN
 void ThinSliceUniformSolenoidEntry_prepare_magnet(
         ThinSliceUniformSolenoidEntryData el,
@@ -28,7 +28,6 @@ void ThinSliceUniformSolenoidEntry_prepare_magnet(
     EDGE_LOAD_STRAIGHT(entry_face, ThinSliceUniformSolenoidEntryData_get__parent_, el, entry);
     MagnetFace exit_face = MagnetFace_empty(1);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

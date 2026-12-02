@@ -20,9 +20,9 @@ void BFieldExpansionData_init_expansion(BFieldExpansionData el, Expansion *f) {
     f->h        = BFieldExpansionData_get_h(el);
     f->straight = BFieldExpansionData_get_straight(el);
     f->c        = BFieldExpansionData_getp1__c(el, 0);
-    f->n_nz = BFieldExpansionData_get__n_nz(el);
-    f->nz_i = BFieldExpansionData_getp1__nz_i(el, 0);
-    f->nz_m = BFieldExpansionData_getp1__nz_m(el, 0);
+    f->num_nonzero_terms = BFieldExpansionData_get__num_nonzero_terms(el);
+    f->nonzero_i_indices = BFieldExpansionData_getp1__nonzero_i_indices(el, 0);
+    f->nonzero_m_indices = BFieldExpansionData_getp1__nonzero_m_indices(el, 0);
 }
 
 GPUFUN

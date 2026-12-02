@@ -14,11 +14,13 @@ typedef struct {
     double h;
     double straight;
     GPUGLMEM const double *c;  /* c[i,m,k], polynomial coeff of s^k in q^m term */
-    /* The nonzero c[i,m]: (nz_i[n], offset m nz_m[n]), n < n_nz, in
-     * increasing i and then m */
-    int64_t n_nz;
-    GPUGLMEM const int64_t* nz_i;
-    GPUGLMEM const int64_t* nz_m;
+    /* Nonzero polynomials c[i,m](s), sorted by i and then m.
+     * nonzero_i_indices stores i; nonzero_m_indices stores m + moff, where m
+     * is the power of x (straight) or q = 1+h*x (curved).
+     * Only the first num_nonzero_terms entries are used. */
+    int64_t num_nonzero_terms;
+    GPUGLMEM const int64_t* nonzero_i_indices;
+    GPUGLMEM const int64_t* nonzero_m_indices;
 } Expansion;
 
 /* Field and potentials at a point: TPSA in TPSA tracking, since they depend
@@ -29,20 +31,11 @@ typedef struct FieldValue_s {
     xt_float_or_tpsa Ax, Ay, As;
     xt_float_or_tpsa dAx_dx, dAx_dy, dAx_ds;
     xt_float_or_tpsa dAs_dx, dAs_dy, dAs_ds;
-#ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor
-    FieldValue_s()
-        : phi(0.), Bx(0.), By(0.), Bs(0.), Ax(0.), Ay(0.), As(0.), dAx_dx(0.), dAx_dy(0.),
-          dAx_ds(0.), dAs_dx(0.), dAs_dy(0.), dAs_ds(0.) {}
-#endif
 } FieldValue;
 
 typedef struct HamiltonianFlow_s {
     xt_float_or_tpsa rhs[6]; /* canonical flow dz/ds */
     FieldValue pot;
-#ifdef XTRACK_TPSA_TRACK
-    HamiltonianFlow_s() : rhs{0., 0., 0., 0., 0., 0.} {}
-#endif
 } HamiltonianFlow;
 
 GPUFUN

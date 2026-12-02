@@ -15,8 +15,6 @@ from ..general import DEPRECATION_INFO_PREP_1_0
 from ..internal_record import RecordIndex
 from ._edge import (
     BEND_EDGE_MODELS,
-    BEND_EDGE_PARAMS,
-    EDGE_ACTIVE,
     _HasEdges,
     edge_xofields,
 )
@@ -127,8 +125,7 @@ _for_docstring_edge_straight = (
         """
     edge_entry_active : bool
         Fringe field at the entrance edge is active if True. Default is False.
-        The fringe maps applied are those of ``edge_entry_model``. See
-        :ref:`edge_label`.
+        The fringe maps applied are those of ``edge_entry_model``.
     edge_exit_active : bool
         Fringe field at the exit edge is active if True. Default is False.
     edge_entry_model : str
@@ -153,7 +150,6 @@ _for_docstring_edge_bend = (
         """
     edge_entry_active : bool
         Edge effects at the entrance edge are active if True. Default is True.
-        See :ref:`edge_label`.
     edge_exit_active : bool
         Edge effects at the exit edge are active if True. Default is True.
     edge_entry_model : str
@@ -701,7 +697,7 @@ class _BendCommon(_HasEdges, _HasKnlKsl, _HasIntegrator, _HasModelCurved):
         'integrator': xo.Int64,
         'radiation_flag': xo.Int64,
         'delta_taper': xo.Float64,
-        **edge_xofields(EDGE_ACTIVE | BEND_EDGE_MODELS['linear'], BEND_EDGE_PARAMS),
+        **edge_xofields(model='linear', body='bend', active=True),
         'num_multipole_kicks': xo.Int64,
         'order': xo.Int64,
         'inv_factorial_order': xo.Float64,

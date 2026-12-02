@@ -12,10 +12,10 @@
 #include "xtrack/headers/track.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by ThickSliceUniformSolenoid_prepare_plan, track_local_particle_with_transformations.h)
+// added by ThickSliceUniformSolenoid_prepare_plan, track_magnet_element.h)
 GPUFUN
 void ThickSliceUniformSolenoid_prepare_magnet(
         ThickSliceUniformSolenoidData el,
@@ -27,7 +27,6 @@ void ThickSliceUniformSolenoid_prepare_magnet(
     MagnetFace entry_face = MagnetFace_empty(0);
     MagnetFace exit_face = MagnetFace_empty(1);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);
@@ -41,13 +40,17 @@ void ThickSliceUniformSolenoid_prepare_magnet(
     magnet.model                    = MODEL_SOL_KICK_SOL;
     magnet.integrator               = magnet_or_default(ThickSliceUniformSolenoidData_get__parent_integrator(el), SOLENOID_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = magnet_radiation_flag(ThickSliceUniformSolenoidData_get_radiation_flag(el), ThickSliceUniformSolenoidData_get__parent_radiation_flag(el));
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        ThickSliceUniformSolenoidData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = ThickSliceUniformSolenoidData_get_delta_taper(el);
     magnet.ks                       = ThickSliceUniformSolenoidData_get__parent_ks(el);
     magnet.x0_solenoid              = ThickSliceUniformSolenoidData_get__parent_x0(el);
     magnet.y0_solenoid              = ThickSliceUniformSolenoidData_get__parent_y0(el);
     // Kept at default (MagnetSettings_init_default):
-    //     order_rel, knl_rel, ksl_rel, rel_ref_strength, radiation_record, h,
-    //     hxl, k0, k1, k2, k3, k0s, k1s, k2s, k3s, dks_ds, rbend_model,
+    //     order_rel, knl_rel, ksl_rel, rel_ref_strength, h, hxl, k0, k1, k2,
+    //     k3, k0s, k1s, k2s, k3s, dks_ds, rbend_model,
     //     rbend_compensate_sagitta, rbend_shift, rbend_angle_diff,
     //     length_straight, body_active
     // clang-format on

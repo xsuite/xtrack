@@ -14,7 +14,6 @@ from .octupole import Octupole
 from .quadrupole import Quadrupole
 from .rbend import RBend
 from .sextupole import Sextupole
-from .slice_base import COMMON_SLICE_XO_FIELDS, _SliceBase
 from .solenoid import Solenoid
 from .splineboris import SplineBoris
 from .uniform_solenoid import UniformSolenoid

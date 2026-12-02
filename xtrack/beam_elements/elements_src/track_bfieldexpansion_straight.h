@@ -17,15 +17,15 @@ int evaluate_expansion_straight(
     /* Only the nonzero c[i,m] are visited, in increasing i and then m. The
      * powers of x are formed along each row by the same products as in a
      * loop over all m, so the sums add the same terms in the same order. */
-    const int64_t n_nz = f->n_nz;
+    const int64_t num_nonzero_terms = f->num_nonzero_terms;
 
     /* As(x,0,s) */
     {
         int pm = 0;
         xt_float_or_tpsa xm = 1.0;
-        for (int64_t n = 0; n < n_nz && f->nz_i[n] <= 1; ++n) {
-            if (f->nz_i[n] != 1) continue;
-            const int j = (int)f->nz_m[n];
+        for (int64_t n = 0; n < num_nonzero_terms && f->nonzero_i_indices[n] <= 1; ++n) {
+            if (f->nonzero_i_indices[n] != 1) continue;
+            const int j = (int)f->nonzero_m_indices[n];
             const int m = j - f->moff;
             for (; pm < m; ++pm) xm *= x;
             double c1m, dc1m, ddc1m;
@@ -48,8 +48,8 @@ int evaluate_expansion_straight(
 
         int pm = f->mmin;
         xt_float_or_tpsa xm = 1.0, xm1 = 0.0, xm2 = 0.0; /* x^pm, x^(pm-1), x^(pm-2) */
-        for (; n < n_nz && f->nz_i[n] == i; ++n) {
-            const int j = (int)f->nz_m[n];
+        for (; n < num_nonzero_terms && f->nonzero_i_indices[n] == i; ++n) {
+            const int j = (int)f->nonzero_m_indices[n];
             const int m = j - f->moff;
             if (m < f->mmin || m > f->mmax) continue;
             for (; pm < m; ++pm) {

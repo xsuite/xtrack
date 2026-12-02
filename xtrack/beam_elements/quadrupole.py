@@ -24,7 +24,6 @@ from ._common import (
 )
 from ._edge import (
     STRAIGHT_EDGE_MODELS,
-    STRAIGHT_EDGE_PARAMS,
     _HasEdges,
     edge_xofields,
 )
@@ -86,8 +85,7 @@ class Quadrupole(_HasEdges, _HasKnlKsl, _HasIntegrator, _HasModelStraight, BeamE
         'knl_rel': xo.Float64[:],
         'ksl_rel': xo.Float64[:],
         'main_is_skew': xo.Int32,
-        # Not active, model "full" (as on main)
-        **edge_xofields(STRAIGHT_EDGE_MODELS['full'], STRAIGHT_EDGE_PARAMS),
+        **edge_xofields(model='full', body='straight', active=False),
         'model': xo.Int64,
         'integrator': xo.Int64,
         'radiation_flag': xo.Int64,
