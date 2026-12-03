@@ -215,8 +215,3 @@ class ThickSliceDevice(_ThickSliceElementBase, BeamElement):
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/thick_slice_device.h"'
     ]
-
-    def get_equivalent_element(self):
-        return Device(length=self._parent.length * self.weight,
-                      model=self._parent.model,
-                      _buffer=self._buffer)

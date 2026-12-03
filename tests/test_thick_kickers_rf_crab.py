@@ -633,17 +633,16 @@ def test_thick_vkicker_native_loader():
     line_opt.optimize_for_tracking()
     tw_opt = line_opt.twiss(betx=1, bety=1)
     tt_opt = line_opt.get_table(attr=True)
-    # is
-    # Table: 8 rows, 130 cols
-    # name                     s element_type isthick isreplica parent_name ...
-    # drift_1                  0 Drift           True     False None
-    # vk1..3                0.75 Multipole      False     False None
-    # drift_vk1..1          0.75 Drift           True     False None
-    # vk1..4                   1 Multipole      False     False None
-    # drift_vk1..2             1 Drift           True     False None
-    # vk1..5                1.25 Multipole      False     False None
-    # drift_vk1..3          1.25 Drift           True     False None
-    # _end_point               3                False     False None
+    # Optimized line (8 rows):
+    # name                     s element_type        isthick isreplica parent_name
+    # ||drift_1                0 Drift                  True     False None
+    # vk1..3                0.75 ThinSliceMultipole    False     False vk1
+    # drift_vk1..1          0.75 Drift                  True     False None
+    # vk1..4                   1 ThinSliceMultipole    False     False vk1
+    # drift_vk1..2             1 Drift                  True     False None
+    # vk1..5                1.25 ThinSliceMultipole    False     False vk1
+    # drift_vk1..3          1.25 Drift                  True     False None
+    # _end_point               3                       False     False None
 
     assert np.all(tt_opt.name == np.array(
         ['||drift_1', 'vk1..3', 'drift_vk1..1', 'vk1..4', 'drift_vk1..2',
@@ -652,8 +651,8 @@ def test_thick_vkicker_native_loader():
         0, 0.75, 0.75, 1.0, 1.0, 1.25, 1.25, 3
     ]), rtol=0, atol=1e-7)
     assert np.all(tt_opt.element_type == np.array([
-        'Drift', 'Multipole', 'Drift', 'Multipole', 'Drift',
-        'Multipole', 'Drift', ''
+        'Drift', 'ThinSliceMultipole', 'Drift', 'ThinSliceMultipole', 'Drift',
+        'ThinSliceMultipole', 'Drift', ''
     ]))
     assert np.all(tt_opt.isthick == np.array([
         True, False, True, False, True, False, True, False
@@ -662,7 +661,7 @@ def test_thick_vkicker_native_loader():
         False, False, False, False, False, False, False, False
     ]))
     assert np.all(tt_opt.parent_name == np.array([
-        None, None, None, None, None, None, None, None
+        None, 'vk1', None, 'vk1', None, 'vk1', None, None
     ]))
     xo.assert_allclose(tt_opt.vkick, np.array([
         0., 0.001/3, 0., 0.001/3, 0., 0.001/3, 0., 0.
@@ -977,21 +976,20 @@ def test_thick_kicker_native_loader():
     line_opt.optimize_for_tracking()
     tw_opt = line_opt.twiss(betx=1, bety=1)
     tt_opt = line_opt.get_table(attr=True)
-    # is:
-    # Table: 8 rows, 130 cols
-    # name                     s element_type isthick isreplica parent_name ...
-    # drift_0                  0 Drift           True     False None
-    # kk1..3                0.75 Multipole      False     False None
-    # drift_kk1..1          0.75 Drift           True     False None
-    # kk1..4                   1 Multipole      False     False None
-    # drift_kk1..2             1 Drift           True     False None
-    # kk1..5                1.25 Multipole      False     False None
-    # drift_kk1..3          1.25 Drift           True     False None
-    # _end_point               3                False     False None
+    # Optimized line (8 rows):
+    # name                     s element_type        isthick isreplica parent_name
+    # ||drift_1                0 Drift                  True     False None
+    # kk1..3                0.75 ThinSliceMultipole    False     False kk1
+    # drift_kk1..1          0.75 Drift                  True     False None
+    # kk1..4                   1 ThinSliceMultipole    False     False kk1
+    # drift_kk1..2             1 Drift                  True     False None
+    # kk1..5                1.25 ThinSliceMultipole    False     False kk1
+    # drift_kk1..3          1.25 Drift                  True     False None
+    # _end_point               3                       False     False None
 
     assert np.all(tt_opt.element_type == np.array([
-        'Drift', 'Multipole', 'Drift', 'Multipole', 'Drift',
-        'Multipole', 'Drift', ''
+        'Drift', 'ThinSliceMultipole', 'Drift', 'ThinSliceMultipole', 'Drift',
+        'ThinSliceMultipole', 'Drift', ''
     ]))
     assert np.all(tt_opt.isthick == np.array([
         True, False, True, False, True, False, True, False
@@ -1000,7 +998,7 @@ def test_thick_kicker_native_loader():
         False, False, False, False, False, False, False, False
     ]))
     assert np.all(tt_opt.parent_name == np.array([
-        None, None, None, None, None, None, None, None
+        None, 'kk1', None, 'kk1', None, 'kk1', None, None
     ]))
     xo.assert_allclose(tt_opt.hkick, np.array([
         0., 0.001/3, 0., 0.001/3, 0., 0.001/3, 0., 0.
@@ -1315,21 +1313,20 @@ def test_thick_tkicker_native_loader():
     line_opt.optimize_for_tracking()
     tw_opt = line_opt.twiss(betx=1, bety=1)
     tt_opt = line_opt.get_table(attr=True)
-    # is:
-    # Table: 8 rows, 130 cols
-    # name                     s element_type isthick isreplica parent_name ...
-    # drift_0                  0 Drift           True     False None
-    # kk1..3                0.75 Multipole      False     False None
-    # drift_kk1..1          0.75 Drift           True     False None
-    # kk1..4                   1 Multipole      False     False None
-    # drift_kk1..2             1 Drift           True     False None
-    # kk1..5                1.25 Multipole      False     False None
-    # drift_kk1..3          1.25 Drift           True     False None
-    # _end_point               3                False     False None
+    # Optimized line (8 rows):
+    # name                     s element_type        isthick isreplica parent_name
+    # ||drift_1                0 Drift                  True     False None
+    # kk1..3                0.75 ThinSliceMultipole    False     False kk1
+    # drift_kk1..1          0.75 Drift                  True     False None
+    # kk1..4                   1 ThinSliceMultipole    False     False kk1
+    # drift_kk1..2             1 Drift                  True     False None
+    # kk1..5                1.25 ThinSliceMultipole    False     False kk1
+    # drift_kk1..3          1.25 Drift                  True     False None
+    # _end_point               3                       False     False None
 
     assert np.all(tt_opt.element_type == np.array([
-        'Drift', 'Multipole', 'Drift', 'Multipole', 'Drift',
-        'Multipole', 'Drift', ''
+        'Drift', 'ThinSliceMultipole', 'Drift', 'ThinSliceMultipole', 'Drift',
+        'ThinSliceMultipole', 'Drift', ''
     ]))
     assert np.all(tt_opt.isthick == np.array([
         True, False, True, False, True, False, True, False
@@ -1338,7 +1335,7 @@ def test_thick_tkicker_native_loader():
         False, False, False, False, False, False, False, False
     ]))
     assert np.all(tt_opt.parent_name == np.array([
-        None, None, None, None, None, None, None, None
+        None, 'kk1', None, 'kk1', None, 'kk1', None, None
     ]))
     xo.assert_allclose(tt_opt.hkick, np.array([
         0., 0.001/3, 0., 0.001/3, 0., 0.001/3, 0., 0.
@@ -1674,17 +1671,16 @@ def test_thick_cavity_native_loader():
     line_opt.optimize_for_tracking()
     tw_opt = line_opt.twiss(betx=1, bety=1)
     tt_opt = line_opt.get_table(attr=True)
-    # is:
-    # Table: 8 rows, 130 cols
-    # name                      s element_type isthick isreplica parent_name ...
-    # drift_1                   0 Drift           True     False None
-    # cav1..3                0.75 Cavity          True     False None
-    # drift_cav1..1          0.75 Drift           True     False None
-    # cav1..4                   1 Cavity          True     False None
-    # drift_cav1..2             1 Drift           True     False None
-    # cav1..5                1.25 Cavity          True     False None
-    # drift_cav1..3          1.25 Drift           True     False None
-    # _end_point                3                False     False None
+    # Optimized line (8 rows):
+    # name                     s element_type        isthick isreplica parent_name
+    # ||drift_1                0 Drift                  True     False None
+    # cav1..3               0.75 ThinSliceCavity       False     False cav1
+    # drift_cav1..1         0.75 Drift                  True     False None
+    # cav1..4                  1 ThinSliceCavity       False     False cav1
+    # drift_cav1..2            1 Drift                  True     False None
+    # cav1..5               1.25 ThinSliceCavity       False     False cav1
+    # drift_cav1..3         1.25 Drift                  True     False None
+    # _end_point               3                       False     False None
 
     assert np.all(tt_opt.name == np.array([
         '||drift_1', 'cav1..3', 'drift_cav1..1', 'cav1..4',
@@ -1693,16 +1689,17 @@ def test_thick_cavity_native_loader():
         0, 0.75, 0.75, 1, 1, 1.25, 1.25, 3
     ]))
     assert np.all(tt_opt.element_type == np.array([
-        'Drift', 'Cavity', 'Drift', 'Cavity', 'Drift', 'Cavity', 'Drift', ''
+        'Drift', 'ThinSliceCavity', 'Drift', 'ThinSliceCavity', 'Drift',
+        'ThinSliceCavity', 'Drift', ''
     ]))
     assert np.all(tt_opt.isthick == np.array([
-        True, True, True, True, True, True, True, False
+        True, False, True, False, True, False, True, False
     ]))
     assert np.all(tt_opt.isreplica == np.array([
         False, False, False, False, False, False, False, False
     ]))
     assert np.all(tt_opt.parent_name == np.array([
-        None, None, None, None, None, None, None, None
+        None, 'cav1', None, 'cav1', None, 'cav1', None, None
     ]))
 
     xo.assert_allclose(tw_opt.px[-1], tw_mad.px[-1], rtol=0, atol=1e-14)
@@ -1997,16 +1994,16 @@ def test_crabcavity_thick_native_loader():
     line_opt.optimize_for_tracking()
     tw_opt = line_opt.twiss(betx=1, bety=1)
     tt_opt = line_opt.get_table(attr=True)
-    # is:
-    # name                     s element_type isthick isreplica parent_name ...
-    # drift_1                  0 Drift           True     False None
-    # cc1..3                0.75 CrabCavity      True     False None
-    # drift_cc1..1          0.75 Drift           True     False None
-    # cc1..4                   1 CrabCavity      True     False None
-    # drift_cc1..2             1 Drift           True     False None
-    # cc1..5                1.25 CrabCavity      True     False None
-    # drift_cc1..3          1.25 Drift           True     False None
-    # _end_point               3                False     False None
+    # Optimized line (8 rows):
+    # name                     s element_type        isthick isreplica parent_name
+    # ||drift_1                0 Drift                  True     False None
+    # cc1..3                0.75 ThinSliceCrabCavity   False     False cc1
+    # drift_cc1..1          0.75 Drift                  True     False None
+    # cc1..4                   1 ThinSliceCrabCavity   False     False cc1
+    # drift_cc1..2             1 Drift                  True     False None
+    # cc1..5                1.25 ThinSliceCrabCavity   False     False cc1
+    # drift_cc1..3          1.25 Drift                  True     False None
+    # _end_point               3                       False     False None
 
     assert np.all(tt_opt.name == np.array([
         '||drift_1', 'cc1..3', 'drift_cc1..1', 'cc1..4', 'drift_cc1..2',
@@ -2015,11 +2012,11 @@ def test_crabcavity_thick_native_loader():
         0, 0.75, 0.75, 1, 1, 1.25, 1.25, 3
     ]), rtol=0, atol=1e-7)
     assert np.all(tt_opt.element_type == np.array([
-        'Drift', 'CrabCavity', 'Drift', 'CrabCavity', 'Drift',
-        'CrabCavity', 'Drift', ''
+        'Drift', 'ThinSliceCrabCavity', 'Drift', 'ThinSliceCrabCavity', 'Drift',
+        'ThinSliceCrabCavity', 'Drift', ''
     ]))
     assert np.all(tt_opt.isthick == np.array([
-        True, True, True, True, True, True, True, False
+        True, False, True, False, True, False, True, False
     ]))
     xo.assert_allclose(tw_opt.px[-1], tw_mad.px[-1], rtol=0, atol=1e-11)
     xo.assert_allclose(tw_opt.py[-1], tw_mad.py[-1], rtol=0, atol=1e-11)

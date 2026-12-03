@@ -420,6 +420,11 @@ class _HasKnlKsl:
         self._order = value
         self.inv_factorial_order = 1.0 / factorial(value, exact=True)
 
+    def has_active_kick(self):
+        """Whether a field or geometric kick is active, excluding drift transport."""
+        knl, ksl = self.get_total_knl_ksl()
+        return bool(any(knl) or any(ksl) or getattr(self, 'ks', 0))
+
     def get_total_knl_ksl(self):
         nn = 4  # minimum length for knl and ksl is 4 (octupole order)
         nn = max(nn, len(self.knl))
@@ -675,6 +680,13 @@ class _BendCommon(_HasKnlKsl, _HasIntegrator, _HasModelCurved):
     def main_strength(self):
         """Integrated strength of the main dipole component k0*length."""
         return self._k0 * self.length
+
+    def has_active_kick(self):
+        return bool(self.angle or super().has_active_kick())
+
+    @property
+    def hxl(self):
+        return self.h * self.length
 
     @property
     def angle(self):
