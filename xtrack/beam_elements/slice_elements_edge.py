@@ -1,7 +1,6 @@
 import xobjects as xo
 import numpy as np
 
-from ..general import _pkg_root
 from ..base_element import BeamElement
 from .slice_base import _SliceBase, COMMON_SLICE_XO_FIELDS
 from .bend import Bend
@@ -16,7 +15,7 @@ class _ThinSliceEdgeBase(_SliceBase):
 
     rot_and_shift_from_parent = True
     allow_loss_refinement = False
-    isthick=False
+    isthick = False
     _inherit_strengths = False
 
 class ThinSliceBendEntry(_ThinSliceEdgeBase, BeamElement):
@@ -24,8 +23,6 @@ class ThinSliceBendEntry(_ThinSliceEdgeBase, BeamElement):
     _xofields = {'_parent': xo.Ref(Bend), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
-        _pkg_root.joinpath('headers/constants.h'),
-        _pkg_root.joinpath('beam_elements/elements_src/track_dipole_edge_nonlinear.h'),
         '#include "xtrack/beam_elements/elements_src/thin_slice_bend_entry.h"'
     ]
 
