@@ -233,9 +233,6 @@ class RBend(_BendCommon, BeamElement):
         self._rbend_compensate_sagitta = int(bool(value))
 
     @property
-    def hxl(self): return self.h * self.length
-
-    @property
     def _angle_in(self):
         return 0.5 * self.angle - self._rbend_angle_diff / 2
 
