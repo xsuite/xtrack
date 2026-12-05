@@ -314,16 +314,20 @@ static inline uint32_t find_best_cyclic_shift_plane(
 
     for (uint32_t shift = 0; shift < n; shift++) {
         float_type cost = 0.f;
-        for (uint32_t j = 0; j < n; j++) {
+        uint32_t j = 0;
+        /* Partial sums never decrease: abandon a shift once it cannot beat the best cost. */
+        for (; j < n && cost < best_cost; j++) {
             const uint32_t k = polygon_index_with_shift_orientation(
                 j, shift, n, reverse_orientation);
             const float_type dx = p0_plane[j].x - p1_plane[k].x;
             const float_type dy = p0_plane[j].y - p1_plane[k].y;
             cost += dx * dx + dy * dy;
         }
-        if (cost < best_cost) {
+        if (j == n && cost < best_cost) {
             best_cost = cost;
             best_shift = shift;
+            /* Zero is the global minimum: no later shift can improve it. */
+            if (best_cost == 0.f) return best_shift;
         }
     }
 
