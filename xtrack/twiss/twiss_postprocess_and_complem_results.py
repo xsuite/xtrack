@@ -206,10 +206,9 @@ def _add_radiation_analysis_to_twiss_result(twiss_config, twiss_res):
 
     eneloss_damp_res = _get_eneloss_and_damping_rates(
         particle_on_co=twiss_res.particle_on_co, R_matrix=RR,
-        W_matrix=twiss_res.W_matrix,
-        px_co=twiss_res.px, py_co=twiss_res.py,
-        ptau_co=twiss_res.ptau, t_rev0=twiss_res.t_rev0,
-        line=line, radiation_method=twiss_config['radiation_method'])
+        ptau_co=twiss_res.ptau,
+        cumulative_radiated_energy=twiss_res.cumulative_radiated_energy,
+        t_rev0=twiss_res.t_rev0)
     twiss_res._data.update(eneloss_damp_res)
 
     for key in ['angle_rad', 'angle', 'rot_s_rad', 'length', 'radiation_flag']:

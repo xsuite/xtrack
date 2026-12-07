@@ -330,6 +330,8 @@ def twiss_line(line, particle_ref=None, method=None,
           or `reverse`)
         - `periodic`: True if periodic twiss, False if open twiss
         - `method`: method used for the computation (`4d`, `5d` or `6d`)
+        - `cumulative_radiated_energy`: cumulative radiated energy along the
+          trajectory [eV]. (ebe)
     Output fields present only for periodic twiss:
         - `qx`, `qy`: transverse tunes
         - `qs`: synchrotron tune (zero in `4d` mode)

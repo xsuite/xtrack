@@ -292,6 +292,57 @@ def test_radiated_energy_as_co(radiation_method):
     xo.assert_allclose(radiated_energy, radiated_energy[0], rtol=1e-14, atol=0.)
 
 
+@pytest.mark.parametrize('form', ['thick slices', 'thin slices', 'RFMultipole'])
+def test_radiation_analysis_counts_only_the_radiated_energy(form):
+    result = {}
+    for case in ('Cavity', form):
+        line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+        if case == 'RFMultipole':
+            line.append('decelerating', xt.RFMultipole(
+                voltage=20e6, frequency=2852 * clight / line.get_length(),
+                phase=1.5 * np.pi, knl=[0.], ksl=[0.], pn=[0.], ps=[0.]))
+        else:
+            line.append('decelerating', xt.Cavity(length=1., voltage=20e6,
+                                                  harmonic=2852, phase=1.5 * np.pi))
+        if case.endswith('slices'):
+            line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+                xt.Teapot(4, mode=case.split()[0]), name='decelerating')])
+        line.build_tracker(_context=xo.ContextCpu())
+        line.configure_radiation(model='mean')
+        tw = line.twiss(radiation_analysis=True)
+        xo.assert_allclose(tw.energy_loss, tw.cumulative_radiated_energy[-1],
+                           rtol=1e-14, atol=0.)
+        result[case] = tw
+
+    assert result[form].energy_loss > 2e8
+    xo.assert_allclose(result[form].energy_loss, result['Cavity'].energy_loss,
+                       rtol=1e-6, atol=0.)
+    xo.assert_allclose(result[form].partition_numbers.sum(), 4, rtol=1e-4, atol=0.)
+    xo.assert_allclose(result[form].partition_numbers,
+                       result['Cavity'].partition_numbers, rtol=1e-5, atol=0.)
+
+
+def test_radiation_analysis_preserves_loss_at_line_boundary():
+    line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+    line.build_tracker(_context=xo.ContextCpu())
+    line.configure_radiation(model='mean')
+    tw = line.twiss(radiation_analysis=True)
+    losses = np.diff(tw.cumulative_radiated_energy)
+    radiating = np.flatnonzero(losses > 0.)
+    i_start = radiating[len(radiating) // 2] + 1
+    start = tw.name[i_start]
+    wrapped = line.twiss(start=start, radiation_analysis=True)
+    xo.assert_allclose(np.diff(wrapped.cumulative_radiated_energy),
+                       np.r_[losses[i_start:], losses[:i_start]],
+                       rtol=1e-12, atol=1e-6)
+
+    # Move a radiating element to the end, immediately before the turn reset.
+    line.cycle(start, inplace=True)
+    cycled = line.twiss(radiation_analysis=True)
+    assert np.diff(cycled.cumulative_radiated_energy)[-1] > 0.
+    xo.assert_allclose(cycled.energy_loss, tw.energy_loss, rtol=1e-6, atol=0.)
+
+
 @for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 @pytest.mark.parametrize('thick', [False, True])
 @fix_random_seed(8438475)
