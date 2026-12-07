@@ -33,6 +33,8 @@ void Solenoid_track_local_particle(SolenoidData el, LocalParticle* part0) {
         double dp_record_entry = 0.;
         double dpx_record_entry = 0.;
         double dpy_record_entry = 0.;
+        const double reference_energy_at_entry =
+            synrad_reference_energy_at_entry(part0, radiation_flag);
     #endif
 
     int64_t num_multipole_kicks = SolenoidData_get_num_multipole_kicks(el);
@@ -136,6 +138,8 @@ void Solenoid_track_local_particle(SolenoidData el, LocalParticle* part0) {
                 &dpy_record_entry
             );
         }
+        synrad_accumulate_reference_energy(
+            part0, part, radiation_flag, reference_energy_at_entry);
     #endif
     END_PER_PARTICLE_BLOCK;
 }
