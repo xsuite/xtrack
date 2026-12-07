@@ -2059,7 +2059,8 @@ class Tracker:
         program = self.line.energy_program
         if program is not None and self.line.enable_time_dependent_vars:
             turn = particles.reference_turns
-            particles.t_sim = program.get_t_s_at_turn(turn + 1) - particles.time_s
+            particles.t_sim = ((program.get_t_s_at_turn(turn + 1) - particles.time_s)
+                               - particles._time_s_error)
         else:
             length = self._tracker_data_base.line_length
             beta0 = particles._xobject.beta0[0]
