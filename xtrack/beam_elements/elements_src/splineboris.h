@@ -70,27 +70,24 @@ void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
         }
     }
 
-    // Process all particles using the same parameter array (shared across particles)
-    START_PER_PARTICLE_BLOCK(part0, part);
-        SplineBoris_single_particle(
-            part,
-            bs,
-            by_ptrs,
-            bx_ptrs,
-            multipole_order,
-            length,
-            n_steps,
-            shift_x,
-            shift_y,
-            scale_b,
-            order,
-            inv_factorial_order,
-            knl,
-            ksl,
-            radiation_flag,
-            radiation_record
-        );
-    END_PER_PARTICLE_BLOCK;
+    track_splineboris_particles(
+        part0,
+        bs,
+        by_ptrs,
+        bx_ptrs,
+        multipole_order,
+        length,
+        n_steps,
+        shift_x,
+        shift_y,
+        scale_b,
+        order,
+        inv_factorial_order,
+        knl,
+        ksl,
+        radiation_flag,
+        radiation_record
+    );
 
     #ifndef __GNUC__
         free(by_storage);

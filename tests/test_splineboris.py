@@ -1789,6 +1789,57 @@ def test_splineboris_spin_quadrupole(case, atol):
     xo.assert_allclose(p.spin_z[0], p_ref.spin_z[0], atol=atol, rtol=0)
 
 
+@pytest.mark.parametrize('n_steps', [1, 30])
+@pytest.mark.parametrize('ramp', [False, True])
+@pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
+def test_splineboris_reference_radiation(n_steps, ramp, radiation_method):
+    if radiation_method == 'scale_as_co' and (xo.settings.cffi_forbid_compile
+            or not (xo.settings.force_kernel_compilation
+                    or xo.settings.allow_kernel_compilation)):
+        pytest.skip('scale_as_co requires a non-prebuilt kernel')
+
+    length = .3
+    by = (xt.Spline4(0., 2. / length, 2., 2. / length, 1.) if ramp
+          else xt.Spline4(2., 0., 2., 0., 2.))
+    line = xt.Line(elements=[
+        xt.SplineBoris(length=length, n_steps=n_steps, by=(by,)),
+        xt.Marker(),
+    ])
+    line.particle_ref = xt.Particles('positron', p0c=4e9)
+    line.build_tracker(_context=xo.ContextCpu())
+    line.configure_radiation(model='mean')
+
+    initial = line.build_particles(x=[0., 0., 0.], px=1e-4, py=-1e-4)
+    full = initial.copy()
+    line.track(full, ele_stop=1)
+    assert np.all(full.state == 1)
+    assert full.delta[0] < initial.delta[0]
+    xo.assert_allclose(full.s, length, rtol=0, atol=1e-14)
+
+    line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = (
+        radiation_method == 'kick_as_co')
+    line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = (
+        radiation_method == 'scale_as_co')
+
+    same = initial.copy()
+    line.track(same, ele_stop=1)
+    assert np.all(same.state == 1)
+    for coordinate in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+        xo.assert_allclose(getattr(same, coordinate), getattr(full, coordinate),
+                           rtol=0, atol=1e-14)
+
+    # Particles with different energies receive the reference kick or scale.
+    delta0 = np.array([0., 1e-3, -1e-3])
+    p = line.build_particles(x=[0., 1e-6, -1e-6], delta=delta0)
+    line.track(p, ele_stop=1)
+    assert np.all(p.state == 1)
+    if radiation_method == 'kick_as_co':
+        change = p.delta - delta0
+    else:
+        change = (1. + p.delta) / (1. + delta0)
+    xo.assert_allclose(change, change[0], rtol=0, atol=1e-14)
+
+
 @for_all_test_contexts
 def test_splineboris_does_not_resume_invalid_step(test_context):
     line = xt.Line(elements=[
