@@ -6,6 +6,7 @@
 #define XTRACK_TRACK_SPLINEBORIS_H
 
 #include "xtrack/headers/track.h"
+#include "xtrack/headers/particle_states.h"
 #include "xtrack/beam_elements/splineboris_src/spline_B_field_eval.h" // evaluate_B for Bx, By, Bs (scalar version)
 #include "xtrack/beam_elements/elements_src/track_magnet_kick.h"
 #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
@@ -137,8 +138,9 @@ void SplineBoris_single_particle(
         if (tmp < 0.0) tmp = 0.0;
         double ps   = sqrt(tmp);     // [kg m / s]
         if (ps == 0.0) {
-            // If ps is zero, drift/rotation is ill-defined; we just skip.
+            // If ps is zero, drift/rotation is ill-defined.
             // Should not occur in practice.
+            LocalParticle_set_state(part, XT_INVALID_BORIS_STEP);
             break;
         }
 
@@ -235,6 +237,7 @@ void SplineBoris_single_particle(
         double ps_mid = sqrt(tmp);
         if (ps_mid == 0.0) {
             // Same caveat: if ps vanishes, rotation is undefined.
+            LocalParticle_set_state(part, XT_INVALID_BORIS_STEP);
             break;
         }
 
@@ -261,6 +264,7 @@ void SplineBoris_single_particle(
         if (tmp < 0.0) tmp = 0.0;
         double ps1 = sqrt(tmp);
         if (ps1 == 0.0) {
+            LocalParticle_set_state(part, XT_INVALID_BORIS_STEP);
             break;
         }
         double inv_ps1 = 1.0 / ps1;

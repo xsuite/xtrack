@@ -1787,3 +1787,27 @@ def test_splineboris_spin_quadrupole(case, atol):
     xo.assert_allclose(p.spin_x[0], p_ref.spin_x[0], atol=atol, rtol=0)
     xo.assert_allclose(p.spin_y[0], p_ref.spin_y[0], atol=atol, rtol=0)
     xo.assert_allclose(p.spin_z[0], p_ref.spin_z[0], atol=atol, rtol=0)
+
+
+@for_all_test_contexts
+def test_splineboris_does_not_resume_invalid_step(test_context):
+    line = xt.Line(elements=[
+        xt.SplineBoris(length=.3, n_steps=2,
+                       by=(xt.Spline4(-2., 0., 2., 0., 0.),)),
+        xt.Marker(),
+    ])
+    line.particle_ref = xt.Particles('positron', p0c=4e9)
+    line.build_tracker(_context=test_context)
+    p = line.build_particles(x=[0., 0.], px=[0., .995])
+
+    # The first half-kick is invalid for the second particle. The field
+    # changes sign in the next step, but the particle must not resume.
+    line.track(p, ele_stop=1)
+
+    ctx2np = test_context.nparray_from_context_array
+    order = np.argsort(ctx2np(p.particle_id))
+    state = ctx2np(p.state)[order]
+    x = ctx2np(p.x)[order]
+    assert state[0] == 1
+    assert state[1] < 0
+    assert x[1] == 0.
