@@ -71,6 +71,7 @@ per_particle_vars = (
         (xo.Float64, 'spin_y'),
         (xo.Float64, 'spin_z'),
         (xo.Float64, 'anomalous_magnetic_moment'),
+        (xo.Float64, 'cumulative_radiated_energy'),
         (xo.Int64, 'pdg_id'),
         (xo.Int64, 'particle_id'),
         (xo.Int64, 'at_element'),
@@ -268,6 +269,9 @@ class Particles(xo.HybridClass):
             SyncTime frame. Defaults to NaN, which initializes it from time_s
             on the next tracking call. Reset to NaN after changing the
             reference-turn map (line length / energy program).
+        cumulative_radiated_energy : array_like of float, optional
+            Physical energy radiated [eV]. Defaults to zero and is reset
+            at the end of a turn when the reference path length s is reset.
         name : str, optional
             Optional label attached to this Particles object as ``name``.
             It does not affect particle identifiers or tracking.
@@ -1637,6 +1641,7 @@ class Particles(xo.HybridClass):
         self.spin_x = kwargs.get('spin_x', 0)
         self.spin_y = kwargs.get('spin_y', 0)
         self.spin_z = kwargs.get('spin_z', 0)
+        self.cumulative_radiated_energy = kwargs.get('cumulative_radiated_energy', 0)
 
         pdg_id = kwargs.get('pdg_id')
         pdg_id = get_pdg_id_from_name(pdg_id)

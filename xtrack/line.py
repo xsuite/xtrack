@@ -7240,6 +7240,7 @@ class Line:
     def reset_s_at_end_turn(self):
         """
         Whether longitudinal position ``s`` is reset at the end of each turn.
+        The particle's ``cumulative_radiated_energy`` follows the same reset.
 
         Default is ``True``.
 

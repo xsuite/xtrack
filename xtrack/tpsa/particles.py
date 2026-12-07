@@ -25,6 +25,7 @@ _REF_VARS: tuple[str, ...] = (
     "charge_ratio",
     "weight",
     "anomalous_magnetic_moment",
+    "cumulative_radiated_energy",
 )
 _DERIVED_COORDS = ("pzeta", "rvv", "rpp", "s")
 _LOCAL_COORDS = ("ax", "ay")
@@ -69,6 +70,7 @@ class TpsaParticleData(xo.Struct):
     charge_ratio = xo.Float64
     weight = xo.Float64
     anomalous_magnetic_moment = xo.Float64
+    cumulative_radiated_energy = xo.Float64
     line_length = xo.Float64
     pdg_id = xo.Int64
     particle_id = xo.Int64
@@ -192,6 +194,7 @@ class ParticlesTpsa:
         p.time_s = self.time_s
         p.t_sim = self.t_sim
         p.reference_turns = self.reference_turns
+        p.cumulative_radiated_energy = self.cumulative_radiated_energy
         for c, v in zip(COORDS, self.const_part):
             setattr(p, c, [v])
         return p
@@ -232,6 +235,20 @@ class ParticlesTpsa:
             self._xobject.reference_turns = value
         else:
             self._ref_particle.reference_turns = value
+
+    @property
+    def cumulative_radiated_energy(self) -> float:
+        """Cumulative radiated energy in eV, stored as a scalar."""
+        if self._xobject is not None:
+            return float(self._xobject.cumulative_radiated_energy)
+        return self._ref('cumulative_radiated_energy')
+
+    @cumulative_radiated_energy.setter
+    def cumulative_radiated_energy(self, value):
+        if self._xobject is not None:
+            self._xobject.cumulative_radiated_energy = value
+        else:
+            self._ref_particle.cumulative_radiated_energy = value
 
     @property
     def descriptor(self) -> madng_tpsa.Descriptor:
