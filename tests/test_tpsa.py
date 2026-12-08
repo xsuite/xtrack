@@ -889,7 +889,7 @@ def test_track_line_const_part_and_jacobian_vs_native():
     line = _demo_line()
     m = _offaxis_map(truncation_order=2)
     line.track(m)
-    xo.assert_allclose(m.const_part, _native_orbit(line), rtol=0, atol=1e-14)
+    xo.assert_allclose(m.const_part, _native_orbit(line), rtol=0, atol=0)
     xo.assert_allclose(m.evaluate_jacobian(), _fd_jacobian(line), rtol=0, atol=1e-7)
 
 
