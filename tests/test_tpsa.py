@@ -262,6 +262,7 @@ def test_tpsa_multiturn_track_matches_scalar_const_part(change_time):
         part.time_s = m.time_s = 4 * period
         assert np.isnan(part.reference_turns)
         assert np.isnan(m.reference_turns)
+        part.time_s_error = m.time_s_error = 1e-24
         initial_turns = 4.
     line_scalar.track(part, num_turns=2)
 
@@ -270,6 +271,7 @@ def test_tpsa_multiturn_track_matches_scalar_const_part(change_time):
 
     xo.assert_allclose(m.time_s, part.time_s, rtol=1e-15)
     xo.assert_allclose(m.to_particles().time_s, part.time_s, rtol=1e-15)
+    assert m.time_s_error == m.to_particles().time_s_error == part.time_s_error
     xo.assert_allclose([m.reference_turns, part.reference_turns,
                        m.to_particles().reference_turns], initial_turns + 2, rtol=1e-15)
 

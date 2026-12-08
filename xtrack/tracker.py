@@ -2060,7 +2060,7 @@ class Tracker:
         if program is not None and self.line.enable_time_dependent_vars:
             turn = particles.reference_turns
             particles.t_sim = ((program.get_t_s_at_turn(turn + 1) - particles.time_s)
-                               - particles._time_s_error)
+                               - particles.time_s_error)
         else:
             length = self._tracker_data_base.line_length
             beta0 = particles._xobject.beta0[0]
@@ -2083,9 +2083,9 @@ class Tracker:
                 error = (n*a*d - c*b) / (b*d)
             else:
                 error = 0.
-            clock = (xt.CompensatedFloat(p.time_s, p._time_s_error)
+            clock = (xt.CompensatedFloat(p.time_s, p.time_s_error)
                      + xt.CompensatedFloat(advance, error))
-            p.time_s, p._time_s_error = clock.hi, clock.lo
+            p.time_s, p.time_s_error = clock.hi, clock.lo
             turn_step = (self._sync_time_controller.fraction
                          if self._sync_time_controller is not None else 1.)
             p.reference_turns += direction * num_turns * turn_step
