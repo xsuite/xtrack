@@ -63,7 +63,8 @@ def test_absolute_rf_phase_precision(test_context):
     voltage = 1e6
     p0c = 45.6e9
     phase = .23
-    zeta = np.array([0., 100e-6])
+    zeta = np.array([0., 100e-6])  # Arrival-time separation of about 0.33 ps.
+    times_s = [-86400.12345, -86400., -.12345, 0., .12345, 86400., 86400.12345]
     for frequency in (400e6, 400780313.0016023):
         elements = (
             (xt.Cavity(_context=test_context, voltage=voltage, frequency=frequency,
@@ -78,8 +79,8 @@ def test_absolute_rf_phase_precision(test_context):
                 absolute_time=True), 'ptau', 1.),
         )
         for element, coordinate, kick_offset in elements:
-            for s in (0., 1234.5):
-                for time_s in (0., 86400., -86400.):
+            for s in (0., 100e-6, 1234.5):
+                for time_s in times_s:
                     particles = xt.Particles(_context=test_context, p0c=p0c,
                         mass0=xt.ELECTRON_MASS_EV, q0=-1, zeta=zeta, s=s, time_s=time_s)
                     beta0 = ctx2np(particles.beta0)[0]
