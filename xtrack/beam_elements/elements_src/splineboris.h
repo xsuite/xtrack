@@ -71,10 +71,6 @@ void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
     }
 
     // Process all particles using the same parameter array (shared across particles)
-    #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
-        const double reference_energy_at_entry =
-            synrad_reference_energy_at_entry(part0, radiation_flag);
-    #endif
     START_PER_PARTICLE_BLOCK(part0, part);
         SplineBoris_single_particle(
             part,
@@ -94,10 +90,6 @@ void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
             radiation_flag,
             radiation_record
         );
-        #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
-            synrad_accumulate_reference_energy(
-                part0, part, radiation_flag, reference_energy_at_entry);
-        #endif
     END_PER_PARTICLE_BLOCK;
 
     #ifndef __GNUC__

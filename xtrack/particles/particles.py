@@ -272,6 +272,9 @@ class Particles(xo.HybridClass):
         cumulative_radiated_energy : array_like of float, optional
             Physical energy radiated [eV]. Defaults to zero and is reset
             at the end of a turn when the reference path length s is reset.
+            In kick_as_co and scale_as_co radiation modes, it is defined only
+            for the first particle; the other particles' values become NaN
+            when a mean radiation kick is applied.
         name : str, optional
             Optional label attached to this Particles object as ``name``.
             It does not affect particle identifiers or tracking.

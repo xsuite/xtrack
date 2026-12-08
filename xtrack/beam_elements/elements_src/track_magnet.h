@@ -527,10 +527,6 @@ void track_magnet_particles(
 
         double dp_record_exit, dpx_record_exit, dpy_record_exit;
 
-        #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
-            const double reference_energy_at_entry =
-                synrad_reference_energy_at_entry(part0, radiation_flag);
-        #endif
         START_PER_PARTICLE_BLOCK(part0, part);
             track_magnet_body_single_particle(
                 part, core_length, order, inv_factorial_order,
@@ -550,10 +546,6 @@ void track_magnet_particles(
                 radiation_record,
                 &dp_record_exit, &dpx_record_exit, &dpy_record_exit
             );
-            #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
-                synrad_accumulate_reference_energy(
-                    part0, part, radiation_flag, reference_energy_at_entry);
-            #endif
         END_PER_PARTICLE_BLOCK;
 
         if (rbend_model == 2 && model >= 0){ // model>=0 means not kick only

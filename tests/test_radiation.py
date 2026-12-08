@@ -270,10 +270,12 @@ def test_weak_mean_radiated_energy(test_context, strength):
 
 @pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
 def test_radiated_energy_as_co(radiation_method):
-    # Multiple integration kicks must contribute the reference particle's
-    # entire element loss, regardless of each particle's initial counter.
-    line = xt.Line(elements=[xt.Bend(
-        length=1., angle=.01, num_multipole_kicks=8)])
+    # Only the first particle accumulates its physical radiation loss.
+    line = xt.Line(elements=[
+        xt.Bend(length=1., angle=.01, num_multipole_kicks=8),
+        xt.Drift(length=.2),
+        xt.Bend(length=.7, angle=-.006, num_multipole_kicks=6),
+    ])
     line.particle_ref = xt.Particles('electron', p0c=10e9)
     if radiation_method == 'scale_as_co':
         line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = True
@@ -282,14 +284,20 @@ def test_radiated_energy_as_co(radiation_method):
     line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = (
         radiation_method == 'kick_as_co')
     p = line.build_particles(delta=[0., .01, -.02], x=[0., .001, -.002])
-    initial = np.array([2., 3., 4.])
-    p.cumulative_radiated_energy = initial
+    p.cumulative_radiated_energy = 2.
+    energy_before = p.energy[0]
     line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
-    radiated_energy = (
-        line.record_last_track.cumulative_radiated_energy[:, -1] - initial)
+    cumulative_energy = line.record_last_track.cumulative_radiated_energy
     assert np.all(p.state == 1)
-    assert radiated_energy[0] > 0.
-    xo.assert_allclose(radiated_energy, radiated_energy[0], rtol=1e-14, atol=0.)
+    assert np.all(cumulative_energy[:, 0] == 2.)
+    assert cumulative_energy[0, 1] > 2.
+    assert cumulative_energy[0, 2] == cumulative_energy[0, 1]
+    assert cumulative_energy[0, 3] > cumulative_energy[0, 2]
+    radiated_energy = cumulative_energy[0, -1] - 2.
+    xo.assert_allclose(radiated_energy, energy_before - p.energy[0],
+                       rtol=1e-7, atol=1e-4)
+    assert np.all(np.isnan(cumulative_energy[1:, 1:]))
+    assert np.all(p.cumulative_radiated_energy == 0.)
 
 
 @pytest.mark.parametrize('form', ['thick slices', 'thin slices', 'RFMultipole'])

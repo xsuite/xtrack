@@ -18,41 +18,6 @@
 #error "XTRACK_SYNRAD_SCALE_SAME_AS_FIRST not supported when multithreading"
 #endif
 
-// The kick_as_co and scale_as_co modes are supported only on serial CPU.
-GPUFUN
-int8_t synrad_uses_reference_radiation(LocalParticle* part){
-#if defined(XO_CONTEXT_CPU_SERIAL)
-    #ifdef XTRACK_SYNRAD_SCALE_SAME_AS_FIRST
-        return 1;
-    #else
-        return LocalParticle_check_track_flag(part, XS_FLAG_SR_KICK_SAME_AS_FIRST);
-    #endif
-#else
-    return 0;
-#endif
-}
-
-GPUFUN
-double synrad_reference_energy_at_entry(
-        LocalParticle* part0, int64_t radiation_flag){
-    if (radiation_flag == 1 && synrad_uses_reference_radiation(part0)){
-        return LocalParticle_get_cumulative_radiated_energy(part0);
-    }
-    return 0.;
-}
-
-// On serial CPU, part0 still points to the first particle after it is tracked.
-GPUFUN
-void synrad_accumulate_reference_energy(
-        LocalParticle* part0, LocalParticle* part, int64_t radiation_flag,
-        double reference_energy_at_entry){
-    if (radiation_flag != 1 || !synrad_uses_reference_radiation(part)
-            || part->ipart == 0) return;
-    double const radiated_energy =
-        LocalParticle_get_cumulative_radiated_energy(part0) - reference_energy_at_entry;
-    LocalParticle_add_to_cumulative_radiated_energy(part, radiated_energy);
-}
-
 GPUFUN
 void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
                          double* dp_record, double* dpx_record, double* dpy_record
@@ -113,20 +78,32 @@ void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
     }
   }
 
-    if (!synrad_uses_reference_radiation(part) || part->ipart == 0){
-        // Energy decrement implied by the momentum kick, rationalized to
-        // avoid subtracting two nearly equal absolute energies.
-        double const beta0 = LocalParticle_get_beta0(part);
-        double const p0c = LocalParticle_get_p0c(part) * mass_ratio;
-        double const p_before = p0c * (1. + delta);
-        double const momentum_loss = beta0 * Delta_E_eV;
-        double const energy_sum = gamma0 * mass
-            * (2. + beta0 * (ptau_before + LocalParticle_get_ptau(part)));
-        double const radiated_energy = momentum_loss
-            * ((2. * p_before - momentum_loss) / energy_sum);
-        if (radiated_energy > 0.){
-            LocalParticle_add_to_cumulative_radiated_energy(part, radiated_energy);
+    // In kick_as_co and scale_as_co only the first particle radiates normally.
+    #if defined(XO_CONTEXT_CPU_SERIAL)
+        #ifdef XTRACK_SYNRAD_SCALE_SAME_AS_FIRST
+            int8_t const reference_radiation = 1;
+        #else
+            int8_t const reference_radiation =
+                LocalParticle_check_track_flag(part, XS_FLAG_SR_KICK_SAME_AS_FIRST);
+        #endif
+        if (reference_radiation && part->ipart != 0){
+            LocalParticle_set_cumulative_radiated_energy(part, NAN);
+            return;
         }
+    #endif
+
+    // Energy decrement implied by the momentum kick, rationalized to
+    // avoid subtracting two nearly equal absolute energies.
+    double const beta0 = LocalParticle_get_beta0(part);
+    double const p0c = LocalParticle_get_p0c(part) * mass_ratio;
+    double const p_before = p0c * (1. + delta);
+    double const momentum_loss = beta0 * Delta_E_eV;
+    double const energy_sum = gamma0 * mass
+        * (2. + beta0 * (ptau_before + LocalParticle_get_ptau(part)));
+    double const radiated_energy = momentum_loss
+        * ((2. * p_before - momentum_loss) / energy_sum);
+    if (radiated_energy > 0.){
+        LocalParticle_add_to_cumulative_radiated_energy(part, radiated_energy);
     }
 }
 
