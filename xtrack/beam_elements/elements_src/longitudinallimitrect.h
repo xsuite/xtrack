@@ -19,8 +19,8 @@ void LongitudinalLimitRect_track_local_particle(LongitudinalLimitRectData el, Lo
 
     START_PER_PARTICLE_BLOCK(part0, part);
 
-        double const zeta = LocalParticle_get_zeta(part);
-        double const pzeta = LocalParticle_get_pzeta(part);
+        double const zeta = xt_float_or_tpsa_const_part(LocalParticle_get_zeta(part));
+        double const pzeta = xt_float_or_tpsa_const_part(LocalParticle_get_pzeta(part));
 
         int64_t const is_alive = (int64_t)(
                           (zeta >= min_zeta) &&
