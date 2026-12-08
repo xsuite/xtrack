@@ -93,3 +93,32 @@ def test_absolute_rf_phase_precision(test_context):
                     element.track(particles)
                     actual = ctx2np(getattr(particles, coordinate))*p0c
                     xo.assert_allclose(actual, expected, atol=1e-4, rtol=0)
+
+
+@for_all_test_contexts
+def test_absolute_rf_phase_with_clock_residual(test_context):
+    voltage = 1e6
+    frequency = 400e6
+    time_s = 86400.  # An integer number of RF cycles.
+    p0c = 45.6e9
+    s = 100e-6
+    elements = (
+        (xt.Cavity(_context=test_context, voltage=voltage, frequency=frequency,
+                   absolute_time=True), 0.),
+        (xt.LineSegmentMap(_context=test_context, length=2., qx=0., qy=0.,
+            longitudinal_mode='nonlinear', momentum_compaction_factor=0.,
+            voltage_rf=[voltage], frequency_rf=[frequency], phase_rf=[0.],
+            absolute_time=True), 1.),
+    )
+    ctx2np = test_context.nparray_from_context_array
+    for element, kick_offset in elements:
+        for time_s_error in (-1e-12, 0., 1e-12):
+            assert time_s + time_s_error == time_s
+            p = xt.Particles(_context=test_context, p0c=p0c, q0=-1,
+                mass0=xt.ELECTRON_MASS_EV, s=s,
+                time_s=time_s, time_s_error=time_s_error)
+            beta0 = ctx2np(p.beta0)[0]
+            arrival_offset = time_s_error + (s + kick_offset) / (beta0 * clight)
+            expected = voltage * np.sin(2*np.pi*frequency*arrival_offset)
+            element.track(p)
+            xo.assert_allclose(ctx2np(p.ptau) * p0c, expected, atol=1e-4, rtol=0)
