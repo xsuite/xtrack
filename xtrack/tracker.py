@@ -1498,10 +1498,21 @@ class Tracker:
                 and not _is_resume_within_turn(tt, tt_resume)):
                     monitor.track(particles)
 
-            # Time dependent vars and energy ramping
+            # Sample the machine at turn entry, including reference momentum.
             if self.line.enable_time_dependent_vars:
-                self._handle_time_dependent_vars(particles=particles)
+                if not _is_resume_within_turn(tt, tt_resume):
+                    self._handle_time_dependent_vars(particles=particles)
+                elif _session_to_resume['t_turn_s'] is not None:
+                    # Restore the sampled machine time without repeating the
+                    # reference-momentum transformation of particle coordinates.
+                    t_turn = _session_to_resume['t_turn_s']
+                    # Retain the sample time for the next scheduled update.
+                    self.line._t_last_update_time_dependent_vars = (
+                        _session_to_resume['t_last_update_time_dependent_vars'])
+                    if self.vars.val['t_turn_s'] != t_turn:
+                        self.vars['t_turn_s'] = t_turn
 
+            # Reference clock and diagnostics are prepared once per turn.
             if particles is not None and not _is_resume_within_turn(tt, tt_resume):
                 self._prepare_particle_time_s_and_reference_turns(particles)
 
@@ -1560,6 +1571,12 @@ class Tracker:
                             'num_turns': num_turns,
                             'flag_monitor': flag_monitor,
                             'monitor': monitor,
+                            # Machine time and time of last scheduled sample.
+                            't_turn_s': (self.vars.val['t_turn_s']
+                                         if self.line.enable_time_dependent_vars
+                                         else None),
+                            't_last_update_time_dependent_vars':
+                                self.line._t_last_update_time_dependent_vars,
                             '_context_needs_clean_active_lost_state':
                                         _context_needs_clean_active_lost_state,
                             '_need_unhide_lost_particles':
@@ -2068,7 +2085,8 @@ class Tracker:
         program = self.line.energy_program
         if program is not None and self.line.enable_time_dependent_vars:
             turn = particles.reference_turns
-            particles.t_sim = program.get_t_s_at_turn(turn + 1) - particles.time_s
+            particles.t_sim = ((program.get_t_s_at_turn(turn + 1) - particles.time_s)
+                               - particles.time_s_error)
         else:
             length = self._tracker_data_base.line_length
             beta0 = particles._xobject.beta0[0]
@@ -2080,7 +2098,20 @@ class Tracker:
             # so this is not a change of clock origin requiring reinitialization.
             p = particles._xobject
             direction = -1 if self.track_flags.XS_FLAG_BACKTRACK else 1
-            p.time_s += direction * num_turns * p.t_sim
+            n = int(direction * num_turns)
+            period = float(p.t_sim)
+            advance = n * period
+            # Preserve the product residual as well (works on supported Python
+            # versions without math.fma).
+            if abs(n) > 1:
+                a, b = period.as_integer_ratio()
+                c, d = advance.as_integer_ratio()
+                error = (n*a*d - c*b) / (b*d)
+            else:
+                error = 0.
+            clock = (xt.CompensatedFloat(p.time_s, p.time_s_error)
+                     + xt.CompensatedFloat(advance, error))
+            p.time_s, p.time_s_error = clock.hi, clock.lo
             turn_step = (self._sync_time_controller.fraction
                          if self._sync_time_controller is not None else 1.)
             p.reference_turns += direction * num_turns * turn_step
@@ -2097,11 +2128,12 @@ class Tracker:
 
         t_turn = particles.time_s
 
-        # Clean leftover from previous trackings
-        if (self.line._t_last_update_time_dependent_vars and
+        # Invalidate the sample when the reference clock moves backwards.
+        if (self.line._t_last_update_time_dependent_vars is not None and
             t_turn < self.line._t_last_update_time_dependent_vars):
             self.line._t_last_update_time_dependent_vars = None
 
+        # Sample on eligible turns and at every SyncTime frame.
         if (self._sync_time_controller is not None
             or self.line._t_last_update_time_dependent_vars is None
             or self.line.dt_update_time_dependent_vars is None
@@ -2123,6 +2155,12 @@ class Tracker:
                     mask = None
                 particles.update_p0c_and_energy_deviations(
                     p0c, update_pxpy=True, _mask=mask)
+        else:
+            # Zero-order hold of machine settings between samples, including
+            # interleaved tracking in environments with a shared t_turn_s.
+            t_held = self.line._t_last_update_time_dependent_vars
+            if self.vars.val['t_turn_s'] != t_held:
+                self.vars['t_turn_s'] = t_held
 
     def _handle_log(self, _session_to_resume, particles, log):
         if _session_to_resume is not None:

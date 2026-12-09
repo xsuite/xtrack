@@ -276,11 +276,21 @@ void increment_at_turn(LocalParticle* part0, int flag_reset_s, double line_lengt
         LocalParticle_set_at_element(part, next_at_element);
         if (flag_reset_s > 0) {
             LocalParticle_set_s(part, next_s);
+            LocalParticle_set_cumulative_radiated_energy(part, 0.);
         }
     END_PER_PARTICLE_BLOCK;
     // Advance the local clock once per tracking context, not once per particle
     // in a CPU chunk. The Python tracker advances the shared Particles values.
-    part0->time_s += direction * part0->t_sim;
+    // Compensated addition of the frame duration (two sums).
+    double const step = direction * part0->t_sim;
+    double const sum = part0->time_s + step;
+    double const b = sum - part0->time_s;
+    double const error = (part0->time_s - (sum - b)) + (step - b);
+    double const low = part0->time_s_error + error;
+    double const high = sum + low;
+    double const bb = high - sum;
+    part0->time_s_error = (sum - (high - bb)) + (low - bb);
+    part0->time_s = high;
     part0->reference_turns += direction;
 }
 

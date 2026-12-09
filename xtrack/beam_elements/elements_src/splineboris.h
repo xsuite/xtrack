@@ -12,11 +12,18 @@
 
 
 GPUFUN
-void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
+void SplineBoris_track_interval(
+    SplineBorisData el,
+    LocalParticle* part0,
+    const double track_length,
+    const double s_start,
+    const int n_steps,
+    const int64_t radiation_flag,
+    SynchrotronRadiationRecordData radiation_record
+){
 
     const int multipole_order = SplineBorisData_get_multipole_order(el);
     const double length = SplineBorisData_get_length(el);
-    const int n_steps = SplineBorisData_get_n_steps(el);
     const double shift_x = SplineBorisData_get_shift_x(el);
     const double shift_y = SplineBorisData_get_shift_y(el);
     const double scale_b = SplineBorisData_get_scale_b(el);
@@ -24,9 +31,6 @@ void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
     const double inv_factorial_order = one_over_factorial(order);
     GPUGLMEM const double *knl = SplineBorisData_getp1_knl(el, 0);
     GPUGLMEM const double *ksl = SplineBorisData_getp1_ksl(el, 0);
-    const int64_t radiation_flag = SplineBorisData_get_radiation_flag(el);
-    SynchrotronRadiationRecordData radiation_record = 
-        (SynchrotronRadiationRecordData) SplineBorisData_getp_internal_record(el, part0);
 
     if (n_steps <= 0 || multipole_order <= 0) {
         return;
@@ -70,27 +74,26 @@ void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
         }
     }
 
-    // Process all particles using the same parameter array (shared across particles)
-    START_PER_PARTICLE_BLOCK(part0, part);
-        SplineBoris_single_particle(
-            part,
-            bs,
-            by_ptrs,
-            bx_ptrs,
-            multipole_order,
-            length,
-            n_steps,
-            shift_x,
-            shift_y,
-            scale_b,
-            order,
-            inv_factorial_order,
-            knl,
-            ksl,
-            radiation_flag,
-            radiation_record
-        );
-    END_PER_PARTICLE_BLOCK;
+    track_splineboris_particles(
+        part0,
+        bs,
+        by_ptrs,
+        bx_ptrs,
+        multipole_order,
+        length,
+        track_length,
+        s_start,
+        n_steps,
+        shift_x,
+        shift_y,
+        scale_b,
+        order,
+        inv_factorial_order,
+        knl,
+        ksl,
+        radiation_flag,
+        radiation_record
+    );
 
     #ifndef __GNUC__
         free(by_storage);
@@ -98,6 +101,19 @@ void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
         free((void*)by_ptrs);
         free((void*)bx_ptrs);
     #endif
+}
+
+GPUFUN
+void SplineBoris_track_local_particle(SplineBorisData el, LocalParticle* part0){
+    SplineBoris_track_interval(
+        el,
+        part0,
+        SplineBorisData_get_length(el),
+        0.,
+        SplineBorisData_get_n_steps(el),
+        SplineBorisData_get_radiation_flag(el),
+        (SynchrotronRadiationRecordData) SplineBorisData_getp_internal_record(el, part0)
+    );
 }
 
 #endif /* XTRACK_SPLINEBORIS_H */

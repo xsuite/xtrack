@@ -38,6 +38,7 @@ scalar_vars = (
     (xo.Float64, 'mass0'),
     (xo.Float64, 't_sim'),
     (xo.Float64, 'time_s'),
+    (xo.Float64, 'time_s_error'),
     (xo.Float64, 'reference_turns'),
 )
 
@@ -71,6 +72,7 @@ per_particle_vars = (
         (xo.Float64, 'spin_y'),
         (xo.Float64, 'spin_z'),
         (xo.Float64, 'anomalous_magnetic_moment'),
+        (xo.Float64, 'cumulative_radiated_energy'),
         (xo.Int64, 'pdg_id'),
         (xo.Int64, 'particle_id'),
         (xo.Int64, 'at_element'),
@@ -259,15 +261,27 @@ class Particles(xo.HybridClass):
         time_s : float, optional
             Shared simulation clock [s], advanced at every completed turn or
             SyncTime frame. Particle arrival time is
-            time_s + (s - zeta) / (beta0 * c). Defaults to zero.
-            Assigning time_s resets reference_turns to NaN, so the tracker
-            initializes the counter from the new time on the next call.
+            time_s + time_s_error + (s - zeta) / (beta0 * c). Defaults to zero.
+            Assigning time_s resets time_s_error to zero and reference_turns
+            to NaN, so the tracker initializes the counter on the next call.
+        time_s_error : float, optional
+            Low word [s] of the compensated simulation clock. The reference
+            time is represented by the unevaluated sum time_s + time_s_error.
+            This is the rounding residual of time_s, not a separate time offset.
+            When setting the clock manually, assign time_s first, then
+            time_s_error and, if known, reference_turns. Defaults to zero.
         reference_turns : float, optional
             Accumulated reference revolutions at time_s, including fractional
             turns. Advanced by one per turn, or by frame_relative_length per
             SyncTime frame. Defaults to NaN, which initializes it from time_s
             on the next tracking call. Reset to NaN after changing the
             reference-turn map (line length / energy program).
+        cumulative_radiated_energy : array_like of float, optional
+            Physical energy radiated [eV]. Defaults to zero and is reset
+            at the end of a turn when the reference path length s is reset.
+            In kick_as_co and scale_as_co radiation modes, it is defined only
+            for the first particle; the other particles' values become NaN
+            when a mean radiation kick is applied.
         name : str, optional
             Optional label attached to this Particles object as ``name``.
             It does not affect particle identifiers or tracking.
@@ -394,6 +408,7 @@ class Particles(xo.HybridClass):
         self.mass0 = kwargs.get('mass0', PROTON_MASS_EV)
         self.t_sim = kwargs.get('t_sim', 0)
         self.time_s = kwargs.get('time_s', 0)
+        self.time_s_error = kwargs.get('time_s_error', 0.)
         # Persistent accumulated reference revolutions at time_s. NAN asks the
         # tracker to initialize from time_s. Assign this after time_s, whose
         # setter invalidates the counter, to preserve an explicitly supplied pair.
@@ -1066,8 +1081,8 @@ class Particles(xo.HybridClass):
 
         Incoming coordinates are interpreted in this object's current reference
         frame and copied without a time-coordinate transformation. This object's
-        ``time_s``, ``reference_turns`` and ``t_sim`` are retained; the incoming
-        values of these fields are ignored.
+        ``time_s``, ``time_s_error``, ``reference_turns`` and ``t_sim`` are retained;
+        the incoming values of these fields are ignored.
 
         Parameters
         ----------
@@ -1095,7 +1110,7 @@ class Particles(xo.HybridClass):
             raise NotImplementedError("Out of space, need to regenerate xobject")
 
         for tt, nn in self.scalar_vars:
-            if nn in ('t_sim', 'time_s', 'reference_turns'):
+            if nn in ('t_sim', 'time_s', 'time_s_error', 'reference_turns'):
                 # Added particles use the receiving collection's clock.
                 continue
             assert np.isclose(getattr(self, nn), getattr(part, nn),
@@ -1244,6 +1259,7 @@ class Particles(xo.HybridClass):
 
     @property
     def time_s(self):
+        """High word of the compensated reference time, in seconds."""
         return self._time_s
 
     @time_s.setter
@@ -1251,6 +1267,7 @@ class Particles(xo.HybridClass):
         # A new clock origin invalidates the accumulated reference turns.
         # Normal tracking updates both underlying fields together instead.
         self._time_s = value
+        self.time_s_error = 0.
         self.reference_turns = np.nan
 
     @property
@@ -1637,6 +1654,7 @@ class Particles(xo.HybridClass):
         self.spin_x = kwargs.get('spin_x', 0)
         self.spin_y = kwargs.get('spin_y', 0)
         self.spin_z = kwargs.get('spin_z', 0)
+        self.cumulative_radiated_energy = kwargs.get('cumulative_radiated_energy', 0)
 
         pdg_id = kwargs.get('pdg_id')
         pdg_id = get_pdg_id_from_name(pdg_id)

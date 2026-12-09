@@ -29,6 +29,7 @@
     _(double, mass0)             \
     _(double, t_sim)             \
     _(double, time_s)             \
+    _(double, time_s_error)       \
     _(double, reference_turns)
 
 // Phase-space coordinates represented by TPSAs during TPSA tracking.
@@ -65,7 +66,7 @@
     XT_LP_LOCAL_FIELDS(_)        \
     XT_LP_SPIN_FIELDS(_)
 
-// Mutable reference-particle fields remain scalar during TPSA tracking.
+// Mutable scalar fields remain scalar during TPSA tracking.
 #define XT_LP_REF_MUTABLE_FIELDS(_)       \
     _(double, p0c)                        \
     _(double, gamma0)                     \
@@ -73,7 +74,8 @@
     _(double, chi)                        \
     _(double, charge_ratio)               \
     _(double, weight)                     \
-    _(double, anomalous_magnetic_moment)
+    _(double, anomalous_magnetic_moment)  \
+    _(double, cumulative_radiated_energy)
 
 // All scalar reference-particle fields, as a names-only list.
 #define XT_LP_REF_FIELDS(_) \
@@ -128,7 +130,8 @@
     _(spin_x)                      \
     _(spin_y)                      \
     _(spin_z)                      \
-    _(anomalous_magnetic_moment)
+    _(anomalous_magnetic_moment)   \
+    _(cumulative_radiated_energy)
 
 // FREEZE_VAR_<var> can be defined to suppress changes to a coordinate/property <var>.
 // Flags are presence-style (`#define FREEZE_VAR_<var>`). We build a magic macro to test

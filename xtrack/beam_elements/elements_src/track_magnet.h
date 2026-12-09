@@ -337,6 +337,8 @@ void track_magnet_particles(
 
     double core_length, core_length_curved,factor_knl_ksl_body,
            factor_knl_ksl_edge,factor_backtrack_edge;
+    hxl *= weight;
+
     // Backtracking
     if (LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK)) {
         core_length = -length * weight;

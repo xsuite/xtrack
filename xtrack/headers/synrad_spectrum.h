@@ -32,6 +32,7 @@ void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
     double const mass_kg = mass / C_LIGHT / C_LIGHT * QELEM;
 
     double const delta  = LocalParticle_get_delta(part);
+    double const ptau_before = LocalParticle_get_ptau(part);
     double const gamma = gamma0 * (1 + delta); // Ultra-relativistic approximation
 
     double const r0_m = Q_coulomb * Q_coulomb/  (4 * PI * EPSILON_0 * mass_kg * C_LIGHT * C_LIGHT);
@@ -76,6 +77,34 @@ void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
       LocalParticle_add_to_py(part, *dpy_record);
     }
   }
+
+    // In kick_as_co and scale_as_co only the first particle radiates normally.
+    #if defined(XO_CONTEXT_CPU_SERIAL)
+        #ifdef XTRACK_SYNRAD_SCALE_SAME_AS_FIRST
+            int8_t const reference_radiation = 1;
+        #else
+            int8_t const reference_radiation =
+                LocalParticle_check_track_flag(part, XS_FLAG_SR_KICK_SAME_AS_FIRST);
+        #endif
+        if (reference_radiation && part->ipart != 0){
+            LocalParticle_set_cumulative_radiated_energy(part, NAN);
+            return;
+        }
+    #endif
+
+    // Energy decrement implied by the momentum kick, rationalized to
+    // avoid subtracting two nearly equal absolute energies.
+    double const beta0 = LocalParticle_get_beta0(part);
+    double const p0c = LocalParticle_get_p0c(part) * mass_ratio;
+    double const p_before = p0c * (1. + delta);
+    double const momentum_loss = beta0 * Delta_E_eV;
+    double const energy_sum = gamma0 * mass
+        * (2. + beta0 * (ptau_before + LocalParticle_get_ptau(part)));
+    double const radiated_energy = momentum_loss
+        * ((2. * p_before - momentum_loss) / energy_sum);
+    if (radiated_energy > 0.){
+        LocalParticle_add_to_cumulative_radiated_energy(part, radiated_energy);
+    }
 }
 
 GPUFUN
@@ -451,6 +480,8 @@ int64_t synrad_emit_total_energy_loss(LocalParticle *part, double B_T,
     if (energy_loss_total >= initial_energy)
         energy_loss_total = initial_energy;
 
+    LocalParticle_add_to_cumulative_radiated_energy(part, energy_loss_total);
+
     if (energy_loss_total >= initial_energy)
       LocalParticle_set_state(part, XT_LOST_ALL_E_IN_SYNRAD); // used to flag this kind of loss
     else{
@@ -496,6 +527,7 @@ int64_t synrad_emit_photons(LocalParticle *part, double B_T,
     double const initial_energy = (LocalParticle_get_energy0(part)
         + LocalParticle_get_ptau(part)*LocalParticle_get_p0c(part)) * mass_ratio; // eV
     double energy = initial_energy; // eV
+    double radiated_energy = 0.; // eV
     double n = RandomExponential_generate(part); // path_length / mean_free_path;
     while (n < synrad_average_number_of_photons(mass, q, beta0 * gamma0, B_T, lpath)) {
         nphot++;
@@ -503,9 +535,11 @@ int64_t synrad_emit_photons(LocalParticle *part, double B_T,
         double const energy_critical = c1 * (gamma*gamma*gamma0) * curv; // eV
         double const energy_loss = synrad_gen_photon_energy_normalized(part) * energy_critical; // eV
         if (energy_loss >= energy) {
+            radiated_energy += energy;
             energy = 0.0; // eV
             break;
         }
+        radiated_energy += energy_loss;
         energy -= energy_loss; // eV
         // beta_gamma = sqrt(gamma*gamma-1); // that's how beta gamma is
         n += RandomExponential_generate(part);
@@ -527,6 +561,8 @@ int64_t synrad_emit_photons(LocalParticle *part, double B_T,
           }
         }
     }
+
+    LocalParticle_add_to_cumulative_radiated_energy(part, radiated_energy);
 
     if (energy <= 0.0)
       LocalParticle_set_state(part, XT_LOST_ALL_E_IN_SYNRAD); // used to flag this kind of loss

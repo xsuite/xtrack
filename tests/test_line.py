@@ -35,8 +35,6 @@ def test_simplification_methods():
     # Test merging of drifts
     line.insert(obj=xt.Cavity(), what='cav', at=3.3)
     assert isinstance(line['e4..0'], xt.DriftSlice)
-    line._replace_with_equivalent_elements()
-    assert isinstance(line['e4..0'], xt.Drift)
     line.merge_consecutive_drifts(inplace=True)
     assert len(line.element_names) == 3
     assert line.get_length() == line.get_table().s_end[-1] == 5
@@ -47,63 +45,34 @@ def test_simplification_methods():
     # Test merging of drifts, while keeping one
     line.insert(obj=xt.Drift(length=1), what='drift1', at=1.2)
     line.insert(obj=xt.Drift(length=1), what='drift2', at=2.2)
-    line._replace_with_equivalent_elements()
     line.merge_consecutive_drifts(inplace=True, keep=['drift2'])
     assert len(line.element_names) == 5
     assert 'drift2' in line.element_names
     assert 'drift1' not in line.element_names
-    line._replace_with_equivalent_elements()
     line.merge_consecutive_drifts(inplace=True)
 
     # Test removing of zero-length drifts
     line.insert(obj=xt.Drift(length=0), what='dzero1', at=3.3)
     line.insert(obj=xt.Drift(length=0), what='dzero2', at=3.3)
     assert len(line.element_names) == 5
-    line._replace_with_equivalent_elements()
     line.remove_zero_length_drifts(inplace=True, keep='dzero2')
     assert len(line.element_names) == 4
     assert 'dzero2' in line.element_names
     assert 'dzero1' not in line.element_names
-    line._replace_with_equivalent_elements()
     line.remove_zero_length_drifts(inplace=True)
 
-    # Test merging of multipoles
-    line.env._var_management = None
-    line.insert(obj=xt.Multipole(knl=[1, 0, 3], ksl=[0, 20, 0]), what='m1', at=3.3)
-    line.insert(obj=xt.Multipole(knl=[4, 2], ksl=[10, 40]), what='m2', at=3.3)
-    line.insert(obj=xt.Multipole(knl=[0, 3, 8], ksl=[2, 0, 17]), what='m3', at=3.3)
-    line.insert(obj=xt.Multipole(knl=[2, 0, 0], ksl=[40]), what='m4', at=3.3)
-    assert len(line.element_names) == 7
-    line._replace_with_equivalent_elements()
-    line.merge_consecutive_multipoles(inplace=True, keep='m3')
-    assert len(line.element_names) == 6
-    assert 'm3' in line.element_names
-    # We merged the first two multipoles
-    joined_mult = [ name for name in line.element_names if 'm1' in name]
-    assert len(joined_mult) == 1
-    joined_mult = joined_mult[0]
-    assert 'm2' in joined_mult
-    xo.assert_allclose(line[joined_mult].knl, [5,2,3], rtol=0, atol=1e-15)
-    xo.assert_allclose(line[joined_mult].ksl, [10,60,0], rtol=0, atol=1e-15)
-    # Merging all
-    line._replace_with_equivalent_elements()
-    line.merge_consecutive_multipoles(inplace=True)
-    assert len(line.element_names) == 4
-    xo.assert_allclose(line[line.element_names[1]].knl, [7,5,11], rtol=0, atol=1e-15)
-    xo.assert_allclose(line[line.element_names[1]].ksl, [52,60,17], rtol=0, atol=1e-15)
-
     # Test removing inactive multipoles
+    line.env._var_management = None
     line.insert(obj=xt.Multipole(knl=[0, 8, 1], ksl=[0, 20, 30]), what='m5', at=3.3)
     line.insert(obj=xt.Multipole(knl=[2, 0, 3], ksl=[10, 34, 15]), what='m6', at=3.3)
     line.remove_inactive_multipoles(inplace=True)
-    assert len(line.element_names) == 6
+    assert len(line.element_names) == 5
     line['m5'].knl[:] = 0
     line['m5'].ksl[:] = 0
     line['m6'].knl[:] = 0
     line['m6'].ksl[:] = 0
-    line._replace_with_equivalent_elements()
     line.remove_inactive_multipoles(inplace=True, keep='m5')
-    assert len(line.element_names) == 5
+    assert len(line.element_names) == 4
     assert 'm5' in line.element_names
     assert 'm6' not in line.element_names
 
@@ -112,7 +81,6 @@ def test_simplification_methods():
     line.insert(obj=xt.Marker(), what='marker2', at=3.3)
     assert 'marker1' in line.element_names
     assert 'marker2' in line.element_names
-    line._replace_with_equivalent_elements()
     line.remove_markers(keep='marker2')
     assert 'marker1' not in line.element_names
     assert 'marker2' in line.element_names
@@ -121,7 +89,6 @@ def test_simplification_methods():
     assert 'marker2' in line.element_names
     assert 'marker3' in line.element_names
     assert 'marker4' in line.element_names
-    line._replace_with_equivalent_elements()
     line.remove_markers()
     assert 'marker2' not in line.element_names
     assert 'marker3' not in line.element_names

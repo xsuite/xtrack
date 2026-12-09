@@ -17,6 +17,7 @@ _REF_VARS: tuple[str, ...] = (
     "mass0",
     "t_sim",
     "time_s",
+    "time_s_error",
     "reference_turns",
     "beta0",
     "gamma0",
@@ -25,6 +26,7 @@ _REF_VARS: tuple[str, ...] = (
     "charge_ratio",
     "weight",
     "anomalous_magnetic_moment",
+    "cumulative_radiated_energy",
 )
 _DERIVED_COORDS = ("pzeta", "rvv", "rpp", "s")
 _LOCAL_COORDS = ("ax", "ay")
@@ -61,6 +63,7 @@ class TpsaParticleData(xo.Struct):
     mass0 = xo.Float64
     t_sim = xo.Float64
     time_s = xo.Float64
+    time_s_error = xo.Float64
     reference_turns = xo.Float64
     beta0 = xo.Float64
     gamma0 = xo.Float64
@@ -69,6 +72,7 @@ class TpsaParticleData(xo.Struct):
     charge_ratio = xo.Float64
     weight = xo.Float64
     anomalous_magnetic_moment = xo.Float64
+    cumulative_radiated_energy = xo.Float64
     line_length = xo.Float64
     pdg_id = xo.Int64
     particle_id = xo.Int64
@@ -190,8 +194,10 @@ class ParticlesTpsa:
         """A fresh single ``xt.Particles`` at the current const part (validation use)."""
         p = self._ref_particle.copy()
         p.time_s = self.time_s
+        p.time_s_error = self.time_s_error
         p.t_sim = self.t_sim
         p.reference_turns = self.reference_turns
+        p.cumulative_radiated_energy = self.cumulative_radiated_energy
         for c, v in zip(COORDS, self.const_part):
             setattr(p, c, [v])
         return p
@@ -207,6 +213,7 @@ class ParticlesTpsa:
 
     @property
     def time_s(self) -> float:
+        """High word of the compensated reference time, in seconds."""
         if self._xobject is not None:
             return float(self._xobject.time_s)
         return self._ref('time_s')
@@ -216,9 +223,24 @@ class ParticlesTpsa:
         # Match Particles: changing the clock origin invalidates its turn counter.
         if self._xobject is not None:
             self._xobject.time_s = value
+            self._xobject.time_s_error = 0.
             self._xobject.reference_turns = np.nan
         else:
             self._ref_particle.time_s = value
+
+    @property
+    def time_s_error(self) -> float:
+        """Low word of the compensated reference time, in seconds."""
+        if self._xobject is not None:
+            return float(self._xobject.time_s_error)
+        return self._ref('time_s_error')
+
+    @time_s_error.setter
+    def time_s_error(self, value):
+        if self._xobject is not None:
+            self._xobject.time_s_error = value
+        else:
+            self._ref_particle.time_s_error = value
 
     @property
     def reference_turns(self) -> float:
@@ -232,6 +254,20 @@ class ParticlesTpsa:
             self._xobject.reference_turns = value
         else:
             self._ref_particle.reference_turns = value
+
+    @property
+    def cumulative_radiated_energy(self) -> float:
+        """Cumulative radiated energy in eV, stored as a scalar."""
+        if self._xobject is not None:
+            return float(self._xobject.cumulative_radiated_energy)
+        return self._ref('cumulative_radiated_energy')
+
+    @cumulative_radiated_energy.setter
+    def cumulative_radiated_energy(self, value):
+        if self._xobject is not None:
+            self._xobject.cumulative_radiated_energy = value
+        else:
+            self._ref_particle.cumulative_radiated_energy = value
 
     @property
     def descriptor(self) -> madng_tpsa.Descriptor:

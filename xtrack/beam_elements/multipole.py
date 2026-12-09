@@ -113,6 +113,9 @@ class Multipole(_HasKnlKsl, _HasModelStraight, _HasIntegrator, BeamElement):
 
     _internal_record_class = SynchrotronRadiationRecord
 
+    def has_active_kick(self):
+        return bool(self.hxl or super().has_active_kick())
+
     @property
     def allow_loss_refinement(self):
         '''
