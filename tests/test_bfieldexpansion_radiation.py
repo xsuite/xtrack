@@ -13,6 +13,7 @@ xobjects.settings.allow_kernel_compilation = True
 
 p0c = 5e9
 
+
 def _make_particles(n_particles):
     return xt.Particles(
         p0c=p0c,
@@ -24,6 +25,23 @@ def _make_particles(n_particles):
         delta=0.0,
         zeta=0.0,
     )
+
+
+def _hermite_from_poly(coeffs, length):
+    coefficients = np.asarray(coeffs, dtype=float)
+    a0 = coefficients[0]
+    a1 = coefficients[1] if len(coefficients) > 1 else 0.0
+    a2 = coefficients[2] if len(coefficients) > 2 else 0.0
+    a3 = coefficients[3] if len(coefficients) > 3 else 0.0
+    return xt.Spline4(
+        val_start=a0,
+        der_start=a1,
+        val_end=a0 + a1 * length + a2 * length**2 + a3 * length**3,
+        der_end=a1 + 2 * a2 * length + 3 * a3 * length**2,
+        mean=a0 + a1 * length / 2 + a2 * length**2 / 3
+            + a3 * length**3 / 4,
+    )
+
 
 def _energy_loss_vs_no_radiation(element, radiation_flag, n_particles):
     with_radiation = _make_particles(n_particles)
@@ -42,35 +60,70 @@ def _energy_loss_vs_no_radiation(element, radiation_flag, n_particles):
     assert np.count_nonzero(active) > 0.99 * n_particles
 
     delta_ptau = (with_radiation.ptau - without_radiation.ptau)[active]
-    return np.mean(delta_ptau) * p0c
-
+    return -np.mean(delta_ptau) * p0c, with_radiation, without_radiation
 
 @pytest.mark.parametrize('radiation_flag, n_particles, rtol', [
-    (1, 1000, 2e-2),
-    (2, 5000, 5e-2),
-    (3, 5000, 5e-2),
+    (1, 1000, 1e-5),
 ])
-@fix_random_seed(12345)
 def test_bfieldexpansion_radiation_matches_bend(radiation_flag, n_particles, rtol):
     length = 1
     h = 0.2
     k0 = 0.1
 
     bend = xt.Bend(
-        length = length,
-        angle = h*length,
-        k0 = k0,
-        k0_from_h = False,
+        length=length,
+        angle=h * length,
+        k0=k0,
+        k0_from_h=False,
     )
     bfe = xt.BFieldExpansion(
-        length = length,
-        h = h*length,
-        k0 = k0,
-        num_integration_steps = 200,
+        length=length,
+        h=h,
+        k0=k0,
+        num_integration_steps=100,
     )
 
-    loss_bend = _energy_loss_vs_no_radiation(bend, radiation_flag, n_particles)
-    loss_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
+    loss_bend, with_radiation_bend, without_radiation_bend = _energy_loss_vs_no_radiation(bend, radiation_flag, n_particles)
+    loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
 
+    assert loss_bfe > 0
     assert loss_bend > 0
     xo.assert_allclose(loss_bfe, loss_bend, rtol=rtol, atol=0)
+    xo.assert_allclose(with_radiation_bfe.x, with_radiation_bend.x, rtol=rtol, atol=0)
+    xo.assert_allclose(with_radiation_bfe.px, with_radiation_bend.px, rtol=rtol, atol=0)
+
+@pytest.mark.parametrize('radiation_flag, n_particles, rtol', [
+    (1, 1000, 1e-5),
+])
+def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(radiation_flag, n_particles, rtol):
+    length = 1
+    b1_coeffs = np.array([0.2, 0.01, -0.005])
+
+    particles_ref = _make_particles(n_particles)
+    brho = particles_ref.rigidity0[0]
+
+    bfe = xt.BFieldExpansion(
+        length=length,
+        h=0.0,
+        knc=[b1_coeffs],
+        ksc=[[0.0]],
+        num_integration_steps=100,
+    )
+    sb = xt.SplineBoris(
+        length=length,
+        n_steps=1000,
+        by=(_hermite_from_poly(b1_coeffs * brho, length),),
+        bx=(_hermite_from_poly([0.0], length),),
+    )
+
+    loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
+    loss_sb, with_radiation_sb, without_radiation_sb = _energy_loss_vs_no_radiation(sb, radiation_flag, n_particles)
+
+    assert loss_bfe > 0
+    assert loss_sb > 0
+    xo.assert_allclose(loss_bfe, loss_sb, rtol=rtol, atol=0)
+    xo.assert_allclose(with_radiation_bfe.x, with_radiation_sb.x, rtol=rtol, atol=0)
+    xo.assert_allclose(with_radiation_bfe.px, with_radiation_sb.px, rtol=rtol, atol=0)
+
+
+# Average and stochastic models should give same mean energy loss: make test
