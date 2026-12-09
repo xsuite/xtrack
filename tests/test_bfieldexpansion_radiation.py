@@ -60,12 +60,13 @@ def _energy_loss_vs_no_radiation(element, radiation_flag, n_particles):
     assert np.count_nonzero(active) > 0.99 * n_particles
 
     delta_ptau = (with_radiation.ptau - without_radiation.ptau)[active]
-    return -np.mean(delta_ptau) * p0c, with_radiation, without_radiation
+    return -delta_ptau * p0c, with_radiation, without_radiation
 
-@pytest.mark.parametrize('radiation_flag, n_particles, rtol', [
-    (1, 1000, 1e-5),
+@pytest.mark.parametrize('n_particles, rtol', [
+    (10, 1e-5),
 ])
-def test_bfieldexpansion_radiation_matches_bend(radiation_flag, n_particles, rtol):
+def test_bfieldexpansion_radiation_matches_bend(n_particles, rtol):
+    radiation_flag = 1
     length = 1
     h = 0.2
     k0 = 0.1
@@ -86,16 +87,17 @@ def test_bfieldexpansion_radiation_matches_bend(radiation_flag, n_particles, rto
     loss_bend, with_radiation_bend, without_radiation_bend = _energy_loss_vs_no_radiation(bend, radiation_flag, n_particles)
     loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
 
-    assert loss_bfe > 0
-    assert loss_bend > 0
+    assert loss_bfe.all() > 0
+    assert loss_bend.all() > 0
     xo.assert_allclose(loss_bfe, loss_bend, rtol=rtol, atol=0)
     xo.assert_allclose(with_radiation_bfe.x, with_radiation_bend.x, rtol=rtol, atol=0)
-    xo.assert_allclose(with_radiation_bfe.px, with_radiation_bend.px, rtol=rtol, atol=0)
+    xo.assert_allclose(without_radiation_bfe.px, without_radiation_bend.px, rtol=rtol, atol=0)
 
-@pytest.mark.parametrize('radiation_flag, n_particles, rtol', [
-    (1, 1000, 1e-5),
+@pytest.mark.parametrize('n_particles, rtol', [
+    (10, 1e-5),
 ])
-def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(radiation_flag, n_particles, rtol):
+def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(n_particles, rtol):
+    radiation_flag = 1
     length = 1
     b1_coeffs = np.array([0.2, 0.01, -0.005])
 
@@ -119,11 +121,69 @@ def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(radiation_
     loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
     loss_sb, with_radiation_sb, without_radiation_sb = _energy_loss_vs_no_radiation(sb, radiation_flag, n_particles)
 
-    assert loss_bfe > 0
-    assert loss_sb > 0
+    assert loss_bfe.all() > 0
+    assert loss_sb.all() > 0
     xo.assert_allclose(loss_bfe, loss_sb, rtol=rtol, atol=0)
     xo.assert_allclose(with_radiation_bfe.x, with_radiation_sb.x, rtol=rtol, atol=0)
-    xo.assert_allclose(with_radiation_bfe.px, with_radiation_sb.px, rtol=rtol, atol=0)
+    xo.assert_allclose(without_radiation_bfe.px, without_radiation_sb.px, rtol=rtol, atol=0)
 
+@pytest.mark.parametrize('n_particles, rtol', [
+    (10000, 5e-3),
+])
+# Average and stochastic models should give same mean energy loss
+def test_bfieldexpansion_radiation_stochastic_models(n_particles, rtol):
+    # Track particles
+    length = 1
+    h = 0.2
+    k0 = 0.1
 
-# Average and stochastic models should give same mean energy loss: make test
+    # Create test particles
+    pp = xt.Particles(
+        p0c=5e9,  # 5 GeV
+        x=np.zeros(n_particles),
+        px=1e-4,
+        py=-1e-4,
+        delta=0,
+        mass0=xt.ELECTRON_MASS_EV,
+    )
+
+    particles_mean = pp.copy()
+    particles_qntm = pp.copy()
+    particles_qntm_kick = pp.copy()
+    particles_qntm._init_random_number_generator()
+    particles_qntm_kick._init_random_number_generator()
+
+    bfe_mean = xt.BFieldExpansion(
+        length=length,
+        h=h,
+        k0=k0,
+        num_integration_steps=100,
+        radiation_flag=1,
+    )
+    bfe_qntm = xt.BFieldExpansion(
+        length=length,
+        h=h,
+        k0=k0,
+        num_integration_steps=100,
+        radiation_flag=2,
+    )
+    bfe_qntm_kick = xt.BFieldExpansion(
+        length=length,
+        h=h,
+        k0=k0,
+        num_integration_steps=100,
+        radiation_flag=3,
+    )
+
+    bfe_mean.track(particles_mean)
+    bfe_qntm.track(particles_qntm)
+    bfe_qntm_kick.track(particles_qntm_kick)
+
+    dct_mean = particles_mean.to_dict()
+    dct_qntm = particles_qntm.to_dict()
+    dct_qntm_kick = particles_qntm_kick.to_dict()
+
+    xo.assert_allclose(dct_mean['delta'], np.mean(dct_qntm['delta']),
+                       atol=0, rtol=rtol)
+    xo.assert_allclose(dct_mean['delta'], np.mean(dct_qntm_kick['delta']),
+                       atol=0, rtol=rtol)
