@@ -217,6 +217,140 @@ def test_radiation_analysis_with_decelerating_cavity():
         twiss_one_decelerating.partition_numbers.sum(), 4, rtol=1e-4)
 
 
+@for_all_test_contexts
+@pytest.mark.parametrize('model', ['mean', 'quantum', 'quantum-kick'])
+def test_radiated_energy_accumulation(test_context, model):
+    line = xt.Line(elements=[
+        xt.Multipole(length=1., knl=[.01], hxl=.01),
+        xt.Drift(length=.2),
+        xt.Multipole(length=1., knl=[.01], hxl=.01),
+    ])
+    line.particle_ref = xt.Particles('electron', p0c=10e9)
+    line.build_tracker(_context=test_context)
+    line.configure_radiation(model=model)
+
+    n_part = 128
+    p = line.build_particles(x=np.zeros(n_part), delta=.01)
+    p.cumulative_radiated_energy = 2.
+    p._init_random_number_generator(seeds=np.arange(n_part, dtype=np.uint32) + 1234)
+    ctx2np = test_context.nparray_from_context_array
+    energy_before = ctx2np(p.energy).copy()
+
+    line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
+    cumulative_energy = line.record_last_track.cumulative_radiated_energy
+    radiated_energy = cumulative_energy[:, -1] - cumulative_energy[:, 0]
+
+    assert np.all(cumulative_energy[:, 0] == 2.)
+    assert np.any(radiated_energy > 0.)
+    assert np.all(np.diff(cumulative_energy, axis=1) >= 0.)
+    assert np.array_equal(cumulative_energy[:, 1], cumulative_energy[:, 2])
+    xo.assert_allclose(radiated_energy, energy_before - ctx2np(p.energy),
+                       rtol=1e-7, atol=1e-4)
+    assert np.all(ctx2np(p.cumulative_radiated_energy) == 0.)
+
+
+@for_all_test_contexts
+@pytest.mark.parametrize('strength', [0., 1e-4])
+def test_weak_mean_radiated_energy(test_context, strength):
+    line = xt.Line(elements=[xt.Quadrupole(
+        length=.3, k1=strength, num_multipole_kicks=64)])
+    line.particle_ref = xt.Particles('electron', p0c=20e9)
+    line.build_tracker(_context=test_context)
+    line.configure_radiation(model='mean')
+    p = line.build_particles(x=.001, delta=.001)
+    ctx2np = test_context.nparray_from_context_array
+    gamma = 1.001 * ctx2np(p.gamma0)[0]
+    r0 = qe / (4 * np.pi * epsilon_0 * p.mass0)
+    expected = (2. / 3. * r0 * p.mass0 * gamma**2
+                * (ctx2np(p.p0c)[0] / p.mass0)**2 * (strength * .001)**2 * .3)
+    line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
+    radiated_energy = line.record_last_track.cumulative_radiated_energy[0, -1]
+    xo.assert_allclose(radiated_energy, expected, rtol=1e-4, atol=0.)
+
+
+@pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
+def test_radiated_energy_as_co(radiation_method):
+    # Only the first particle accumulates its physical radiation loss.
+    line = xt.Line(elements=[
+        xt.Bend(length=1., angle=.01, num_multipole_kicks=8),
+        xt.Drift(length=.2),
+        xt.Bend(length=.7, angle=-.006, num_multipole_kicks=6),
+    ])
+    line.particle_ref = xt.Particles('electron', p0c=10e9)
+    if radiation_method == 'scale_as_co':
+        line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = True
+    line.build_tracker(_context=xo.ContextCpu())
+    line.configure_radiation(model='mean')
+    line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = (
+        radiation_method == 'kick_as_co')
+    p = line.build_particles(delta=[0., .01, -.02], x=[0., .001, -.002])
+    p.cumulative_radiated_energy = 2.
+    energy_before = p.energy[0]
+    line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
+    cumulative_energy = line.record_last_track.cumulative_radiated_energy
+    assert np.all(p.state == 1)
+    assert np.all(cumulative_energy[:, 0] == 2.)
+    assert cumulative_energy[0, 1] > 2.
+    assert cumulative_energy[0, 2] == cumulative_energy[0, 1]
+    assert cumulative_energy[0, 3] > cumulative_energy[0, 2]
+    radiated_energy = cumulative_energy[0, -1] - 2.
+    xo.assert_allclose(radiated_energy, energy_before - p.energy[0],
+                       rtol=1e-7, atol=1e-4)
+    assert np.all(np.isnan(cumulative_energy[1:, 1:]))
+    assert np.all(p.cumulative_radiated_energy == 0.)
+
+
+@pytest.mark.parametrize('form', ['thick slices', 'thin slices', 'RFMultipole'])
+def test_radiation_analysis_counts_only_the_radiated_energy(form):
+    result = {}
+    for case in ('Cavity', form):
+        line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+        if case == 'RFMultipole':
+            line.append('decelerating', xt.RFMultipole(
+                voltage=20e6, frequency=2852 * clight / line.get_length(),
+                phase=1.5 * np.pi, knl=[0.], ksl=[0.], pn=[0.], ps=[0.]))
+        else:
+            line.append('decelerating', xt.Cavity(length=1., voltage=20e6,
+                                                  harmonic=2852, phase=1.5 * np.pi))
+        if case.endswith('slices'):
+            line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+                xt.Teapot(4, mode=case.split()[0]), name='decelerating')])
+        line.build_tracker(_context=xo.ContextCpu())
+        line.configure_radiation(model='mean')
+        tw = line.twiss(radiation_analysis=True)
+        xo.assert_allclose(tw.energy_loss, tw.cumulative_radiated_energy[-1],
+                           rtol=1e-14, atol=0.)
+        result[case] = tw
+
+    assert result[form].energy_loss > 2e8
+    xo.assert_allclose(result[form].energy_loss, result['Cavity'].energy_loss,
+                       rtol=1e-6, atol=0.)
+    xo.assert_allclose(result[form].partition_numbers.sum(), 4, rtol=1e-4, atol=0.)
+    xo.assert_allclose(result[form].partition_numbers,
+                       result['Cavity'].partition_numbers, rtol=1e-5, atol=0.)
+
+
+def test_radiation_analysis_preserves_loss_at_line_boundary():
+    line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+    line.build_tracker(_context=xo.ContextCpu())
+    line.configure_radiation(model='mean')
+    tw = line.twiss(radiation_analysis=True)
+    losses = np.diff(tw.cumulative_radiated_energy)
+    radiating = np.flatnonzero(losses > 0.)
+    i_start = radiating[len(radiating) // 2] + 1
+    start = tw.name[i_start]
+    wrapped = line.twiss(start=start, radiation_analysis=True)
+    xo.assert_allclose(np.diff(wrapped.cumulative_radiated_energy),
+                       np.r_[losses[i_start:], losses[:i_start]],
+                       rtol=1e-12, atol=1e-6)
+
+    # Move a radiating element to the end, immediately before the turn reset.
+    line.cycle(start, inplace=True)
+    cycled = line.twiss(radiation_analysis=True)
+    assert np.diff(cycled.cumulative_radiated_energy)[-1] > 0.
+    xo.assert_allclose(cycled.energy_loss, tw.energy_loss, rtol=1e-6, atol=0.)
+
+
 @for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 @pytest.mark.parametrize('thick', [False, True])
 @fix_random_seed(8438475)
