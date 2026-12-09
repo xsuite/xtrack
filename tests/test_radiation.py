@@ -13,7 +13,8 @@ from scipy.constants import epsilon_0, hbar
 import xobjects as xo
 import xpart as xp
 import xtrack as xt
-from xobjects.test_helpers import for_all_test_contexts, fix_random_seed
+from xobjects.test_helpers import (
+    allow_kernel_compilation, for_all_test_contexts, fix_random_seed)
 
 import pytest
 
@@ -269,6 +270,7 @@ def test_weak_mean_radiated_energy(test_context, strength):
 
 
 @pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
+@allow_kernel_compilation
 def test_radiated_energy_as_co(radiation_method):
     # Only the first particle accumulates its physical radiation loss.
     line = xt.Line(elements=[
