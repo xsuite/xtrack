@@ -168,7 +168,7 @@ def test_optimize_converts_slices_directly(test_context, element_type):
     for index in range(3):
         kick = line[f'e..{index}']
         assert isinstance(kick, expected_type)
-        np.testing.assert_allclose(kick.knl, knl[:len(kick.knl)] / 3, rtol=0, atol=1e-16)
+        xo.assert_allclose(kick.knl, knl[:len(kick.knl)] / 3, rtol=0, atol=1e-16)
     line.track(particles)
     line.track(particles, backtrack=True)
     line.track(particles)

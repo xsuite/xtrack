@@ -323,6 +323,7 @@ def test_single_pipeline_branch_preserves_line_sampling(test_context):
     env.new('corrector', xt.Multipole, ksl=['kick'])
     env.new('collective', xt.Marker)
     env.get('collective').iscollective = True
+    env.get('collective').move(_context=test_context)
     line = env.new_line(components=['arc', 'collective', 'corrector'])
     line.enable_time_dependent_vars = True
     line.dt_update_time_dependent_vars = 1e-6
@@ -345,7 +346,7 @@ def test_single_pipeline_branch_preserves_line_sampling(test_context):
 @for_all_test_contexts(excluding=('ContextPyopencl',))
 def test_pipeline_reference_momentum_with_element_updates(test_context, hold):
     """Preserve element-driven reference updates when splitting a track call."""
-    marker = HoldEveryTurn() if hold else xt.Marker()
+    marker = HoldEveryTurn() if hold else xt.Marker(_context=test_context)
     marker.iscollective = True
     line = xt.Line(elements=[
         xt.Drift(length=120.),
