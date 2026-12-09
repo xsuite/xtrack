@@ -1871,17 +1871,26 @@ class Tracker:
                 'Multi-element monitor is only supported on CPU trackers for now.')
         assert isinstance(multi_element_monitor_at, (list, tuple, np.ndarray)), \
             '`multi_element_monitor_at` must be a list, tuple or array of element names'
-        indices_obs = tt.rows.indices[multi_element_monitor_at]
+        names = tuple(multi_element_monitor_at)
+        cached = getattr(self, '_multi_element_monitor_mapping_cache', None)
+        if cached is not None and cached[0] is tt and cached[1] == names:
+            return cached[2], cached[3].copy()
+
+        indices_obs = tt.rows.indices[list(names)]
         if len(indices_obs) != len(multi_element_monitor_at):
             missing = set(multi_element_monitor_at) - set(
-                tt.rows.names[indices_obs])
+                tt.name[indices_obs])
             raise ValueError(f'Elements not found in line: {missing}')
 
         at_element_mapping = np.zeros(len(tt), dtype=np.int64)
         at_element_mapping[:] = -1
         at_element_mapping[indices_obs] = np.arange(len(indices_obs), dtype=np.int64)
 
-        return at_element_mapping, tt.name[indices_obs] # to ensure the right order
+        obs_names = tt.name[indices_obs] # to ensure the right order
+        # Retain only the latest selection; tracker/table replacement invalidates
+        # it. Each monitor owns its names, so user edits cannot corrupt the cache.
+        self._multi_element_monitor_mapping_cache = (tt, names, at_element_mapping, obs_names)
+        return at_element_mapping, obs_names.copy()
 
     def _get_multi_element_monitor(self, multi_element_monitor_at, particles,
                                    num_turns, tpsa_descriptor=None,

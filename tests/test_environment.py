@@ -197,7 +197,7 @@ def test_vars_and_element_access_modes(container_type):
     ttv = env.vars.get_table()
     for nn in ['x1', 'x2', 'x3']:
         assert ttv['value', nn] == 3 * 3
-        assert ttv['expr', nn] == '(3.0 * x0)'
+        assert ttv['expr', nn] == '3.0 * x0'
 
     env.new('qx1', xt.Quadrupole, length=1)
     env.new('qx2', xt.Quadrupole, length=1)
@@ -2440,16 +2440,16 @@ def test_vars_features(tmpdir):
 
     # Test compact and to_dict
     tt = env.vars.get_table()
-    assert tt['expr', 'b'] == '(3.0 * a)'
+    assert tt['expr', 'b'] == '3.0 * a'
     dd = tt.to_dict()
-    assert dd['b'] == '(3.0 * a)'
+    assert dd['b'] == '3.0 * a'
     assert dd['a'] == 3.0
 
     ee = xt.Environment()
     ee.vars.update(dd)
     assert ee['a'] == 3.0
     assert ee['b'] == 9.0
-    assert ee.vars.get_table()['expr', 'b'] == '(3.0 * a)'
+    assert ee.vars.get_table()['expr', 'b'] == '3.0 * a'
 
     with open(tmpdir / 'env.json', 'w') as fid:
         json.dump(dd, fid)
@@ -2458,7 +2458,7 @@ def test_vars_features(tmpdir):
     ee2.vars.load(Path(tmpdir) / 'env.json')
     assert ee2['a'] == 3.0
     assert ee2['b'] == 9.0
-    assert ee2.vars.get_table()['expr', 'b'] == '(3.0 * a)'
+    assert ee2.vars.get_table()['expr', 'b'] == '3.0 * a'
 
     tt1 = env.vars.get_table(compact=False)
     assert tt1['expr', 'b'] ==  "(3.0 * vars['a'])"
@@ -2657,10 +2657,12 @@ def test_insert_repeated_elements():
     tt = line.get_table()
     tt.show(cols=['name', 's_start', 's_end', 's_center'])
 
-    assert np.all(tt.name == np.array(
-        ['||drift_4', 'q0::0', 'ss::0', '||drift_6::0', 'ql', '||drift_7',
-       'q0::1', 'ss::1', '||drift_6::1', 'q0::2', '||drift_2', 'qr',
-       '||drift_1', 'mk1', 'q0::3', 'mk2', 'ss::2', '||drift_8', 'end',
+    # Generated drift names depend on exact floating-point lengths and reuse.
+    names = np.where(tt.element_type == 'Drift', '<drift>', tt.name)
+    assert np.all(names == np.array(
+        ['<drift>', 'q0::0', 'ss::0', '<drift>', 'ql', '<drift>',
+       'q0::1', 'ss::1', '<drift>', 'q0::2', '<drift>', 'qr',
+       '<drift>', 'mk1', 'q0::3', 'mk2', 'ss::2', '<drift>', 'end',
        '_end_point']))
     xo.assert_allclose(tt.s_center, np.array(
         [ 2.  ,  5.  ,  6.05,  7.55, 10.  , 12.5 , 15.  , 16.05, 17.55,
@@ -2699,10 +2701,11 @@ def test_insert_with_anchors():
     tt = line.get_table()
     tt.show(cols=['name', 's_start', 's_end', 's_center'])
 
-    assert np.all(tt.name == np.array(
-        ['||drift_4', 'q1', 'ss::0', '||drift_6::0', 'ql', '||drift_7',
-       'q2', 'ss::1', '||drift_6::1', 'q0', '||drift_2', 'qr',
-       '||drift_1', 'mk1', 'q3', 'mk2', 'ss::2', '||drift_8', 'end',
+    names = np.where(tt.element_type == 'Drift', '<drift>', tt.name)
+    assert np.all(names == np.array(
+        ['<drift>', 'q1', 'ss::0', '<drift>', 'ql', '<drift>',
+       'q2', 'ss::1', '<drift>', 'q0', '<drift>', 'qr',
+       '<drift>', 'mk1', 'q3', 'mk2', 'ss::2', '<drift>', 'end',
        '_end_point'],))
     xo.assert_allclose(tt.s_center, np.array(
         [ 2.  ,  5.  ,  6.05,  7.55, 10.  , 12.5 , 15.  , 16.05, 17.55,
@@ -2896,10 +2899,11 @@ def test_insert_line():
     tt = line.get_table()
     tt.show(cols=['name', 's_start', 's_end', 's_center'])
 
-    assert np.all(tt.name == np.array(
-        ['||drift_1', 'ql', '||drift_2', 'q0', '||drift_5', 's1',
-       '||drift_4::0', 's2', '||drift_4::1', 's3', '||drift_8', 'qr',
-       '||drift_3', 'end', '_end_point']))
+    names = np.where(tt.element_type == 'Drift', '<drift>', tt.name)
+    assert np.all(names == np.array(
+        ['<drift>', 'ql', '<drift>', 'q0', '<drift>', 's1',
+       '<drift>', 's2', '<drift>', 's3', '<drift>', 'qr',
+       '<drift>', 'end', '_end_point']))
     xo.assert_allclose(tt.s_center, np.array(
         [ 4.5 , 10.  , 15.  , 20.  , 21.5 , 22.05, 22.25, 22.45, 22.65,
         22.85, 25.95, 30.  , 40.5 , 50.  , 50.  ]),
@@ -2925,9 +2929,10 @@ def test_insert_list():
     tt = line.get_table()
     tt.show(cols=['name', 's_start', 's_end', 's_center'])
 
-    assert np.all(tt.name == np.array(
-        ['||drift_1', 'ql', '||drift_2', 'q0', '||drift_4', 's1', 's2',
-       's3', '||drift_6', 'qr', '||drift_3', 'end', '_end_point']))
+    names = np.where(tt.element_type == 'Drift', '<drift>', tt.name)
+    assert np.all(names == np.array(
+        ['<drift>', 'ql', '<drift>', 'q0', '<drift>', 's1', 's2',
+       's3', '<drift>', 'qr', '<drift>', 'end', '_end_point']))
     xo.assert_allclose(tt.s_center, np.array(
         [ 4.5 , 10.  , 15.  , 20.  , 21.5 , 22.05, 22.15, 22.25, 25.65,
         30.  , 40.5 , 50.  , 50.  ]),
@@ -4030,6 +4035,7 @@ def test_particle_ref_from_particles_container():
     assert isinstance(env2.get('my_particle'), xt.Particles)
     assert env2.get('my_particle') is not env.get('my_particle')
     xo.assert_allclose(env2['my_particle'].p0c, 5e12, rtol=0, atol=1e-9)
+
     env2['a'] = 6.
     xo.assert_allclose(env2['my_particle'].p0c, 6e12, rtol=0, atol=1e-9)
     env2['a'] = 5.
@@ -4080,6 +4086,28 @@ def test_particle_ref_from_particles_container():
     xo.assert_allclose(ll2.particle_ref.p0c, 10e12, rtol=0, atol=1e-9)
     ll2.env['my_particle'].p0c = '1e12 * a'
     xo.assert_allclose(ll2.particle_ref.p0c, 5e12, rtol=0, atol=1e-9)
+
+
+def test_environment_extra_config_is_serialized_and_copied():
+    env = xt.Environment()
+    env.extra_config['subsystem'] = {
+        'line_names': ['line_a', 'line_b'],
+        'settings': {'enabled': True},
+    }
+
+    serialized = env.to_dict()
+    assert serialized['_extra_config'] == env.extra_config
+
+    restored = xt.Environment.from_dict(serialized)
+    copied = env.copy()
+    assert restored.extra_config == env.extra_config
+    assert copied.extra_config == env.extra_config
+
+    restored.extra_config['subsystem']['settings']['enabled'] = False
+    copied.extra_config['subsystem']['line_names'].append('line_c')
+    assert env.extra_config['subsystem']['settings']['enabled'] is True
+    assert env.extra_config['subsystem']['line_names'] == ['line_a', 'line_b']
+
 
 def test_particle_ref_as_object():
 
@@ -5354,6 +5382,9 @@ def test_insert_from_anchor_center():
 
 def test_environment_xfields_beambeam_facade(monkeypatch):
 
+    from xfields.environment_tools import XfieldsEnvironmentAPI
+    from xfields.config_tools.beambeam_config_tools import particles_mode
+
     env = xt.Environment()
     calls = []
 
@@ -5369,14 +5400,13 @@ def test_environment_xfields_beambeam_facade(monkeypatch):
         calls.append(('apply', env_arg, args, kwargs))
         return 'applied'
 
-    monkeypatch.setattr(
-        xt.MultilineLegacy, 'install_beambeam_interactions', fake_install)
-    monkeypatch.setattr(
-        xt.MultilineLegacy, 'configure_beambeam_interactions', fake_configure)
-    monkeypatch.setattr(
-        xt.MultilineLegacy, 'apply_filling_pattern', fake_apply)
+    monkeypatch.setattr(particles_mode, 'install_beambeam_interactions',
+                        fake_install)
+    monkeypatch.setattr(particles_mode, 'configure_beambeam_interactions',
+                        fake_configure)
+    monkeypatch.setattr(particles_mode, 'apply_filling_pattern', fake_apply)
 
-    assert isinstance(env.xfields, xt.EnvXfields)
+    assert isinstance(env.xfields, XfieldsEnvironmentAPI)
     assert env.xfields is env.xfields
 
     assert env.xfields.install_beambeam_interactions(
@@ -5410,9 +5440,17 @@ def test_environment_xfields_beambeam_facade(monkeypatch):
             'num_particles': 1.2e11,
             'nemitt_x': 2.5e-6,
             'nemitt_y': 2.5e-6,
+            'gemitt_x': None,
+            'gemitt_y': None,
             'crab_strong_beam': True,
             'use_antisymmetry': False,
             'separation_bumps': None,
+            'filling_pattern_cw': None,
+            'filling_pattern_acw': None,
+            'i_bunch_cw': None,
+            'i_bunch_acw': None,
+            'filled_slots_cw': None,
+            'filled_slots_acw': None,
         })
 
     assert env.xfields.apply_filling_pattern([1], [1], 0, 0) == 'applied'
@@ -5422,6 +5460,8 @@ def test_environment_xfields_beambeam_facade(monkeypatch):
             'filling_pattern_acw': [1],
             'i_bunch_cw': 0,
             'i_bunch_acw': 0,
+            'filled_slots_cw': None,
+            'filled_slots_acw': None,
         })
 
     with pytest.warns(

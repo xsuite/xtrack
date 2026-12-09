@@ -124,7 +124,7 @@ class Environment:
         self.ref = EnvRef(self)
         self._elements = EnvElements(self)
         self._particles_container = EnvParticles(self)
-        self._xfields = EnvXfields(self)
+        self._xfields = None
         self._xcoll = None
         self._enable_name_clash_check = True
         self._last_context = None
@@ -163,6 +163,7 @@ class Environment:
         if particles is not None:
             self._particles.update(particles)
 
+        self.extra_config = {}
         self.metadata = {}
 
     def _init_var_management(self, dct=None):
@@ -196,6 +197,8 @@ class Environment:
 
     def __setstate__(self, state):
         self.__dict__.update(state)
+        if '_extra_config' not in self.__dict__:
+            self._extra_config = {}
         self._lines_weakrefs = WeakSet()
         self._line_composers = WeakKeyDictionary()
         self.aperture._env_ref = ref(self)
@@ -311,6 +314,20 @@ class Environment:
     @metadata.setter
     def metadata(self, value):
         self._metadata = value
+
+    @property_with_doc_group("Editing, Inspection, Variables and Configuration")
+    def extra_config(self):
+        """Internal configuration associated with the environment.
+
+        Unlike :attr:`metadata`, this dictionary is intended for configuration
+        owned by Xsuite subsystems. It is included in environment
+        serialization and copying.
+        """
+        return self._extra_config
+
+    @extra_config.setter
+    def extra_config(self, value):
+        self._extra_config = value
 
     @doc_group("Editing, Inspection, Variables and Configuration")
     def new(self, name, prototype=None, mode=None, at=None, from_=None,
@@ -865,7 +882,8 @@ class Environment:
         -------
         Environment
             Independent copy of the environment, including elements, lines,
-            particles, variables, expressions and metadata.
+            particles, variables, expressions, extra configuration and
+            metadata.
         """
         return self.__class__.from_dict(
             self.to_dict(include_aperture=True), with_progress=with_progress)
@@ -904,7 +922,7 @@ class Environment:
         else:
             pars_with_expr = []
 
-        formatter = xd.refs.CompactFormatter(scope=None)
+        formatter = xd.refs.MadxFormatter(scope=None)
 
         for rr in pars_with_expr:
             # Assign expressions by string to avoid having to deal with the
@@ -1153,6 +1171,7 @@ class Environment:
                 else:
                     out['_bb_config'][nn] = vv
 
+        out["_extra_config"] = deepcopy(self.extra_config)
         out["metadata"] = deepcopy(self.metadata)
 
         if include_aperture and (len(self.aperture.profiles) or len(self.aperture.pipes)):
@@ -1264,6 +1283,8 @@ class Environment:
 
         if "metadata" in dct:
             out.metadata = dct["metadata"]
+        if "_extra_config" in dct:
+            out.extra_config = deepcopy(dct["_extra_config"])
 
         return out
 
@@ -1543,9 +1564,16 @@ class Environment:
 
         Returns
         -------
-        xfields : xtrack.environment.EnvXfields
+        xfields : xfields.XfieldsEnvironmentAPI
             Accessor exposing Xfields helper methods.
         """
+        if self._xfields is None:
+            try:
+                from xfields.environment_tools import XfieldsEnvironmentAPI
+                self._xfields = XfieldsEnvironmentAPI(self)
+            except ImportError as error:
+                raise ImportError(
+                    "Please install Xfields to use this feature.") from error
         return self._xfields
 
     @property_with_doc_group("Editing, Inspection, Variables and Configuration")
@@ -2501,7 +2529,8 @@ class Environment:
 
     @doc_group("Upcoming deprecations")
     def configure_beambeam_interactions(self, num_particles,
-                                        nemitt_x, nemitt_y,
+                                        nemitt_x=None, nemitt_y=None,
+                                        gemitt_x=None, gemitt_y=None,
                                         crab_strong_beam=True,
                                         use_antisymmetry=False,
                                         separation_bumps=None):
@@ -2520,6 +2549,9 @@ class Environment:
             Horizontal normalized emittance.
         nemitt_y : float
             Vertical normalized emittance.
+        gemitt_x, gemitt_y : float, optional
+            Geometric transverse emittances. Provide at most one of
+            ``nemitt_*`` and ``gemitt_*`` in each plane.
         crab_strong_beam : bool, optional
             Whether to include strong-beam crabbing.
         use_antisymmetry : bool, optional
@@ -2541,13 +2573,16 @@ class Environment:
             num_particles=num_particles,
             nemitt_x=nemitt_x,
             nemitt_y=nemitt_y,
+            gemitt_x=gemitt_x, gemitt_y=gemitt_y,
             crab_strong_beam=crab_strong_beam,
             use_antisymmetry=use_antisymmetry,
             separation_bumps=separation_bumps)
 
     @doc_group("Upcoming deprecations")
-    def apply_filling_pattern(self, filling_pattern_cw, filling_pattern_acw,
-                              i_bunch_cw, i_bunch_acw):
+    def apply_filling_pattern(
+            self, filling_pattern_cw=None, filling_pattern_acw=None,
+            i_bunch_cw=None, i_bunch_acw=None, *,
+            filled_slots_cw=None, filled_slots_acw=None):
         """
         Deprecated alias for ``env.xfields.apply_filling_pattern(...)``.
 
@@ -2561,6 +2596,9 @@ class Environment:
             Filling pattern for the clockwise beam.
         filling_pattern_acw : array_like
             Filling pattern for the anticlockwise beam.
+        filled_slots_cw, filled_slots_acw : array_like, optional
+            Sparse filled physical slots for each beam. Mutually exclusive
+            with the corresponding filling pattern.
         i_bunch_cw : int
             Bunch index for the clockwise beam.
         i_bunch_acw : int
@@ -2575,11 +2613,16 @@ class Environment:
              'in a future version. Please use '
              '`Environment.xfields.apply_filling_pattern(...)` instead.',
              FutureWarning, stacklevel=2)
-        return self.xfields.apply_filling_pattern(
+        kwargs = dict(
             filling_pattern_cw=filling_pattern_cw,
             filling_pattern_acw=filling_pattern_acw,
             i_bunch_cw=i_bunch_cw,
             i_bunch_acw=i_bunch_acw)
+        if filled_slots_cw is not None or filled_slots_acw is not None:
+            kwargs.update(
+                filled_slots_cw=filled_slots_cw,
+                filled_slots_acw=filled_slots_acw)
+        return self.xfields.apply_filling_pattern(**kwargs)
 
 
 Environment.__doc_groups__ = _ENVIRONMENT_DOC_GROUP_COLLECTOR.collect(Environment)
@@ -2921,131 +2964,6 @@ class EnvParticles:
         self.remove(name)
 
 
-class EnvXfields:
-    """
-    Accessor for Xfields-related environment helpers.
-
-    Instances are available as ``env.xfields`` and expose helpers for
-    beam-beam configuration workflows.
-    """
-
-    def __init__(self, env):
-        self.env = env
-
-    def install_beambeam_interactions(self, clockwise_line, anticlockwise_line,
-                                      ip_names,
-                                      num_long_range_encounters_per_side,
-                                      num_slices_head_on,
-                                      harmonic_number, bunch_spacing_buckets,
-                                      sigmaz,
-                                      delay_at_ips_slots=None):
-        """
-        Install beam-beam interactions in two lines.
-
-        Parameters
-        ----------
-        clockwise_line : str or xtrack.Line
-            Clockwise line or line name.
-        anticlockwise_line : str or xtrack.Line
-            Anticlockwise line or line name.
-        ip_names : sequence of str
-            Interaction point names.
-        num_long_range_encounters_per_side : int or sequence of int
-            Number of long-range encounters per side.
-        num_slices_head_on : int
-            Number of longitudinal slices for head-on interactions.
-        harmonic_number : int
-            RF harmonic number.
-        bunch_spacing_buckets : int
-            Bunch spacing in RF buckets.
-        sigmaz : float
-            RMS bunch length.
-        delay_at_ips_slots : sequence of int, optional
-            Delay at interaction points in bunch slots.
-
-        Returns
-        -------
-        object
-            Result returned by the underlying beam-beam installation helper.
-        """
-        return MultilineLegacy.install_beambeam_interactions(
-            self.env,
-            clockwise_line=clockwise_line,
-            anticlockwise_line=anticlockwise_line,
-            ip_names=ip_names,
-            num_long_range_encounters_per_side=num_long_range_encounters_per_side,
-            num_slices_head_on=num_slices_head_on,
-            harmonic_number=harmonic_number,
-            bunch_spacing_buckets=bunch_spacing_buckets,
-            sigmaz=sigmaz,
-            delay_at_ips_slots=delay_at_ips_slots)
-
-    def configure_beambeam_interactions(self, num_particles,
-                                        nemitt_x, nemitt_y,
-                                        crab_strong_beam=True,
-                                        use_antisymmetry=False,
-                                        separation_bumps=None):
-        """
-        Configure installed beam-beam interactions.
-
-        Parameters
-        ----------
-        num_particles : float
-            Number of particles per bunch.
-        nemitt_x : float
-            Horizontal normalized emittance.
-        nemitt_y : float
-            Vertical normalized emittance.
-        crab_strong_beam : bool, optional
-            Whether to include strong-beam crabbing.
-        use_antisymmetry : bool, optional
-            Whether to use antisymmetry when configuring the interactions.
-        separation_bumps : object, optional
-            Separation bump configuration passed to the underlying helper.
-
-        Returns
-        -------
-        object
-            Result returned by the underlying beam-beam configuration helper.
-        """
-        return MultilineLegacy.configure_beambeam_interactions(
-            self.env,
-            num_particles=num_particles,
-            nemitt_x=nemitt_x,
-            nemitt_y=nemitt_y,
-            crab_strong_beam=crab_strong_beam,
-            use_antisymmetry=use_antisymmetry,
-            separation_bumps=separation_bumps)
-
-    def apply_filling_pattern(self, filling_pattern_cw, filling_pattern_acw,
-                              i_bunch_cw, i_bunch_acw):
-        """
-        Apply filling patterns to the configured beam-beam interactions.
-
-        Parameters
-        ----------
-        filling_pattern_cw : array_like
-            Filling pattern for the clockwise beam.
-        filling_pattern_acw : array_like
-            Filling pattern for the anticlockwise beam.
-        i_bunch_cw : int
-            Bunch index for the clockwise beam.
-        i_bunch_acw : int
-            Bunch index for the anticlockwise beam.
-
-        Returns
-        -------
-        object
-            Result returned by the underlying filling-pattern helper.
-        """
-        return MultilineLegacy.apply_filling_pattern(
-            self.env,
-            filling_pattern_cw=filling_pattern_cw,
-            filling_pattern_acw=filling_pattern_acw,
-            i_bunch_cw=i_bunch_cw,
-            i_bunch_acw=i_bunch_acw)
-
-
 class EnvRef:
     """
     Reference container for environment objects.
@@ -3299,6 +3217,7 @@ def _reverse_element(env, name):
         for i in range(0, len(ee.ksl), 2):
             ee_ref.ksl[i] = -(ee_ref.ksl[i]._expr or ee_ref.ksl[i]._value)
 
+    _exchange_fields('edge_entry_active', 'edge_exit_active')
     _exchange_fields('edge_entry_model', 'edge_exit_model')
     _exchange_fields('edge_entry_angle', 'edge_exit_angle')
     _exchange_fields('edge_entry_angle_fdown', 'edge_exit_angle_fdown')
@@ -3616,7 +3535,7 @@ class EnvVars:
         value = np.array([self.env._xdeps_vref[kk]._value for kk in name])
 
         if compact:
-            formatter = xd.refs.CompactFormatter(scope=None)
+            formatter = xd.refs.MadxFormatter(scope=None)
             expr = []
             expr_obj_list = []
             for kk in name:
