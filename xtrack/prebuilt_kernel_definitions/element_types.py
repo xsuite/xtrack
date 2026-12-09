@@ -72,6 +72,7 @@ ONLY_XTRACK_ELEMENTS = [
     ThickSliceCrabCavity,
     ThickSliceMultipole,
     ThickSliceBFieldExpansion,
+    ThickSliceSplineBoris,
     # Thin slices
     ThinSliceBend,
     ThinSliceRBend,

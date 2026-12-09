@@ -342,6 +342,8 @@ void track_splineboris_particles(
     const double* const *bx,
     const int      multipole_order,
     const double   length,
+    const double   track_length,
+    const double   s_start,
     const int      n_steps,
     const double   shift_x,
     const double   shift_y,
@@ -355,14 +357,14 @@ void track_splineboris_particles(
 ){
 
     // ----------------------------------------------------------------------
-    //  Set up longitudinal stepping in local s \in [0, length]
+    //  Step over an interval of the field map defined on [0, length]
     // ----------------------------------------------------------------------
     const int8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
-    const double ds = (backtrack ? -length : length) / n_steps;
+    const double ds = (backtrack ? -track_length : track_length) / n_steps;
 
     // Local s coordinate for stepping through the element.
-    // Backtracking traverses the same field map from length to 0.
-    double s_local = backtrack ? length : 0.;
+    // Backtracking traverses the same interval from its end to its start.
+    double s_local = backtrack ? s_start + track_length : s_start;
 
     // ----------------------------------------------------------------------
     //  Loop over Boris substeps
@@ -407,10 +409,10 @@ void track_splineboris_particles(
     // ----------------------------------------------------------------------
     //  Write back global s to LocalParticle
     // ----------------------------------------------------------------------
-    // s: Add signed element length to particle's s coordinate (like Drift element).
+    // s: Add signed interval length to particle's s coordinate (like Drift element).
     START_PER_PARTICLE_BLOCK(part0, part);
         if (LocalParticle_get_state(part) > 0){
-            LocalParticle_add_to_s(part, backtrack ? -length : length);
+            LocalParticle_add_to_s(part, backtrack ? -track_length : track_length);
         }
     END_PER_PARTICLE_BLOCK;
 
