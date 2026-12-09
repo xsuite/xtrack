@@ -7,7 +7,8 @@ import numpy as np
 import xobjects as xo
 
 from ..base_element import BeamElement
-from ._common import _for_docstring_alignment
+from ._common import _for_docstring_alignment, SynchrotronRadiationRecord
+from ..random import RandomUniformAccurate, RandomExponential
 
 
 _FIELD_VALUE_NAMES = (
@@ -646,6 +647,9 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         If False (default), retain canonical momenta and store the exit
         vector potential on the particles. This is a boundary convention,
         independent of the integrator: classical RK4 is not exactly symplectic.
+    radiation_flag : int, optional
+        Radiation model flag. ``0`` disables radiation, non-zero values select
+        synchrotron radiation models as for other thick elements.
 
     The three profiles can have independent sizes and polynomial degrees.
     No manual padding is needed, either between profiles or for the integral
@@ -661,8 +665,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     if its coefficients will be set later. Scalar strengths k0 through k3
     and their skew counterparts remain writable even when initially omitted.
     Updates rebuild the cached field expansion. NumPy
-    conversions return detached copies. This element does not radiate yet,
-    even when radiation is enabled for the line. Spin tracking follows the
+    conversions return detached copies. Spin tracking follows the
     Thomas-BMT equation using the evaluated magnetic field.
 
     ``Environment.new`` and ``Environment.set`` accept coefficient matrices
@@ -755,7 +758,11 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
 
         "pkin_const": xo.Int64,
         "s_start": xo.Float64,
+        "radiation_flag": xo.Int64,
     }
+
+    _depends_on = [RandomUniformAccurate, RandomExponential]
+    _internal_record_class = SynchrotronRadiationRecord
 
     _rename = _BFieldExpansionGeometry._geometry_rename
 
@@ -805,7 +812,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
                  h=0, s_start=0, knl=None, ksl=None, kscale=1.,
                  k0=0., k1=0., k2=0., k3=0., k0s=0., k1s=0., k2s=0., k3s=0.,
                  integrator='rk4', num_integration_steps=10, pkin_const=False,
-                 **kwargs):
+                 radiation_flag=0, **kwargs):
         if 'ksol' in kwargs:
             raise TypeError('ksol is not supported; use ksolc')
         if 'nstep' in kwargs:
@@ -856,6 +863,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
                                            knc.shape[1] - 1, len(ksolc))
 
         kwargs['pkin_const'] = int(pkin_const)
+        kwargs['radiation_flag'] = int(radiation_flag)
 
         # Store one extra scalar-potential order for the y derivative in By.
         kwargs['_ncoef'] = kwargs['num_phi'] + 2

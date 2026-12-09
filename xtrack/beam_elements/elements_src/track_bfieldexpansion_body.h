@@ -125,7 +125,9 @@ void TRACK_EXPANSION(
     LocalParticle* part0,
     const double length,
     double s_start,
-    const int64_t nstep)
+    const int64_t nstep,
+    const int64_t radiation_flag,
+    SynchrotronRadiationRecordData radiation_record)
 {
     double ds = length / nstep;
 
@@ -137,10 +139,15 @@ void TRACK_EXPANSION(
 
     int pkin_const = BFieldExpansionData_get_pkin_const(el);
 
+#ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+    double dp_record_exit, dpx_record_exit, dpy_record_exit;
+#endif
+
     START_PER_PARTICLE_BLOCK(part0, part);
         HamiltonianFlow flow;
         FieldValue v;
         int valid = 1;
+        int lost_in_synrad = 0;
         const double beta0  = LocalParticle_get_beta0(part);
         const double chi    = LocalParticle_get_chi(part);
         const double gamma0 = LocalParticle_get_gamma0(part);
@@ -178,6 +185,8 @@ void TRACK_EXPANSION(
         double ztmp[6];
         double spintmp[3] = {0.0, 0.0, 0.0};
         for (int step = 0; valid && step < nstep; ++step) {
+            double zold[6];
+            for (int i = 0; i < 6; ++i) zold[i] = z[i];
             double k1[6], k2[6], k3[6], k4[6];	
             double ks1[3] = {0.0, 0.0, 0.0};
             double ks2[3] = {0.0, 0.0, 0.0};
@@ -221,6 +230,57 @@ void TRACK_EXPANSION(
             for (int i = 0; i < 6; ++i) z[i] += ds * (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]) / 6.0;
             if (track_spin) for (int i = 0; i < 3; ++i) spin[i] += ds * (ks1[i] + 2.0*ks2[i] + 2.0*ks3[i] + ks4[i]) / 6.0;
 
+#ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+            if (radiation_flag && ds > 0) {
+                double zmid[6];
+                for (int i = 0; i < 6; ++i) zmid[i] = 0.5 * (zold[i] + z[i]);
+
+                if (HAMILTONIAN_FLOW(&f, beta0, chi, s + 0.5 * ds, zmid, &flow) != 0) {
+                    valid = 0;
+                    break;
+                }
+
+                const double mass0_kg = mass0 * QELEM / (C_LIGHT * C_LIGHT);
+                const double brho_ref = mass0_kg * beta0 * gamma0 * C_LIGHT
+                    / (q0 * QELEM);
+                const double B_perp_T = compute_b_perp_mod(
+                    zmid[1] - chi * flow.pot.Ax,
+                    zmid[3] - chi * flow.pot.Ay,
+                    flow.delta,
+                    flow.pot.Bx * brho_ref,
+                    flow.pot.By * brho_ref,
+                    flow.pot.Bs * brho_ref);
+                const double l_path = ds * (1.0 + f.h * zmid[0])
+                    * flow.one_plus_delta / flow.root;
+
+                if (EVALUATE_EXPANSION(&f, z[0], z[2], s + ds, &v) != 0) {
+                    valid = 0;
+                    break;
+                }
+
+                LocalParticle_set_px(part, z[1]);
+                LocalParticle_set_py(part, z[3]);
+                LocalParticle_update_ptau(part, z[5]);
+                LocalParticle_set_ax(part, chi * v.Ax);
+                LocalParticle_set_ay(part, chi * v.Ay);
+
+                magnet_radiation(part, B_perp_T, ds, l_path,
+                                 radiation_flag, radiation_record,
+                                 &dp_record_exit, &dpx_record_exit,
+                                 &dpy_record_exit);
+
+                z[1] = LocalParticle_get_px(part);
+                z[3] = LocalParticle_get_py(part);
+                z[5] = LocalParticle_get_ptau(part);
+
+                if (LocalParticle_get_state(part) == XT_LOST_ALL_E_IN_SYNRAD) {
+                    lost_in_synrad = 1;
+                    valid = 0;
+                    break;
+                }
+            }
+#endif
+
             s += ds;
         }
 
@@ -229,7 +289,9 @@ void TRACK_EXPANSION(
         if (!valid) {
             // The curved coordinate chart is singular at 1 + h*x == 0.
             // Leave the last committed particle coordinates intact.
-            LocalParticle_set_state(part, XT_INVALID_BFIELD_EXPANSION);
+            if (!lost_in_synrad) {
+                LocalParticle_set_state(part, XT_INVALID_BFIELD_EXPANSION);
+            }
         }
         else {
             if (pkin_const) {
