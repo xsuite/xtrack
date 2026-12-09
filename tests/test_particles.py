@@ -13,18 +13,23 @@ import xpart as xp
 
 
 @pytest.mark.parametrize('particle_class', [xt.Particles, xt.ParticlesTpsa])
-def test_time_assignment_invalidates_reference_turns(particle_class):
-    p = particle_class(p0c=1e9, time_s=1e-6, reference_turns=3.25)
-    # Explicit initial clock pairs survive construction.
+def test_time_assignment_resets_clock(particle_class):
+    p = particle_class(p0c=1e9, time_s=1e-6, time_s_error=1e-23,
+                       reference_turns=3.25)
     assert p.time_s == 1e-6
+    assert p.time_s_error == 1e-23
     assert p.reference_turns == 3.25
+
     p.time_s = 2e-6
-    assert p.time_s == p._xobject.time_s == 2e-6
+    assert p.time_s == 2e-6
+    assert p.time_s_error == 0.
     assert np.isnan(p.reference_turns)
-    assert np.isnan(p._xobject.reference_turns)
-    # An explicit counter can also be supplied after choosing a new time.
+
+    # The residual and counter can be supplied after choosing a new time.
+    p.time_s_error = -1e-23
     p.reference_turns = 4.25
-    assert p.reference_turns == p._xobject.reference_turns == 4.25
+    assert p.time_s_error == -1e-23
+    assert p.reference_turns == 4.25
 
 
 @pytest.mark.parametrize('reference_turns', [np.nan, 3.25])
@@ -51,19 +56,22 @@ def test_merge_particles_rejects_different_reference_turns(other_turns):
 @pytest.mark.parametrize('reference_turns', [np.nan, 3.25])
 @pytest.mark.parametrize('incoming_clock', [
     {},
-    {'time_s': 7e-5, 'reference_turns': 42., 't_sim': 3e-6},
+    {'time_s': 7e-5, 'time_s_error': -1e-21, 'reference_turns': 42., 't_sim': 3e-6},
 ])
 def test_add_particles_retains_receiving_clock(reference_turns, incoming_clock):
     first = xt.Particles(p0c=1e9, x=1., _capacity=3,
-                         time_s=2e-5, reference_turns=reference_turns, t_sim=2e-6)
+                         time_s=2e-5, time_s_error=1e-21,
+                         reference_turns=reference_turns, t_sim=2e-6)
     # Secondary-particle producers need not supply clock metadata. Even explicit
     # incoming clocks do not change the receiving frame or transform coordinates.
     second = xt.Particles(p0c=1e9, x=2., zeta=28., s=7., at_turn=5,
                           **incoming_clock)
-    incoming_before = (second.time_s, second.reference_turns, second.t_sim)
+    incoming_before = (second.time_s, second.time_s_error,
+                       second.reference_turns, second.t_sim)
     first.add_particles(second)
 
     assert first.time_s == 2e-5
+    assert first.time_s_error == 1e-21
     np.testing.assert_equal(first.reference_turns, reference_turns)
     assert first.t_sim == 2e-6
     added = (first.state > 0) & (first.x == 2.)
@@ -72,7 +80,8 @@ def test_add_particles_retains_receiving_clock(reference_turns, incoming_clock):
     xo.assert_allclose(first.s[added], [7.], rtol=0, atol=0)
     np.testing.assert_equal(first.at_turn[added], [5])
     np.testing.assert_equal(
-        (second.time_s, second.reference_turns, second.t_sim), incoming_before)
+        (second.time_s, second.time_s_error, second.reference_turns, second.t_sim),
+        incoming_before)
 
 
 @pytest.mark.parametrize('reference', [{'q0': 2.}, {'mass0': 2*xt.PROTON_MASS_EV}])
@@ -392,3 +401,19 @@ def test_twiss_kinetic_momentum_is_kept_through_a_reference_energy_increase():
 
     xo.assert_allclose(tw['kin_px', 'after_step'] * 1.1e9, tw['kin_px', 'step'] * 1e9, rtol=1e-12)
     xo.assert_allclose(tw['kin_py', 'after_step'] * 1.1e9, tw['kin_py', 'step'] * 1e9, rtol=1e-12)
+
+
+def test_clock_residual_survives_particle_storage():
+    p = xt.Particles(p0c=1e9, x=[1., 2.], time_s=1e-6, time_s_error=1e-23,
+                     reference_turns=3.25)
+    for particles in (p.copy(), p.filter(np.array([True, False])),
+                      xt.Particles.merge([p, p]),
+                      xt.Particles.from_dict(p.to_dict()),
+                      xt.Particles.from_dict(p.to_dict(compact=True)),
+                      xt.Particles.from_pandas(p.to_pandas())):
+        assert particles.time_s == 1e-6
+        assert particles.time_s_error == 1e-23
+        assert particles.reference_turns == 3.25
+    record = p.to_dict()
+    del record['time_s_error']
+    assert xt.Particles.from_dict(record).time_s_error == 0.
