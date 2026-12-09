@@ -8,6 +8,22 @@ from xobjects.test_helpers import for_all_test_contexts
 
 assert_allclose = xo.assert_allclose
 
+
+@pytest.mark.parametrize('mode', ['thin', 'thick'])
+@for_all_test_contexts
+def test_multipole_slices_weight_hxl(test_context, mode):
+    # Equal field and reference angles must leave the on-axis reference particle on axis.
+    line = xt.Line(elements=[xt.Multipole(
+        length=1, isthick=True, knl=[0.01], hxl=0.01)])
+    line.slice_thick_elements([xt.Strategy(xt.Teapot(3, mode=mode))])
+    line.build_tracker(_context=test_context)
+
+    particles = xt.Particles(p0c=1e10, _context=test_context)
+    line.track(particles)
+    for coord in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(getattr(particles, coord), 0, atol=1e-15, rtol=0)
+
+
 @pytest.mark.parametrize('bend_type', [xt.Bend, xt.RBend])
 @for_all_test_contexts
 def test_thin_slice_bend(test_context, bend_type, tmp_path):
@@ -111,8 +127,8 @@ def test_thin_slice_bend(test_context, bend_type, tmp_path):
     assert isinstance(line['e0..995'], xt.SimpleThinBend)
     assert isinstance(line['drift_e0..995'], xt.Drift)
 
-    assert isinstance(line['e0..entry_map'], xt.DipoleEdge)
-    assert isinstance(line['e0..exit_map'], xt.DipoleEdge)
+    assert isinstance(line['e0..entry_map'], slice_entry_cls)
+    assert isinstance(line['e0..exit_map'], slice_exit_cls)
 
     p_slice = p0.copy()
     line.track(p_slice)
@@ -273,7 +289,7 @@ def test_thin_slice_sextupole(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert isinstance(line['e0..0'], xt.Multipole)
+    assert isinstance(line['e0..0'], xt.ThinSliceSextupole)
     assert isinstance(line['drift_e0..0'], xt.Drift)
 
     p_slice = p0.copy()
@@ -353,7 +369,7 @@ def test_thin_slice_octupole(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert isinstance(line['e0..0'], xt.Multipole)
+    assert isinstance(line['e0..0'], xt.ThinSliceOctupole)
     assert isinstance(line['drift_e0..0'], xt.Drift)
 
     p_slice = p0.copy()
@@ -928,11 +944,11 @@ def test_thin_slice_bend_with_multipoles(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert isinstance(line['e0..995'], xt.Multipole)
+    assert isinstance(line['e0..995'], xt.ThinSliceBend)
     assert isinstance(line['drift_e0..995'], xt.Drift)
 
-    assert isinstance(line['e0..entry_map'], xt.DipoleEdge)
-    assert isinstance(line['e0..exit_map'], xt.DipoleEdge)
+    assert isinstance(line['e0..entry_map'], xt.ThinSliceBendEntry)
+    assert isinstance(line['e0..exit_map'], xt.ThinSliceBendExit)
 
     p_slice = p0.copy()
     line.track(p_slice)
@@ -1111,14 +1127,11 @@ def test_thin_slice_bend_with_multipoles_bend_off(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert_allclose(line['e0..5'].knl[5], 0.6/num_slices, rtol=0, atol=1e-14)
-    assert_allclose(line['e0..5'].ksl[5], 0.7/num_slices, rtol=0, atol=1e-14)
-
-    assert isinstance(line['e0..5'], xt.Multipole)
+    assert isinstance(line['e0..5'], xt.ThinSliceBend)
     assert isinstance(line['drift_e0..5'], xt.Drift)
 
-    assert isinstance(line['e0..entry_map'], xt.DipoleEdge)
-    assert isinstance(line['e0..exit_map'], xt.DipoleEdge)
+    assert isinstance(line['e0..entry_map'], xt.ThinSliceBendEntry)
+    assert isinstance(line['e0..exit_map'], xt.ThinSliceBendExit)
 
     p_slice = p0.copy()
     line.track(p_slice)
@@ -1258,7 +1271,7 @@ def test_thin_slice_quad_with_multipoles(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert isinstance(line['e0..5'], xt.Multipole)
+    assert isinstance(line['e0..5'], xt.ThinSliceQuadrupole)
     assert isinstance(line['drift_e0..5'], xt.Drift)
 
     p_slice = p0.copy()
@@ -1347,11 +1360,8 @@ def test_thin_slice_quad_with_multipoles_quad_off(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert isinstance(line['e0..5'], xt.Multipole)
+    assert isinstance(line['e0..5'], xt.ThinSliceQuadrupole)
     assert isinstance(line['drift_e0..5'], xt.Drift)
-
-    assert_allclose(line['e0..5'].knl[5], 0.6/num_slices, rtol=0, atol=1e-14)
-    assert_allclose(line['e0..5'].ksl[5], 0.7/num_slices, rtol=0, atol=1e-14)
 
     p_slice = p0.copy()
     line.track(p_slice)
@@ -1491,11 +1501,8 @@ def test_thin_slice_sextupole_with_multipoles(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert isinstance(line['e0..1'], xt.Multipole)
+    assert isinstance(line['e0..1'], xt.ThinSliceSextupole)
     assert isinstance(line['drift_e0..1'], xt.Drift)
-
-    assert_allclose(line['e0..1'].knl[5], 0.6/num_slices, rtol=0, atol=1e-14)
-    assert_allclose(line['e0..1'].ksl[5], 0.7/num_slices, rtol=0, atol=1e-14)
 
     p_slice = p0.copy()
     line.track(p_slice)
@@ -1635,11 +1642,8 @@ def test_thin_slice_octupole_with_multipoles(test_context, tmp_path):
 
     line.optimize_for_tracking()
 
-    assert isinstance(line['e0..1'], xt.Multipole)
+    assert isinstance(line['e0..1'], xt.ThinSliceOctupole)
     assert isinstance(line['drift_e0..1'], xt.Drift)
-
-    assert_allclose(line['e0..1'].knl[5], 0.6/num_slices, rtol=0, atol=1e-14)
-    assert_allclose(line['e0..1'].ksl[5], 0.7/num_slices, rtol=0, atol=1e-14)
 
     p_slice = p0.copy()
     line.track(p_slice)

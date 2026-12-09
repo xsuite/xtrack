@@ -12,15 +12,21 @@ COMMON_SLICE_XO_FIELDS = {
     'slice_offset': xo.Float64,
 }
 
-def _raise_if_parent_has_transverse_rotation(parent):
-    if parent.rot_x_rad != 0 or parent.rot_y_rad != 0:
-        raise ValueError(
-            'Equivalent elements do not support parent `rot_x_rad` or '
-            '`rot_y_rad` different from zero.')
+
+class _ThinSliceHasKnlKsl:
+    @property
+    def hxl(self):
+        return getattr(self._parent, 'hxl', 0) * self.weight
+
+    def has_active_kick(self):
+        return bool(self.weight and self._parent.has_active_kick())
+
+    def get_total_knl_ksl(self):
+        knl, ksl = self._parent.get_total_knl_ksl()
+        return self.weight * knl, self.weight * ksl
 
 
 class _SliceBase:
-
     allow_rot_and_shift = False
     _skip_in_to_dict = ['_parent']
     has_backtrack = True

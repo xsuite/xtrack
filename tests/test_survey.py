@@ -314,9 +314,9 @@ def test_survey_rbend_straight_body_element_frames():
 
 @for_all_test_contexts
 @pytest.mark.parametrize(
-    'slice_mode',
-    [None, 'thin', 'thick'],
-    ids=['no_slice', 'thin_slice', 'thick_slice'])
+    'slice_mode,optimize',
+    [(None, False), ('thin', False), ('thin', True), ('thick', False)],
+    ids=['no_slice', 'thin_slice', 'optimized_thin_slice', 'thick_slice'])
 @pytest.mark.parametrize(
     'tilted',
     [False, True],
@@ -325,12 +325,8 @@ def test_survey_rbend_straight_body_element_frames():
     'orientation',
     ['cw', 'acw'],
     ids=['cw', 'acw'])
-@pytest.mark.parametrize(
-    'transform_to_actual_elements',
-    [False, True],
-    ids=['no_actual_elements', 'actual_elements'])
 def test_survey_slicing(test_context, slice_mode, tilted, orientation,
-                        transform_to_actual_elements):
+                        optimize):
 
     line = xt.Line(
         elements=[
@@ -388,11 +384,10 @@ def test_survey_slicing(test_context, slice_mode, tilted, orientation,
     else:
         line.vars['tilt_bend_deg'] = 0
 
-    if slice_mode == 'thin' and transform_to_actual_elements:
-        line.discard_tracker()
-        line._replace_with_equivalent_elements()
-        line.build_tracker(_context=test_context)
-        assert isinstance(line['e1..1'], xt.Multipole)
+    if slice_mode == 'thin' and optimize:
+        line.optimize_for_tracking(keep_markers=True)
+        expected_type = xt.ThinSliceBend if tilted else xt.SimpleThinBend
+        assert isinstance(line['e1..1'], expected_type)
 
     sv = line.survey()
     assert_allclose(sv.Z[-1], 0, rtol=0, atol=1e-13)

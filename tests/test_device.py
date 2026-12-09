@@ -6,6 +6,7 @@
 import numpy as np
 import pytest
 
+import xobjects as xo
 import xtrack as xt
 
 MISALIGNMENT = dict(
@@ -229,9 +230,9 @@ def test_optimize_devices_as_drifts(model, sliced):
     assert line['before'].length == 4.25
     assert line['before'].model == model
     line.track(particles)
-    for field in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        np.testing.assert_allclose(
-            getattr(particles, field), getattr(expected, field),
+    for coord in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(
+            getattr(particles, coord), getattr(expected, coord),
             atol=5e-14, rtol=0)
 
 
