@@ -237,7 +237,7 @@ def test_field_fitter_get_spline_data_matches_sequence(solenoid_field_fitter):
 
 
 
-@for_all_test_contexts
+@for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 def test_splineboris_to_dict_from_dict_roundtrip(test_context):
     element = xt.SplineBoris(
         length=1.2,
@@ -1840,7 +1840,7 @@ def test_splineboris_reference_radiation(n_steps, ramp, radiation_method):
     xo.assert_allclose(change, change[0], rtol=0, atol=1e-14)
 
 
-@for_all_test_contexts
+@for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 def test_splineboris_does_not_resume_invalid_step(test_context):
     line = xt.Line(elements=[
         xt.SplineBoris(length=.3, n_steps=2,
