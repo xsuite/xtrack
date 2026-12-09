@@ -104,18 +104,23 @@ def edge_xofields(default_flags, params=()):
 class _HasEdges:
     """Mixin for elements with an edge at each face.
 
-    ``_edge_models`` maps the model names of the element to mask bits; None
-    if the element only has ``edge_*_active``. The default mask is the one of
-    the ``_edge_<face>_flags`` xofields.
-
-    Each face has its own settings.
-
-    Wanted, not implemented: an exit setting given as None would follow the
-    entry one (live) until set again. It was removed as too large a change
-    for now; see the notes at EDGE_ACTIVE in edge_flags.h.
+    Properties
+    ----------
+    _edge_models
+        Maps the available edge model names of the element to mask bits. Can be None if not
+        provided by the element (i.e. if only ``_edge_<face>_active`` is defined).
+    _edge_<face>_flags
+        Flags of the ``<face>`` (``entry`` or ``exit``) face. See ``FLAGS`` for more details.
+        Defaults to the settings implied by the ``edge_<face>_active`` and ``edge_<face>_model``
+        attributes, depending on the element.
+    _edge_<face>_active
+        Whether the edge on the ``<face>`` side is enabled.
     """
-
-    _edge_models = None
+    _edge_models: dict[str, int] | None
+    _edge_entry_flags: int
+    _edge_exit_flags: int
+    _edge_entry_active: bool
+    _edge_exit_active: bool
 
     @classmethod
     def get_available_edge_models(cls):

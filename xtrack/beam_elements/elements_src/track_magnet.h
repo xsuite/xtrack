@@ -35,8 +35,7 @@ int64_t magnet_multipole_order(
     return order;
 }
 
-// Whether knl_rel or ksl_rel has a nonzero component (if not, order_tot is
-// the order of knl)
+// Whether knl_rel or ksl_rel has a nonzero component
 GPUFUN
 uint8_t magnet_has_rel(
     const int64_t order_rel,
@@ -76,21 +75,10 @@ void magnet_total_multipoles(
     }
 }
 
-#ifndef VSWAP
-    #define VSWAP(a, b)     \
-        {                   \
-            double tmp = a; \
-            a = b;          \
-            b = tmp;        \
-        }
-#endif
-
 
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-// Spin and radiation over a step of length ll of the body, from the
-// coordinates before it (old_*) and after it (the particle). The body's
-// fields come as values: a pointer to the body would keep it out of
-// registers in every magnet class (GPU).
+// Spin and radiation over a step of length step_length of the body, from the
+// coordinates before it (old_*) and after it (the particle).
 GPUFUN XT_NOINLINE
 void magnet_body_spin_radiation(
     LocalParticle* part,
@@ -106,7 +94,7 @@ void magnet_body_spin_radiation(
     double const h_radiation,
     int64_t const radiation_flag,
     MagnetRadiationRecord radiation_record,
-    double const ll,
+    double const step_length,
     double const old_x,
     double const old_y,
     double const old_zeta,
@@ -149,14 +137,14 @@ void magnet_body_spin_radiation(
         &Bz_T
     );
     double const dzeta = LocalParticle_get_zeta(part) - old_zeta;
-    double const l_path = LocalParticle_get_rvv(part) * (ll - dzeta);
-    magnet_spin(part, Bx_T, By_T, Bz_T, h_radiation, ll, l_path);
+    double const l_path = LocalParticle_get_rvv(part) * (step_length - dzeta);
+    magnet_spin(part, Bx_T, By_T, Bz_T, h_radiation, step_length, l_path);
     if (radiation_flag) {
         double const B_perp_T = compute_b_perp_mod(
             mean_kin_px, mean_kin_py, LocalParticle_get_delta(part), Bx_T, By_T, Bz_T
         );
         magnet_radiation(
-            part, B_perp_T, ll, l_path, radiation_flag, radiation_record,
+            part, B_perp_T, step_length, l_path, radiation_flag, radiation_record,
             dp_record_exit, dpx_record_exit, dpy_record_exit
         );
     }
@@ -175,23 +163,25 @@ void track_magnet_body_single_particle(
 ) {
     const double length = body->length;
 
-// The maps for RUN_INTEGRATOR
-#define MAGNET_KICK(part, weight)                              \
-    do {                                                       \
-        if (!body->kick_is_noop)                               \
-            MagnetKick_apply(part, &body->kick, (weight), taper); \
-    } while (0)
-#define MAGNET_DRIFT(part, dlength) MagnetDrift_apply(part, &body->drift, (dlength), taper)
+    // The maps for RUN_INTEGRATOR
+    #define MAGNET_KICK(part, weight)                              \
+        do {                                                       \
+            if (!body->kick_is_noop)                               \
+                MagnetKick_apply(part, &body->kick, (weight), taper); \
+        } while (0)
 
-#if defined(XTRACK_TPSA_TRACK) || defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    #define WITH_RADIATION(ll, code) \
-        {                            \
-            code;                    \
-        }
+    #define MAGNET_DRIFT(part, dlength) \
+        MagnetDrift_apply(part, &body->drift, (dlength), taper)
+
+    #if defined(XTRACK_TPSA_TRACK) || defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+        #define WITH_RADIATION(step_length, code) \
+            {                                     \
+                code;                             \
+            }
     #else
         // Spin and radiation of a step, after it: one shared copy (not
         // inlined), not one per integrator step and magnet class
-        #define WITH_RADIATION(ll, code) \
+        #define WITH_RADIATION(step_length, code) \
         { \
             double const old_x = LocalParticle_get_x(part); \
             double const old_y = LocalParticle_get_y(part); \
@@ -205,7 +195,7 @@ void track_magnet_body_single_particle(
                     body->factor_knl_ksl, body->drift.ks, body->dks_ds, \
                     body->drift.x0_solenoid, body->drift.y0_solenoid, \
                     body->h_radiation, body->radiation_flag, body->radiation_record, \
-                    (ll), old_x, old_y, old_zeta, old_kin_px, old_kin_py, \
+                    (step_length), old_x, old_y, old_zeta, old_kin_px, old_kin_py, \
                     dp_record_exit, dpx_record_exit, dpy_record_exit \
                 ); \
             } \
@@ -217,13 +207,11 @@ void track_magnet_body_single_particle(
             MAGNET_DRIFT(part, length);
         )
     }
-    else{
-
+    else {
         RUN_INTEGRATOR(
             body->integrator, length, body->num_kicks, part,
             MAGNET_DRIFT, MAGNET_KICK, WITH_RADIATION
         );
-
     }
 
     #undef MAGNET_KICK

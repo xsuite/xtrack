@@ -29,7 +29,6 @@ void ThinSliceMultipole_prepare_magnet(
     MagnetFace exit_face = MagnetFace_empty(1);
     // The faces (none on a thin multipole), one line each for the slice generator
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

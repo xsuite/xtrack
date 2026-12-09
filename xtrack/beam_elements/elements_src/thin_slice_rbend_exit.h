@@ -28,7 +28,6 @@ void ThinSliceRBendExit_prepare_magnet(
     MagnetFace exit_face = MagnetFace_empty(1);
     EDGE_LOAD_BEND(exit_face, ThinSliceRBendExitData_get__parent_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

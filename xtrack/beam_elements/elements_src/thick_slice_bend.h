@@ -27,7 +27,6 @@ void ThickSliceBend_prepare_magnet(
     MagnetFace entry_face = MagnetFace_empty(0);
     MagnetFace exit_face = MagnetFace_empty(1);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

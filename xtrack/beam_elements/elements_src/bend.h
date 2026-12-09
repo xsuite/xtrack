@@ -26,7 +26,6 @@ void Bend_prepare_magnet(
     MagnetFace exit_face = MagnetFace_empty(1);
     EDGE_LOAD_BEND(exit_face, BendData_get_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

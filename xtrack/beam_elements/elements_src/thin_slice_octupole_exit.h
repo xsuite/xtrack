@@ -28,7 +28,6 @@ void ThinSliceOctupoleExit_prepare_magnet(
     MagnetFace exit_face = MagnetFace_empty(1);
     EDGE_LOAD_STRAIGHT(exit_face, ThinSliceOctupoleExitData_get__parent_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

@@ -30,7 +30,6 @@ void ThinSliceMultipoleExit_prepare_magnet(
     // The faces (none on a thin multipole), one line each for the slice generator
     if (ThinSliceMultipoleExitData_get__parent_isthick(el)) EDGE_LOAD_STRAIGHT(exit_face, ThinSliceMultipoleExitData_get__parent_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

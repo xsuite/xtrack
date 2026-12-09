@@ -28,7 +28,6 @@ void ThinSliceUniformSolenoidEntry_prepare_magnet(
     EDGE_LOAD_STRAIGHT(entry_face, ThinSliceUniformSolenoidEntryData_get__parent_, el, entry);
     MagnetFace exit_face = MagnetFace_empty(1);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

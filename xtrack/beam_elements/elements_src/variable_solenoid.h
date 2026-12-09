@@ -48,7 +48,6 @@ void VariableSolenoid_prepare_magnet(
     exit_face.has_ks = 1;
     exit_face.ks = ks_exit;
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

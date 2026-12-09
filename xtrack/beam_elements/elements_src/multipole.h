@@ -28,7 +28,6 @@ void Multipole_prepare_magnet(
     if (MultipoleData_get_isthick(el)) EDGE_LOAD_STRAIGHT(entry_face, MultipoleData_get_, el, entry);
     if (MultipoleData_get_isthick(el)) EDGE_LOAD_STRAIGHT(exit_face, MultipoleData_get_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);

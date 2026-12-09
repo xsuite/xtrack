@@ -50,7 +50,7 @@ void prepare_magnet_plans(
     lpart.io_buffer = io_buffer;
     lpart.track_flags = track_flags;
 
-    // clang-format off: VECTORIZE_OVER is expanded by xobjects, as written
+    // clang-format off
     VECTORIZE_OVER(ii, num_plans);
         const int64_t slot = first_plan + ii;
         const int64_t elem_idx = magnet_plan_elements[slot];

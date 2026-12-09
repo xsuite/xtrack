@@ -12,21 +12,17 @@
 #include "xtrack/beam_elements/elements_src/default_magnet_config.h"
 
 
-// The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by Magnet_prepare_plan, track_local_particle_with_transformations.h)
 GPUFUN
 void Magnet_prepare_magnet(
         MagnetData el,
         MagnetPlan* plan,
         LocalParticle* part0
 ) {
-
     MagnetFace entry_face = MagnetFace_empty(0);
     EDGE_LOAD_BEND(entry_face, MagnetData_get_, el, entry);
     MagnetFace exit_face = MagnetFace_empty(1);
     EDGE_LOAD_BEND(exit_face, MagnetData_get_, el, exit);
 
-    // Settings aligned by hand: not formatted
     // clang-format off
     MagnetSettings magnet;
     MagnetSettings_init_default(&magnet);
