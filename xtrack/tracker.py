@@ -144,8 +144,11 @@ class Tracker:
 
     def _init_io_buffer(self, io_buffer=None):
         if io_buffer is None:
-            io_bufs = [self.line[nn].io_buffer for nn in self.line.element_names
-                       if getattr(self.line[nn], 'io_buffer', None) is not None]
+            io_bufs = []
+            for nn in self.line.element_names:
+                buf = getattr(self.line._element_dict[nn], 'io_buffer', None)
+                if buf is not None:
+                    io_bufs.append(buf)
             if len(io_bufs) == 0:
                 io_buffer = new_io_buffer(_context=self._context)
             elif len(np.unique([id(buf) for buf in io_bufs])) > 1:

@@ -989,14 +989,14 @@ class Line:
             ee_ptype = None
             if isinstance(ee, xt.Replica):
                 ee_pname = ee.parent_name
-                ee_ptype = self[ee.parent_name].__class__.__name__
+                ee_ptype = self._element_dict[ee.parent_name].__class__.__name__
                 ee = ee.resolve(self)
                 isreplica.append(True)
             else:
                 isreplica.append(False)
                 if hasattr(ee, 'parent_name'):
                     ee_pname = ee.parent_name
-                    ee_ptype = self[ee.parent_name].__class__.__name__
+                    ee_ptype = self._element_dict[ee.parent_name].__class__.__name__
             isthick.append(_is_thick(ee, self))
             if not use_attr_lengths:
                 if (hasattr(ee, 'length') or
@@ -3920,25 +3920,23 @@ class Line:
         cuts_for_element = defaultdict(list)
 
         tt = self.get_table()
-        all_s_positions = tt.s
-        all_s_iter = iter(zip(all_s_positions, tt.name))
+        all_s_iter = iter(zip(tt.s_start[:-1], tt.s_end[:-1],
+                             tt.name[:-1], tt.isthick[:-1]))
         current_s_iter = iter(sorted(set(s)))
 
         try:
-            start, name = next(all_s_iter)
+            start, end, name, isthick = next(all_s_iter)
             current_s = next(current_s_iter)
 
             while True:
-                element = self[name]
-                if not _is_thick(element, self):
-                    start, name = next(all_s_iter)
+                if not isthick:
+                    start, end, name, isthick = next(all_s_iter)
                     continue
 
                 if np.isclose(current_s, start, atol=s_tol, rtol=0):
                     current_s = next(current_s_iter)
                     continue
 
-                end = start + _length(element, self)
                 if np.isclose(current_s, end, atol=s_tol, rtol=0):
                     current_s = next(current_s_iter)
                     continue
@@ -3951,7 +3949,7 @@ class Line:
                     current_s = next(current_s_iter)
                     continue
                 if end < current_s:
-                    start, name = next(all_s_iter)
+                    start, end, name, isthick = next(all_s_iter)
                     continue
         except StopIteration:
             # We have either exhausted `s` or the line
