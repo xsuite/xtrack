@@ -277,6 +277,7 @@ void increment_at_turn(LocalParticle* part0, int flag_reset_s, double line_lengt
         if (flag_reset_s > 0) {
             LocalParticle_set_s(part, next_s);
             LocalParticle_set_cumulative_radiated_energy(part, 0.);
+            LocalParticle_set_cumulative_radiated_energy_second_moment(part, 0.);
         }
     END_PER_PARTICLE_BLOCK;
     // Advance the local clock once per tracking context, not once per particle

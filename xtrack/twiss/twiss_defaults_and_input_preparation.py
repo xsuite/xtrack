@@ -65,7 +65,6 @@ def _apply_twiss_defaults(twiss_kwargs):
         'polarization_analysis': (
             twiss_kwargs['polarization_analysis'] or False),
         'radiation_integrals': twiss_kwargs['radiation_integrals'] or False,
-        'radiation_analysis': twiss_kwargs['radiation_analysis'] or False,
         'symplectify': twiss_kwargs['symplectify'] or False,
         'reverse': twiss_kwargs['reverse'] or False,
         'strengths': twiss_kwargs['strengths'] or False,
@@ -198,6 +197,11 @@ def _normalize_public_twiss_arguments(twiss_kwargs):
     input_kwargs = twiss_kwargs.copy()
 
     _apply_twiss_defaults(twiss_kwargs)
+    radiation_analysis = twiss_kwargs['radiation_analysis']
+    if isinstance(radiation_analysis, (bool, np.bool_)):
+        twiss_kwargs['radiation_analysis'] = 'curvature' if radiation_analysis else None
+    elif radiation_analysis not in (None, 'curvature', 'moment'):
+        raise ValueError('radiation_analysis must be None, False, True, "curvature" or "moment"')
 
     if twiss_kwargs['polarization_analysis']:
         twiss_kwargs['spin'] = True

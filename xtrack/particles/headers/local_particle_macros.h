@@ -75,7 +75,8 @@
     _(double, charge_ratio)               \
     _(double, weight)                     \
     _(double, anomalous_magnetic_moment)  \
-    _(double, cumulative_radiated_energy)
+    _(double, cumulative_radiated_energy)  \
+    _(double, cumulative_radiated_energy_second_moment)
 
 // All scalar reference-particle fields, as a names-only list.
 #define XT_LP_REF_FIELDS(_) \
@@ -131,7 +132,8 @@
     _(spin_y)                      \
     _(spin_z)                      \
     _(anomalous_magnetic_moment)   \
-    _(cumulative_radiated_energy)
+    _(cumulative_radiated_energy)    \
+    _(cumulative_radiated_energy_second_moment)
 
 // FREEZE_VAR_<var> can be defined to suppress changes to a coordinate/property <var>.
 // Flags are presence-style (`#define FREEZE_VAR_<var>`). We build a magic macro to test

@@ -156,6 +156,13 @@ def test_radiation(test_context, thick):
     xo.assert_allclose(mean_photon_energy, E_ave_eV, rtol=1e-2, atol=0)
     xo.assert_allclose(std_photon_energy,
                       np.sqrt(E_sq_ave_eV - E_ave_eV**2), rtol=2e-3, atol=0)
+    # Each run traversed two bends; compare the photon moments per bend.
+    expected_mean = np.mean(particles_ave.cumulative_radiated_energy)
+    expected_second_moment = np.mean(particles_ave.cumulative_radiated_energy_second_moment)
+    xo.assert_allclose(sum_photon_energy / (20 * len(particles_ave.x)),
+                       expected_mean, rtol=1e-2, atol=0.)
+    xo.assert_allclose(sum_photon_energy_sq / (20 * len(particles_ave.x)),
+                       expected_second_moment, rtol=1e-2, atol=0.)
 
     line.configure_radiation(model='quantum-kick')
     record = line.start_internal_logging_for_elements_of_type(
@@ -172,6 +179,10 @@ def test_radiation(test_context, thick):
                                                         )*particles_test.p0c
     assert -np.sum(Delta_E_test) > 0
     assert record._index.num_recorded == 0
+    xo.assert_allclose(-np.mean(Delta_E_test) / 2, expected_mean,
+                       rtol=1e-2, atol=0.)
+    xo.assert_allclose(np.var(Delta_E_test) / 2, expected_second_moment,
+                       rtol=3e-2, atol=0.)
 
 
 def test_radiation_analysis_with_decelerating_cavity():
@@ -232,22 +243,29 @@ def test_radiated_energy_accumulation(test_context, model):
 
     n_part = 128
     p = line.build_particles(x=np.zeros(n_part), delta=.01)
-    p.cumulative_radiated_energy = 2.
+    fields = ('cumulative_radiated_energy', 'cumulative_radiated_energy_second_moment')
+    for field in fields:
+        setattr(p, field, 2.)
     p._init_random_number_generator(seeds=np.arange(n_part, dtype=np.uint32) + 1234)
     ctx2np = test_context.nparray_from_context_array
     energy_before = ctx2np(p.energy).copy()
 
     line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
-    cumulative_energy = line.record_last_track.cumulative_radiated_energy
-    radiated_energy = cumulative_energy[:, -1] - cumulative_energy[:, 0]
+    for field in fields:
+        cumulative = ctx2np(getattr(line.record_last_track, field))
+        assert np.all(cumulative[:, 0] == 2.)
+        assert np.all(np.diff(cumulative, axis=1) >= 0.)
+        assert np.array_equal(cumulative[:, 1], cumulative[:, 2])
+        if field == 'cumulative_radiated_energy' or model == 'mean':
+            assert np.any(cumulative[:, -1] > 2.)
+        else:
+            assert np.all(cumulative == 2.)
+        assert np.all(ctx2np(getattr(p, field)) == 0.)
 
-    assert np.all(cumulative_energy[:, 0] == 2.)
-    assert np.any(radiated_energy > 0.)
-    assert np.all(np.diff(cumulative_energy, axis=1) >= 0.)
-    assert np.array_equal(cumulative_energy[:, 1], cumulative_energy[:, 2])
+    cumulative_energy = ctx2np(line.record_last_track.cumulative_radiated_energy)
+    radiated_energy = cumulative_energy[:, -1] - cumulative_energy[:, 0]
     xo.assert_allclose(radiated_energy, energy_before - ctx2np(p.energy),
                        rtol=1e-7, atol=1e-4)
-    assert np.all(ctx2np(p.cumulative_radiated_energy) == 0.)
 
 
 @for_all_test_contexts
@@ -267,6 +285,8 @@ def test_weak_mean_radiated_energy(test_context, strength):
     line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
     radiated_energy = line.record_last_track.cumulative_radiated_energy[0, -1]
     xo.assert_allclose(radiated_energy, expected, rtol=1e-4, atol=0.)
+    # Both fields are below the quantum sampler's weak-field cutoff.
+    assert line.record_last_track.cumulative_radiated_energy_second_moment[0, -1] == 0.
 
 
 @pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
@@ -286,20 +306,22 @@ def test_radiated_energy_as_co(radiation_method):
     line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = (
         radiation_method == 'kick_as_co')
     p = line.build_particles(delta=[0., .01, -.02], x=[0., .001, -.002])
-    p.cumulative_radiated_energy = 2.
+    fields = ('cumulative_radiated_energy', 'cumulative_radiated_energy_second_moment')
+    for field in fields:
+        setattr(p, field, 2.)
     energy_before = p.energy[0]
     line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
-    cumulative_energy = line.record_last_track.cumulative_radiated_energy
     assert np.all(p.state == 1)
-    assert np.all(cumulative_energy[:, 0] == 2.)
-    assert cumulative_energy[0, 1] > 2.
-    assert cumulative_energy[0, 2] == cumulative_energy[0, 1]
-    assert cumulative_energy[0, 3] > cumulative_energy[0, 2]
-    radiated_energy = cumulative_energy[0, -1] - 2.
+    for field in fields:
+        cumulative = getattr(line.record_last_track, field)
+        assert np.all(cumulative[:, 0] == 2.)
+        assert 2. < cumulative[0, 1] == cumulative[0, 2] < cumulative[0, 3]
+        assert np.all(np.isnan(cumulative[1:, 1:]))
+        assert np.all(getattr(p, field) == 0.)
+
+    radiated_energy = line.record_last_track.cumulative_radiated_energy[0, -1] - 2.
     xo.assert_allclose(radiated_energy, energy_before - p.energy[0],
                        rtol=1e-7, atol=1e-4)
-    assert np.all(np.isnan(cumulative_energy[1:, 1:]))
-    assert np.all(p.cumulative_radiated_energy == 0.)
 
 
 @pytest.mark.parametrize('form', ['thick slices', 'thin slices', 'RFMultipole'])
@@ -332,24 +354,72 @@ def test_radiation_analysis_counts_only_the_radiated_energy(form):
                        result['Cavity'].partition_numbers, rtol=1e-5, atol=0.)
 
 
+@pytest.mark.parametrize('radiation_method', ['kick_as_co', 'full'])
+def test_radiation_analysis_with_photon_moment(radiation_method):
+    quadrupole = xt.Quadrupole(length=.7, k1=.1, shift_x=-.003,
+                              num_multipole_kicks=30, integrator='uniform')
+    ring = xt.LineSegmentMap(length=40., qx=.23, qy=.31, qs=.07,
+        betx=10., bety=12., bets=20.,
+        damping_rate_x=.001, damping_rate_px=.001, damping_rate_y=.001,
+        damping_rate_py=.001, damping_rate_zeta=.002, damping_rate_pzeta=.002)
+    line = xt.Line(elements={'q': quadrupole, 'ring': ring},
+                   particle_ref=xt.Particles('electron', p0c=45e9))
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    settings = dict(radiation_method=radiation_method, matrix_stability_tol=.1)
+    legacy = line.twiss(**settings, radiation_analysis=True)
+    curvature = line.twiss(**settings, radiation_analysis='curvature')
+    for field in ('eq_gemitt_x', 'eq_gemitt_y', 'eq_gemitt_zeta', 'energy_loss',
+                  'damping_constants_turns', 'n_dot_delta_kick_sq_ave'):
+        np.testing.assert_array_equal(curvature[field], legacy[field])
+    tw = line.twiss(**settings, radiation_analysis='moment')
+    moment = np.diff(tw.cumulative_radiated_energy_second_moment)
+    assert moment[0] > 0.
+    assert moment[1] == 0.
+    energy0 = tw.particle_on_co.energy0[0]
+    excitation = tw.n_dot_delta_kick_sq_ave * tw.dl_radiation / clight
+    xo.assert_allclose(excitation, moment / energy0**2, rtol=1e-14, atol=0.)
+    assert tw.eq_gemitt_zeta > 0.
+    assert tw.eq_gemitt_zeta != legacy.eq_gemitt_zeta
+    assert tw.energy_loss == legacy.energy_loss
+    np.testing.assert_array_equal(tw.damping_constants_turns, legacy.damping_constants_turns)
+    if radiation_method == 'kick_as_co':
+        # Slicing the same physical mesh preserves the emitted moment, but
+        # can change the element-level optical transport of the excitation.
+        line.discard_tracker()
+        line.slice_thick_elements([xt.Strategy(None),
+            xt.Strategy(xt.Uniform(3, mode='thick'), name='q')])
+        sliced = line.twiss(**settings, radiation_analysis='moment')
+        xo.assert_allclose(sliced.cumulative_radiated_energy_second_moment[-1],
+                           moment.sum(), rtol=1e-8, atol=0.)
+
+
 def test_radiation_analysis_preserves_loss_at_line_boundary():
     line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
     line.build_tracker(_context=xo.ContextCpu())
     line.configure_radiation(model='mean')
     tw = line.twiss(radiation_analysis=True)
-    losses = np.diff(tw.cumulative_radiated_energy)
-    radiating = np.flatnonzero(losses > 0.)
+    fields = ('cumulative_radiated_energy', 'cumulative_radiated_energy_second_moment')
+    radiating = np.flatnonzero((np.diff(tw[fields[0]]) > 0.)
+                               & (np.diff(tw[fields[1]]) > 0.))
     i_start = radiating[len(radiating) // 2] + 1
     start = tw.name[i_start]
     wrapped = line.twiss(start=start, radiation_analysis=True)
-    xo.assert_allclose(np.diff(wrapped.cumulative_radiated_energy),
-                       np.r_[losses[i_start:], losses[:i_start]],
-                       rtol=1e-12, atol=1e-6)
+    reversed_twiss = tw.reverse()
 
     # Move a radiating element to the end, immediately before the turn reset.
     line.cycle(start, inplace=True)
     cycled = line.twiss(radiation_analysis=True)
-    assert np.diff(cycled.cumulative_radiated_energy)[-1] > 0.
+    for field in fields:
+        increments = np.diff(tw[field])
+        atol = 4 * np.spacing(tw[field][-1])
+        xo.assert_allclose(np.diff(wrapped[field]),
+                           np.r_[increments[i_start:], increments[:i_start]],
+                           rtol=1e-12, atol=atol)
+        xo.assert_allclose(np.diff(reversed_twiss[field]), increments[::-1],
+                           rtol=1e-12, atol=atol)
+        assert np.diff(cycled[field])[-1] > 0.
+        xo.assert_allclose(cycled[field][-1], tw[field][-1], rtol=1e-6, atol=0.)
     xo.assert_allclose(cycled.energy_loss, tw.energy_loss, rtol=1e-6, atol=0.)
 
 
