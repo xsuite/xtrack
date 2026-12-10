@@ -82,18 +82,8 @@ void magnet_total_multipoles(
 GPUFUN XT_NOINLINE
 void magnet_body_spin_radiation(
     LocalParticle* part,
-    const MagnetField* field,
+    const MagnetBody* body,
     double const taper,
-    double const length,
-    double const inv_factorial_order,
-    double const factor_knl_ksl,
-    double const ks,
-    double const dks_ds,
-    double const x0_solenoid,
-    double const y0_solenoid,
-    double const h_radiation,
-    int64_t const radiation_flag,
-    MagnetRadiationRecord radiation_record,
     double const step_length,
     double const old_x,
     double const old_y,
@@ -104,6 +94,7 @@ void magnet_body_spin_radiation(
     double* dpx_record_exit,
     double* dpy_record_exit
 ) {
+    const MagnetField* field = body->field;
     double Bx_T, By_T, Bz_T;
     double const new_kin_px = LocalParticle_get_px(part) - LocalParticle_get_ax(part);
     double const new_kin_py = LocalParticle_get_py(part) - LocalParticle_get_ay(part);
@@ -114,12 +105,12 @@ void magnet_body_spin_radiation(
         LocalParticle_get_q0(part),
         0.5 * (old_x + LocalParticle_get_x(part)),
         0.5 * (old_y + LocalParticle_get_y(part)),
-        length,
+        body->length,
         field->kl_order,
-        inv_factorial_order,
+        body->inv_factorial_order,
         field->knl,
         field->ksl,
-        taper * factor_knl_ksl,
+        taper * body->factor_knl_ksl,
         taper * field->knorm[0],
         taper * field->knorm[1],
         taper * field->knorm[2],
@@ -128,23 +119,23 @@ void magnet_body_spin_radiation(
         taper * field->kskew[1],
         taper * field->kskew[2],
         taper * field->kskew[3],
-        ks,
-        dks_ds,
-        x0_solenoid,
-        y0_solenoid,
+        body->drift.ks,
+        body->dks_ds,
+        body->drift.x0_solenoid,
+        body->drift.y0_solenoid,
         &Bx_T,
         &By_T,
         &Bz_T
     );
     double const dzeta = LocalParticle_get_zeta(part) - old_zeta;
     double const l_path = LocalParticle_get_rvv(part) * (step_length - dzeta);
-    magnet_spin(part, Bx_T, By_T, Bz_T, h_radiation, step_length, l_path);
-    if (radiation_flag) {
+    magnet_spin(part, Bx_T, By_T, Bz_T, body->h_radiation, step_length, l_path);
+    if (body->radiation_flag) {
         double const B_perp_T = compute_b_perp_mod(
             mean_kin_px, mean_kin_py, LocalParticle_get_delta(part), Bx_T, By_T, Bz_T
         );
         magnet_radiation(
-            part, B_perp_T, step_length, l_path, radiation_flag, radiation_record,
+            part, B_perp_T, step_length, l_path, body->radiation_flag, body->radiation_record,
             dp_record_exit, dpx_record_exit, dpy_record_exit
         );
     }
@@ -191,10 +182,7 @@ void track_magnet_body_single_particle(
             code; \
             if (length > 0) { /* spin always, radiation if radiation_flag */ \
                 magnet_body_spin_radiation( \
-                    part, body->field, taper, length, body->inv_factorial_order, \
-                    body->factor_knl_ksl, body->drift.ks, body->dks_ds, \
-                    body->drift.x0_solenoid, body->drift.y0_solenoid, \
-                    body->h_radiation, body->radiation_flag, body->radiation_record, \
+                    part, body, taper, \
                     (step_length), old_x, old_y, old_zeta, old_kin_px, old_kin_py, \
                     dp_record_exit, dpx_record_exit, dpy_record_exit \
                 ); \
