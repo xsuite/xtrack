@@ -2076,7 +2076,9 @@ class Tracker:
         self._magnet_plans.prepare(track_kernel, tracker_data,
                                    self.io_buffer.buffer, track_flags,
                                    idx, idx + 1)
-        return _mp.plan_to_dict(self._magnet_plans.read(self._context, idx))
+        return _mp.plan_to_dict(self._magnet_plans.read(
+            self._context, idx,
+            synrad_disabled=self.line.config.get('XTRACK_MULTIPOLE_NO_SYNRAD', False)))
 
     def get_track_kernel_and_data_for_present_config(self):
 

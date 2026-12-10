@@ -491,7 +491,9 @@ void MagnetSettings_init_default(MagnetSettings* s) {
     s->model = MODEL_ADAPTIVE;
     s->integrator = INTEGRATOR_ADAPTIVE;
     s->radiation_flag = 0;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     s->radiation_record = NULL;
+#endif
     s->delta_taper = 0.;
     s->h = 0.;
     s->hxl = 0.;
@@ -706,7 +708,9 @@ void MagnetPlan_prepare(
     body->factor_knl_ksl = knl_scale_body;
     body->dks_ds = backtrack ? -settings->dks_ds : settings->dks_ds;
     body->radiation_flag = radiation_flag;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     body->radiation_record = settings->radiation_record;
+#endif
     MagnetBody_prepare(
         body,
         field,

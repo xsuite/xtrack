@@ -142,6 +142,15 @@ PLAN_DTYPE = _struct(
 )
 assert PLAN_DTYPE.itemsize <= 1536
 
+_BODY_NO_SYNRAD_DTYPE = _struct(*[
+    (name, _BODY_DTYPE.fields[name][0])
+    for name in _BODY_DTYPE.names if name != 'radiation_record'
+])
+PLAN_NO_SYNRAD_DTYPE = _struct(*[
+    (name, _BODY_NO_SYNRAD_DTYPE if name == 'body' else PLAN_DTYPE.fields[name][0])
+    for name in PLAN_DTYPE.names
+])
+
 
 def _leaf_offsets(dtype, prefix=''):
     """Yield (C member designator, offset) for every field of a dtype."""
@@ -157,17 +166,23 @@ def _leaf_offsets(dtype, prefix=''):
 def layout_checks():
     """Return C that checks at compile time that ``PLAN_DTYPE`` has the
     layout of ``MagnetPlan``: its size and the offset of every field."""
-    checks = [f'XT_PLAN_LAYOUT(sizeof(MagnetPlan) == {PLAN_DTYPE.itemsize});']
-    checks += [
-        f'XT_PLAN_LAYOUT(__builtin_offsetof(MagnetPlan, {path}) == {offset});'
-        for path, offset in _leaf_offsets(PLAN_DTYPE)]
+    def checks_for(dtype):
+        checks = [f'XT_PLAN_LAYOUT(sizeof(MagnetPlan) == {dtype.itemsize});']
+        checks += [
+            f'XT_PLAN_LAYOUT(__builtin_offsetof(MagnetPlan, {path}) == {offset});'
+            for path, offset in _leaf_offsets(dtype)]
+        return "\n".join(checks)
+
+    checks = ("#ifdef XTRACK_MULTIPOLE_NO_SYNRAD\n"
+              + checks_for(PLAN_NO_SYNRAD_DTYPE)
+              + "\n#else\n" + checks_for(PLAN_DTYPE) + "\n#endif")
     return """
 #ifdef __cplusplus
     #define XT_PLAN_LAYOUT(cond) static_assert(cond, "PLAN_DTYPE differs from MagnetPlan")
 #else
     #define XT_PLAN_LAYOUT(cond) _Static_assert(cond, "PLAN_DTYPE differs from MagnetPlan")
 #endif
-""" + "\n".join(checks) + "\n"
+""" + checks + "\n"
 
 
 def plan_to_dict(plan):
@@ -382,18 +397,19 @@ class MagnetPlans:
             track_flags=track_flags,
         )
 
-    def read(self, context, element_index):
+    def read(self, context, element_index, *, synrad_disabled):
         """Return the plan of the element ``element_index`` of the line, as it
-        is in its slot (a record of ``PLAN_DTYPE``)."""
+        is in its slot, using the layout selected by the kernel's synrad flag."""
         slot = np.searchsorted(self.element_of_slot, element_index)
         if (slot == len(self.element_of_slot)
                 or self.element_of_slot[slot] != element_index):
             raise ValueError(f'element {element_index} is not a magnet')
+        dtype = PLAN_NO_SYNRAD_DTYPE if synrad_disabled else PLAN_DTYPE
         start = slot * MAGNET_PLAN_BYTES
         raw = context.nparray_from_context_array(
-            self.plans[start:start + PLAN_DTYPE.itemsize])
+            self.plans[start:start + dtype.itemsize])
         return np.frombuffer(np.ascontiguousarray(raw).tobytes(),
-                             dtype=PLAN_DTYPE)[0]
+                             dtype=dtype)[0]
 
     def track_args(self):
         """Return the arguments of ``track_line`` for the plans."""

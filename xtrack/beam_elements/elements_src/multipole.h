@@ -46,9 +46,7 @@ void Multipole_prepare_magnet(
                                       : MODEL_KICK_ONLY;
     magnet.integrator               = magnet_or_default(MultipoleData_get_integrator(el), MULTIPOLE_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = MultipoleData_get_radiation_flag(el);
-    #ifdef XTRACK_TPSA_TRACK
-    magnet.radiation_record         = NULL;
-    #else
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     magnet.radiation_record         = (SynchrotronRadiationRecordData) MultipoleData_getp_internal_record(el, part0);
     #endif
     magnet.delta_taper              = MultipoleData_get_delta_taper(el);

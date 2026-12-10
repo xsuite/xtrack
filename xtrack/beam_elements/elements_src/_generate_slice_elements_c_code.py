@@ -100,9 +100,10 @@ def slice_settings(lines, generated_class, generating):
                f'magnet_radiation_flag({data}_get_radiation_flag(el), '
                f'{data}_get__parent_radiation_flag(el))')
     # Not supported in slices: kept at the default (NULL). The parent sets it
-    # in an #ifdef XTRACK_TPSA_TRACK block, removed whole
+    # in a radiation-enabled block, removed whole
     for k, line in enumerate(lines):
-        if line.strip() == '#ifdef XTRACK_TPSA_TRACK' and re.match(
+        if line.strip() == ('#if !defined(XTRACK_TPSA_TRACK) && '
+                            '!defined(XTRACK_MULTIPOLE_NO_SYNRAD)') and re.match(
                 r'\s*magnet\.radiation_record\s*=', lines[k + 1]):
             k1 = next(j for j in range(k, len(lines))
                       if lines[j].strip() == '#endif')

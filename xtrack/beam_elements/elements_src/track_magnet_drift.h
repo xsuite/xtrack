@@ -6,7 +6,7 @@
 #define XTRACK_TRACK_MAGNET_DRIFT_H
 
 #include "xtrack/headers/track.h"
-#include "xtrack/beam_elements/elements_src/track_magnet_structs.h"
+#include "xtrack/beam_elements/elements_src/track_magnet_drift_structs.h"
 #include "xtrack/beam_elements/elements_src/default_magnet_config.h"
 
 #ifdef XTRACK_TPSA_TRACK
