@@ -1384,6 +1384,34 @@ def test_elements_intersecting_s_tolerance_boundary():
     np.testing.assert_array_equal(result['d'], [2*tol, 1-2*tol])
 
 
+def test_cut_at_s_reuses_table(monkeypatch):
+    line = xt.Line(elements={'d': xt.Drift(length=2.)}, element_names=['d'])
+    line.build_tracker(compile=False)
+    get_table = line.get_table
+    calls = []
+
+    def counted_get_table(self, *args, **kwargs):
+        assert self is line
+        calls.append(None)
+        return get_table(*args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(xt.Line, 'get_table', counted_get_table)
+        slices = line.cut_at_s([0.5, 1.5], return_slices=True, with_progress=False)
+
+    assert len(calls) == 1
+    assert slices['d'] == line.element_names
+    np.testing.assert_allclose(line.get_table().s, [0., 0.5, 1.5, 2.])
+
+
+def test_remove_repeated_thin_elements():
+    line = xt.Line(elements={'d': xt.Drift(length=1.), 'm': xt.Marker()},
+                   element_names=['m', 'd', 'm', 'd', 'm'])
+    line.remove('m')
+    assert line.element_names == ['d', 'd']
+    np.testing.assert_array_equal(line.get_table().s, [0., 1., 2.])
+
+
 def test_slicing_at_custom_s():
     elements = {
         'e1': xt.Drift(length=1),  # at 0
