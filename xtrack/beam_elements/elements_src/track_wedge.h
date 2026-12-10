@@ -6,19 +6,9 @@
 #ifndef XTRACK_TRACK_WEDGE_H
 #define XTRACK_TRACK_WEDGE_H
 
-#include "xtrack/headers/track.h"
+#include "xtrack/headers/common.h"
 #include "xtrack/beam_elements/elements_src/track_yrotation.h"
 
-
-// asin(z)/z, regular at z = 0 (series on the constant part, like MAD-NG asinc)
-GPUFUN
-xt_float_or_tpsa Wedge_asinc(xt_float_or_tpsa_arg z) {
-    if (fabs(xt_float_or_tpsa_const_part(z)) < 1e-4) {
-        xt_float_or_tpsa const z2 = POW2(z);
-        return 1. + z2 * (1. / 6 + z2 * (3. / 40 + z2 * (5. / 112)));
-    }
-    return asin(z) / z;
-}
 
 // Wedge of angle theta in a dipole field k0. The map is regular for k0 -> 0
 // (it tends to the y-rotation), also for TPSA, where k0 may be a parameter.
@@ -68,7 +58,7 @@ void Wedge_trig_single_particle(
                                       + POW2(sin_theta) * (2 * x * pz - b1 * POW2(x)))
                                          / den;
     xt_float_or_tpsa const w = x * sin_theta / pt2 * (u * (u + new_px) / den + pz_u);
-    xt_float_or_tpsa const d_angle = Wedge_asinc(w * b1) * w;  // (theta + D) / b1
+    xt_float_or_tpsa const d_angle = asinc(w * b1) * w;  // (theta + D) / b1
     xt_float_or_tpsa const delta_y = py * d_angle;
     xt_float_or_tpsa const delta_ell = one_plus_delta * d_angle;
 
