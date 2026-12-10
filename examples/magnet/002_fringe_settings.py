@@ -4,7 +4,7 @@ Edge (fringe) settings of magnets.
 - Each face has its own settings: edge_entry_<param>, edge_exit_<param>.
 - edge_<face>_active: the face is tracked or not.
 - edge_<face>_model: which fringe maps are used.
-- get_available_edge_models() lists the models of an element.
+- _edge_models maps the available model names to their flag bits.
 """
 
 import xtrack as xt
@@ -22,7 +22,7 @@ def px_after(el):
 # - Edges are off by default (edge_*_active = False), with model "full".
 # - Models: "full" (default), "suppressed".
 quad = xt.Quadrupole(k1=0.1, length=1.0)
-print('quadrupole models:', quad.get_available_edge_models())
+print('quadrupole models:', list(quad._edge_models))
 
 # - Switch on the hard-edge fringe at both faces.
 hard = quad.copy()
@@ -79,4 +79,4 @@ for name, el in [('linear', bend), ('full', full), ('off', off)]:
 # - Model "full" adds the fringe of knl, ksl.
 # - There is no fringe for ks.
 sol = xt.UniformSolenoid(length=1.0, ks=0.1, knl=[0, 0.05])
-print('solenoid models:', sol.get_available_edge_models())
+print('solenoid models:', list(sol._edge_models))

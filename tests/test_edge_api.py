@@ -33,7 +33,7 @@ def _new(cls, **kw):
     ],
 )
 def test_edge_models_round_trip(cls, models, default_model, default_active):
-    assert cls.get_available_edge_models() == models
+    assert list(cls._edge_models) == models
     el = _new(cls)
     for face in ('entry', 'exit'):
         assert getattr(el, f'edge_{face}_model') == default_model
@@ -172,9 +172,9 @@ def test_soft_quadrupole_fringe_on_all_magnets(cls):
 
     # The soft fringe acts with "full" and "dipole-only" only
     for model in ('suppressed', 'linear'):
-        if model in cls.get_available_edge_models():
+        if model in cls._edge_models:
             np.testing.assert_array_equal(track(model, **qint), track(model))
-    models = [mm for mm in cls.get_available_edge_models()
+    models = [mm for mm in cls._edge_models
               if mm in ('full', 'dipole-only')]
     for model in models:
         assert np.max(np.abs(track(model, **qint) - track(model))) > 1e-10

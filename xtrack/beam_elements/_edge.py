@@ -143,13 +143,6 @@ class _HasEdges:
     _edge_exit_active: bool
 
     @classmethod
-    def get_available_edge_models(cls):
-        """List of the edge models of this element."""
-        if cls._edge_models is None:
-            return []
-        return list(cls._edge_models)
-
-    @classmethod
     def _edge_model_to_bits(cls, model):
         if not isinstance(model, str) and cls._edge_models is not BEND_EDGE_MODELS:
             raise ValueError(f'Invalid edge model for {cls.__name__}: {model}')
