@@ -51,7 +51,6 @@ class UniformSolenoid(_HasEdges, _HasKnlKsl, _HasIntegrator, BeamElement):
         Vertical offset of the solenoid center in meters. Defaults to 0.
     edge_entry_active : bool
         Fringe field at the entrance edge is active if True. Default is True.
-        See :ref:`edge_label`.
     edge_entry_model, edge_exit_model : str
         "suppressed" (default) or "full" (fringe of ``knl``, ``ksl``). There
         is no fringe for ``ks``; the vector potential is applied in both.

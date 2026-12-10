@@ -108,7 +108,6 @@ class Magnet(_BendCommon, BeamElement):
         in the middle for straight magnets, or ~2 kicks/mrad otherwise.
     edge_entry_active : bool, optional
         Whether to include the edge effect at entry. Enabled by default.
-        See :ref:`edge_label` for all edge parameters.
     edge_exit_active : bool, optional
         Whether to include the edge effect at exit. Enabled by default.
     edge_entry_model : str, optional
