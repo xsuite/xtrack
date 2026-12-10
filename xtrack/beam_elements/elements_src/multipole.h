@@ -14,7 +14,7 @@
 
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by Multipole_prepare_plan, track_local_particle_with_transformations.h)
+// added by Multipole_prepare_plan, track_magnet_element.h)
 GPUFUN
 void Multipole_prepare_magnet(
         MultipoleData el,

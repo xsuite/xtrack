@@ -16,7 +16,7 @@
 #include "xtrack/beam_elements/elements_src/default_magnet_config.h"
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by ThinSliceSextupoleEntry_prepare_plan, track_local_particle_with_transformations.h)
+// added by ThinSliceSextupoleEntry_prepare_plan, track_magnet_element.h)
 GPUFUN
 void ThinSliceSextupoleEntry_prepare_magnet(
         ThinSliceSextupoleEntryData el,

@@ -17,7 +17,7 @@
 
 
 // The magnet, as a plan for track_magnet_particles (the misalignment is
-// added by ThinSliceMultipoleExit_prepare_plan, track_local_particle_with_transformations.h)
+// added by ThinSliceMultipoleExit_prepare_plan, track_magnet_element.h)
 GPUFUN
 void ThinSliceMultipoleExit_prepare_magnet(
         ThinSliceMultipoleExitData el,

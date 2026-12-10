@@ -263,9 +263,6 @@ def _generate_track_local_particle_with_transformations(
         'ELEMENT_NAME': element_name,
     }
 
-    if magnet_plan:
-        options['MAGNET_PLAN'] = 1
-
     if allow_rot_and_shift:
         options['ALLOW_ROT_AND_SHIFT'] = 1
 
@@ -293,9 +290,11 @@ def _generate_track_local_particle_with_transformations(
         preamble_lines.append(f'#define {flag} {value}')
         epilogue_lines.append(f'#undef {flag}')
 
+    template = ('track_magnet_element.h' if magnet_plan
+                else 'track_local_particle_with_transformations.h')
     source_lines = [
         *preamble_lines,
-        '#include "xtrack/headers/track_local_particle_with_transformations.h"',
+        f'#include "xtrack/headers/{template}"',
         *epilogue_lines,
     ]
     return '\n'.join(source_lines)

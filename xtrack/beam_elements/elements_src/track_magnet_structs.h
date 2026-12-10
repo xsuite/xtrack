@@ -129,7 +129,7 @@ typedef struct MagnetBody_s {
 
 
 // Misalignment of a magnet, read from the element by X_prepare_plan
-// (track_local_particle_with_transformations.h); length and angle are those
+// (track_magnet_element.h); length and angle are those
 // of the slice
 typedef struct MagnetTransform_s {
     uint8_t active;   // a shift or a rotation is nonzero
