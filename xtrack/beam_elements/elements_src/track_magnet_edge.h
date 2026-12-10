@@ -6,6 +6,7 @@
 #define XTRACK_TRACK_MAGNET_EDGE_H
 
 #include "xtrack/headers/track.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_edge_structs.h"
 #include "xtrack/beam_elements/elements_src/edge_flags.h"
 #include "xtrack/beam_elements/elements_src/track_dipole_edge_linear.h"

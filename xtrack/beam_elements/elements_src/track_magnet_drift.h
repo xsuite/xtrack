@@ -7,7 +7,7 @@
 
 #include "xtrack/headers/track.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_drift_structs.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 #ifdef XTRACK_TPSA_TRACK
 #include <tuple>
@@ -568,7 +568,7 @@ void track_magnet_drift_single_particle(
     const int64_t drift_model      // drift model
 ) {
 
-    // The maps (DRIFT_MAP_*, default_magnet_config.h) and the strengths each
+    // The maps (DRIFT_MAP_*, magnet_config.h) and the strengths each
     // uses, the others being zero (configure_tracking_model):
     // - EXPANDED, EXACT: none
     // - POLAR: h

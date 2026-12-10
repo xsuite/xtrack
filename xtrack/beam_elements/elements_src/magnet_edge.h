@@ -7,6 +7,7 @@
 #define XTRACK_MAGNET_EDGE_H
 
 #include "xtrack/headers/track.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_edge.h"
 
 GPUFUN

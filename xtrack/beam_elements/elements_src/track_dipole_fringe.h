@@ -6,8 +6,8 @@
 #define XTRACK_TRACK_DIPOLE_FRINGE_H
 
 #include "xtrack/headers/track.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/fringe_convergence.h"
-#include "xtrack/beam_elements/elements_src/edge_flags.h"
 
 #define XT_DIPOLE_FRINGE_MAX_ITER XT_FRINGE_MAX_ITER
 

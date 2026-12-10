@@ -7,6 +7,7 @@
 #define XTRACK_TRACK_MAGNET_EDGE_STRUCTS_H
 
 #include "xtrack/headers/track.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/edge_flags.h"
 
 // Field of a magnet, shared by its body and its faces: the strengths

@@ -4,7 +4,7 @@
 #include "xtrack/headers/track.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_drift_structs.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_drift.h"
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 #define H_TOLERANCE (1e-8)
 
@@ -21,7 +21,7 @@ MagnetSplit configure_tracking_model(
 ){
     MagnetSplit split;
 
-    // The models and drift maps: default_magnet_config.h
+    // The models and drift maps: magnet_config.h
 
     if (model == MODEL_FULL) {
         model = MODEL_ROT_KICK_ROT; // backward compatibility

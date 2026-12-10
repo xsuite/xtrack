@@ -5,7 +5,7 @@
 #ifndef XTRACK_INTEGRATOR_H
 #define XTRACK_INTEGRATOR_H
 
-#include "xtrack/beam_elements/elements_src/default_magnet_config.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 
 /*
     Single shared implementation of the slice/kick integration schemes

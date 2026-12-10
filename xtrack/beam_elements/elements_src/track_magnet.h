@@ -6,6 +6,7 @@
 #define XTRACK_TRACK_MAGNET_H
 
 #include "xtrack/headers/track.h"
+#include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_structs.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_kick.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_drift.h"
@@ -455,7 +456,7 @@ void MagnetBody_prepare(
 
 
 // The model or integrator of an element: 0 selects the default of the
-// element type (default_magnet_config.h)
+// element type (magnet_config.h)
 GPUFUN XT_INLINE
 int8_t magnet_or_default(int8_t value, int8_t default_value) {
     return value == 0 ? default_value : value;
