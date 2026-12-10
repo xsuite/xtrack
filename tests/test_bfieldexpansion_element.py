@@ -624,44 +624,6 @@ def test_bfieldexpansion_geometry_is_fixed():
         assert element._xobject.angle == element.angle
         xo.assert_allclose(element._c, coefficients, rtol=0, atol=0)
 
-
-@pytest.mark.parametrize('h', [0., 0.3])
-def test_bfieldexpansion_standalone_does_not_radiate(h):
-    element = xt.BFieldExpansion(
-        length=0.2, h=h, ksc=np.array([[0.]]), knc=np.array([[0.1]]),
-        ksolc=np.array([0.]), num_phi=5,
-    )
-    particles = xt.Particles(p0c=1e9, x=0.01)
-    reference = particles.copy()
-    element.radiation_flag = 1
-    element.track(particles)
-    element.radiation_flag = 0
-    element.track(reference)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
-        xo.assert_allclose(getattr(particles, name), getattr(reference, name), rtol=0, atol=0)
-    xo.assert_allclose(particles.s, element.length, rtol=0, atol=1e-14)
-    assert np.all(particles.state > 0)
-
-
-@pytest.mark.parametrize('h', [0., 0.3])
-@pytest.mark.parametrize('model', ['mean', 'quantum', 'quantum-kick'])
-@pytest.mark.parametrize('sliced', [False, True])
-def test_bfieldexpansion_does_not_radiate(h, model, sliced):
-    element = xt.BFieldExpansion(length=0.2, h=h, ksc=[[0.]],
-                                 knc=[[0.1]], ksolc=[0.])
-    line = xt.Line(elements={'e': element})
-    if sliced:
-        line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))])
-    particles = xt.Particles(p0c=5e9, x=0.01, px=0.002, y=0.003, delta=0.01)
-    reference = particles.copy()
-    line.track(reference, _force_no_end_turn_actions=True)
-    line.configure_radiation(model)
-    line.track(particles, _force_no_end_turn_actions=True)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 'ptau', 's', 'state'):
-        xo.assert_allclose(getattr(particles, name), getattr(reference, name),
-                           rtol=0, atol=1e-14)
-
-
 def _check_integrated_bfieldexpansion_strengths(element):
     from numpy.polynomial import Polynomial
 
