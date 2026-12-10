@@ -35,18 +35,18 @@ void DipoleFringe_coefficients(
     xt_float_or_tpsa* kz
 ) {
     const xt_float_or_tpsa pz = sqrt(dpp - POW2(px) - POW2(py));
-    const xt_float_or_tpsa _pz = 1./pz;
+    const xt_float_or_tpsa inv_pz = 1./pz;
 
     const xt_float_or_tpsa xp = px/pz;
     const xt_float_or_tpsa yp = py/pz;
     const xt_float_or_tpsa xyp = xp*yp;
     const xt_float_or_tpsa yp2 = 1.+POW2(yp);
     const xt_float_or_tpsa xp2 = POW2(xp);
-    const xt_float_or_tpsa _yp2 = 1./yp2;
+    const xt_float_or_tpsa inv_yp2 = 1./yp2;
 
-    const xt_float_or_tpsa u = xp*_yp2;
-    const xt_float_or_tpsa du_dxp = _yp2;
-    const xt_float_or_tpsa du_dyp = -2*xyp*POW2(_yp2);
+    const xt_float_or_tpsa u = xp*inv_yp2;
+    const xt_float_or_tpsa du_dxp = inv_yp2;
+    const xt_float_or_tpsa du_dyp = -2*xyp*POW2(inv_yp2);
     const xt_float_or_tpsa inv_den = 1./(1 + POW2(u));
     const xt_float_or_tpsa fringe_term = (1 + xp2*(1+yp2))*inv_den;
     const xt_float_or_tpsa dfringe_dxp =
@@ -54,19 +54,19 @@ void DipoleFringe_coefficients(
     const xt_float_or_tpsa dfringe_dyp =
         (2*xp2*yp - 2*u*du_dyp*fringe_term)*inv_den;
 
-    const xt_float_or_tpsa fi0 = atan(u) - c2*fringe_term*_pz;
+    const xt_float_or_tpsa fi0 = atan(u) - c2*fringe_term*inv_pz;
     const xt_float_or_tpsa co2 = b0/POW2(cos(fi0));
 
     // Derivatives of b0*tan(fi0) with respect to xp, yp and pz,
     // treating these three intermediate variables as independent.
-    const xt_float_or_tpsa fi1 = co2*(du_dxp*inv_den - c2*dfringe_dxp*_pz);
-    const xt_float_or_tpsa fi2 = co2*(du_dyp*inv_den - c2*dfringe_dyp*_pz);
-    const xt_float_or_tpsa fi3 = co2*c2*fringe_term*POW2(_pz);
+    const xt_float_or_tpsa fi1 = co2*(du_dxp*inv_den - c2*dfringe_dxp*inv_pz);
+    const xt_float_or_tpsa fi2 = co2*(du_dyp*inv_den - c2*dfringe_dyp*inv_pz);
+    const xt_float_or_tpsa fi3 = co2*c2*fringe_term*POW2(inv_pz);
 
     *fi0_out = fi0;
-    *kx = fi1*(1+xp2)*_pz   + fi2*xyp*_pz       - fi3*xp;
-    *ky = fi1*xyp*_pz       + fi2*yp2*_pz       - fi3*yp;
-    *kz = fi1*tfac*xp*POW2(_pz) + fi2*tfac*yp*POW2(_pz) - fi3*tfac*_pz;
+    *kx = fi1*(1+xp2)*inv_pz   + fi2*xyp*inv_pz       - fi3*xp;
+    *ky = fi1*xyp*inv_pz       + fi2*yp2*inv_pz       - fi3*yp;
+    *kz = fi1*tfac*xp*POW2(inv_pz) + fi2*tfac*yp*POW2(inv_pz) - fi3*tfac*inv_pz;
 }
 
 // Tracks the dipole fringe, or its inverse when `backtrack` is set. Every

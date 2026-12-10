@@ -123,11 +123,11 @@ void MagnetEdge_quad_lw_fringe_single_particle(
     xt_float_or_tpsa t = LocalParticle_get_zeta(part) / beta0;
     const xt_float_or_tpsa pt = LocalParticle_get_ptau(part);
 
-    const xt_float_or_tpsa _pz = 1 / sqrt(1 + 2 / beta0 * pt + POW2(pt));
-    const xt_float_or_tpsa dt = (1 / beta0 + pt) * _pz;
+    const xt_float_or_tpsa inv_pz = 1 / sqrt(1 + 2 / beta0 * pt + POW2(pt));
+    const xt_float_or_tpsa dt = (1 / beta0 + pt) * inv_pz;
 
-    const xt_float_or_tpsa c1 = chi * g1 * _pz;
-    const xt_float_or_tpsa c2 = chi * g2 * _pz;
+    const xt_float_or_tpsa c1 = chi * g1 * inv_pz;
+    const xt_float_or_tpsa c2 = chi * g2 * inv_pz;
 
     const xt_float_or_tpsa kk = POW2(k1) + POW2(k1s);
     xt_float_or_tpsa cosh_f = 1., sinhc_f = 1.;
@@ -142,12 +142,12 @@ void MagnetEdge_quad_lw_fringe_single_particle(
     // Time of flight: q.K p, p.K p, p.p
     const xt_float_or_tpsa a_s = cosh_f - POW2(c1) * kk / 2 * sinhc_f;
     const xt_float_or_tpsa sum =
-        c1 * (x * kp_x + y * kp_y) + a_s * _pz * c2 * (px * kp_x + py * kp_y)
-        + _pz * c1 * c2 * kk * (cosh_f / 2 - sinhc_f) * (POW2(px) + POW2(py));
-    t -= dt * sum * _pz;
+        c1 * (x * kp_x + y * kp_y) + a_s * inv_pz * c2 * (px * kp_x + py * kp_y)
+        + inv_pz * c1 * c2 * kk * (cosh_f / 2 - sinhc_f) * (POW2(px) + POW2(py));
+    t -= dt * sum * inv_pz;
 
-    LocalParticle_set_x(part, cosh_f * x + sinhc_f * c1 * kq_x + c2 * _pz * kp_x);
-    LocalParticle_set_y(part, cosh_f * y + sinhc_f * c1 * kq_y + c2 * _pz * kp_y);
+    LocalParticle_set_x(part, cosh_f * x + sinhc_f * c1 * kq_x + c2 * inv_pz * kp_x);
+    LocalParticle_set_y(part, cosh_f * y + sinhc_f * c1 * kq_y + c2 * inv_pz * kp_y);
     LocalParticle_set_px(part, cosh_f * px - sinhc_f * c1 * kp_x);
     LocalParticle_set_py(part, cosh_f * py - sinhc_f * c1 * kp_y);
     LocalParticle_set_zeta(part, t * beta0);
