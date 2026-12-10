@@ -27,16 +27,31 @@ def test_multispecies_radiation_mean_scaling(test_context, thick):
             p0c=10e9, delta=delta,
             charge_ratio=charge_ratio, mass_ratio=mass_ratio)
         gamma0 = test_context.nparray_from_context_array(particles.gamma0)[0]
+        beta0 = test_context.nparray_from_context_array(particles.beta0)[0]
         radius = e / (4 * np.pi * epsilon_0 * xt.ELECTRON_MASS_EV)
         # At fixed field and gamma, dE/E scales as q^4/m^3. Delta is
         # normalized by mass_ratio*p0c; the off-momentum factor is (1+delta)^2.
         expected = (-2 / 3 * radius * gamma0**3 * .01**2
                     * charge_ratio**4 / mass_ratio**3 * (1 + delta)**2)
-        line.track(particles)
+        line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
         actual = test_context.nparray_from_context_array(particles.delta) - delta
         # The analytic estimate uses the design length, whereas tracking uses
         # the actual curved path, differing by O(angle^2) for off-rigidity particles.
         xo.assert_allclose(actual, expected, rtol=5e-4, atol=2e-16)
+        radiated_energy = line.record_last_track.cumulative_radiated_energy[:, -1]
+        xo.assert_allclose(radiated_energy, -expected * 10e9 * mass_ratio,
+                           rtol=5e-4, atol=0.)
+
+        # For the same field, the photon count scales as |q|^3/m and the
+        # critical energy as |q|/m. The off-momentum factor in the latter
+        # is (1+delta)^2, following the quantum sampler.
+        nphot = (5 / (2 * np.sqrt(3)) * alpha * beta0 * gamma0 * .01
+                 * np.abs(charge_ratio)**3 / mass_ratio)
+        critical_energy = (1.5 * hbar * c / e * gamma0**3 * .01
+                           * np.abs(charge_ratio) / mass_ratio * (1 + delta)**2)
+        expected_second_moment = nphot * (11 / 27) * critical_energy**2
+        second_moment = line.record_last_track.cumulative_radiated_energy_second_moment[:, -1]
+        xo.assert_allclose(second_moment, expected_second_moment, rtol=5e-4, atol=0.)
 
 
 @for_all_test_contexts
@@ -51,6 +66,7 @@ def test_multispecies_radiation_reference_independence(test_context, model):
     seeds = np.arange(n_part, dtype=np.uint32) + 1234
     delta = np.linspace(-.2, .3, n_part)
     ctx2np = test_context.nparray_from_context_array
+    fields = ('cumulative_radiated_energy', 'cumulative_radiated_energy_second_moment')
 
     for charge_ratio, mass_ratio in [(2., 2.), (1., 2.), (-2., 2.)]:
         mixed = xt.Particles(
@@ -67,20 +83,20 @@ def test_multispecies_radiation_reference_independence(test_context, model):
 
         line['bend'].k0 = .01
         line.track(mixed, turn_by_turn_monitor='ONE_TURN_EBE')
-        radiated_energy_mixed = (
-            line.record_last_track.cumulative_radiated_energy[:, -1].copy())
+        moments_mixed = [getattr(line.record_last_track, field)[:, -1].copy()
+                         for field in fields]
         # Preserve the physical field when changing the reference rigidity.
         line['bend'].k0 = .01 * charge_ratio / mass_ratio
         line.track(own, turn_by_turn_monitor='ONE_TURN_EBE')
-        radiated_energy_own = (
-            line.record_last_track.cumulative_radiated_energy[:, -1])
+        moments_own = [getattr(line.record_last_track, field)[:, -1]
+                       for field in fields]
         for coordinate in ['x', 'px', 'y', 'py', 'zeta', 'delta']:
             xo.assert_allclose(ctx2np(getattr(mixed, coordinate)),
                                ctx2np(getattr(own, coordinate)),
                                rtol=1e-10, atol=2e-13)
         xo.assert_allclose(ctx2np(mixed.energy), ctx2np(own.energy), rtol=1e-13)
-        xo.assert_allclose(radiated_energy_mixed, radiated_energy_own,
-                           rtol=1e-10, atol=1e-7)
+        for mixed_moment, own_moment in zip(moments_mixed, moments_own):
+            xo.assert_allclose(mixed_moment, own_moment, rtol=1e-10, atol=1e-7)
 
 
 @for_all_test_contexts

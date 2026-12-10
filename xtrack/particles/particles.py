@@ -284,11 +284,12 @@ class Particles(xo.HybridClass):
             for the first particle; the other particles' values become NaN
             when a mean radiation kick is applied.
         cumulative_radiated_energy_second_moment : array_like of float, optional
-            Accumulated second moment of photon energies [eV^2], for radiation
-            models that provide it. This is the sum of the expected squared
-            photon energies, not the square of the radiated energy. Defaults
-            to zero and follows the same reset and reference-particle
-            conventions as cumulative_radiated_energy.
+            Accumulated expected sum of squared photon energies [eV^2] in
+            mean synchrotron-radiation tracking, with the photon sampler's
+            weak-field cutoff. It is not the square of the radiated energy.
+            Defaults to zero and follows the same reset and reference-particle
+            conventions as cumulative_radiated_energy. The stochastic radiation
+            modes do not accumulate this quantity.
         name : str, optional
             Optional label attached to this Particles object as ``name``.
             It does not affect particle identifiers or tracking.
