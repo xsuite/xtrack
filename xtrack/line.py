@@ -3933,11 +3933,11 @@ class Line:
                     start, end, name, isthick = next(all_s_iter)
                     continue
 
-                if np.isclose(current_s, start, atol=s_tol, rtol=0):
+                if abs(current_s - start) <= s_tol:
                     current_s = next(current_s_iter)
                     continue
 
-                if np.isclose(current_s, end, atol=s_tol, rtol=0):
+                if abs(current_s - end) <= s_tol:
                     current_s = next(current_s_iter)
                     continue
 
@@ -4217,11 +4217,8 @@ class Line:
         what = [ww.copy() for ww in what]
 
         tt = self.get_table()
-        line_places = []
-        for nn, enn in zip(tt.name, tt.env_name):
-            if nn == '_end_point':
-                continue
-            line_places.append(env.place(enn, at=tt['s_center', nn]))
+        line_places = [env.place(enn, at=ss)
+                       for enn, ss in zip(tt.env_name[:-1], tt.s_center[:-1])]
 
         seq_all_places = line_places + what
         mask_insertions = np.array([pp in what for pp in seq_all_places])

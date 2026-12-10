@@ -1373,6 +1373,17 @@ def test_elements_intersecting_s_with_replicas(with_tracker):
     assert not line._elements_intersecting_s([4.])
 
 
+def test_elements_intersecting_s_tolerance_boundary():
+    line = xt.Line(elements={'d': xt.Drift(length=1.)}, element_names=['d'])
+    tol = 2.**-20
+    cuts = [tol/2, tol, 2*tol, 1-2*tol, 1-tol, 1-tol/2]
+
+    result = line._elements_intersecting_s(cuts, s_tol=tol)
+
+    assert list(result) == ['d']
+    np.testing.assert_array_equal(result['d'], [2*tol, 1-2*tol])
+
+
 def test_slicing_at_custom_s():
     elements = {
         'e1': xt.Drift(length=1),  # at 0
