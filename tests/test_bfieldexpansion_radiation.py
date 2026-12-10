@@ -9,7 +9,6 @@ import xobjects as xo
 import xtrack as xt
 from xobjects.test_helpers import fix_random_seed
 import xobjects
-xobjects.settings.allow_kernel_compilation = True
 
 p0c = 5e9
 

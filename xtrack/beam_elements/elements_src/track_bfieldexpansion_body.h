@@ -1,4 +1,4 @@
-#include "xtrack/beam_elements/elements_src/track_magnet_spin_helpers.h"
+#include "xtrack/beam_elements/elements_src/track_magnet_radiation.h"
 
 #ifndef XTRACK_BFIELDEXPANSION_SPIN
 #define XTRACK_BFIELDEXPANSION_SPIN
