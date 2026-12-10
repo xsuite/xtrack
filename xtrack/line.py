@@ -989,21 +989,23 @@ class Line:
             ee_ptype = None
             if isinstance(ee, xt.Replica):
                 ee_pname = ee.parent_name
-                ee_ptype = self[ee.parent_name].__class__.__name__
+                ee_ptype = self._element_dict[ee.parent_name].__class__.__name__
                 ee = ee.resolve(self)
                 isreplica.append(True)
             else:
                 isreplica.append(False)
                 if hasattr(ee, 'parent_name'):
                     ee_pname = ee.parent_name
-                    ee_ptype = self[ee.parent_name].__class__.__name__
+                    ee_ptype = self._element_dict[ee.parent_name].__class__.__name__
             isthick.append(_is_thick(ee, self))
             if not use_attr_lengths:
-                if (hasattr(ee, 'length') or
-                        (hasattr(ee, 'parent_name') and hasattr(ee, 'weight'))):
-                    length_elements.append(_length(ee, self))
-                else:
-                    length_elements.append(0.)
+                try:
+                    length_elements.append(ee.length)
+                except AttributeError:
+                    if hasattr(ee, 'parent_name') and hasattr(ee, 'weight'):
+                        length_elements.append(_length(ee, self))
+                    else:
+                        length_elements.append(0.)
             iscollective.append(_is_collective(ee, self))
             element_types.append(ee.__class__.__name__)
             parent_name.append(ee_pname)
@@ -3899,6 +3901,8 @@ class Line:
             self,
             s: Iterable[float],
             s_tol=1e-6,
+            *,
+            _table=None,
     ) -> Dict[str, List[float]]:
         """Given a list of s positions, return a list of elements 'cut' by s.
 
@@ -3919,27 +3923,25 @@ class Line:
         """
         cuts_for_element = defaultdict(list)
 
-        tt = self.get_table()
-        all_s_positions = tt.s
-        all_s_iter = iter(zip(all_s_positions, tt.name))
+        tt = self.get_table() if _table is None else _table
+        all_s_iter = iter(zip(tt.s_start[:-1], tt.s_end[:-1],
+                             tt.name[:-1], tt.isthick[:-1]))
         current_s_iter = iter(sorted(set(s)))
 
         try:
-            start, name = next(all_s_iter)
+            start, end, name, isthick = next(all_s_iter)
             current_s = next(current_s_iter)
 
             while True:
-                element = self[name]
-                if not _is_thick(element, self):
-                    start, name = next(all_s_iter)
+                if not isthick:
+                    start, end, name, isthick = next(all_s_iter)
                     continue
 
-                if np.isclose(current_s, start, atol=s_tol, rtol=0):
+                if abs(current_s - start) <= s_tol:
                     current_s = next(current_s_iter)
                     continue
 
-                end = start + _length(element, self)
-                if np.isclose(current_s, end, atol=s_tol, rtol=0):
+                if abs(current_s - end) <= s_tol:
                     current_s = next(current_s_iter)
                     continue
 
@@ -3951,7 +3953,7 @@ class Line:
                     current_s = next(current_s_iter)
                     continue
                 if end < current_s:
-                    start, name = next(all_s_iter)
+                    start, end, name, isthick = next(all_s_iter)
                     continue
         except StopIteration:
             # We have either exhausted `s` or the line
@@ -4020,7 +4022,8 @@ class Line:
 
         self.discard_tracker()
 
-        cuts_for_element = self._elements_intersecting_s(s, s_tol=s_tol)
+        tt = self.get_table()
+        cuts_for_element = self._elements_intersecting_s(s, s_tol=s_tol, _table=tt)
         strategies = [Strategy(None)]  # catch-all, ignore unaffected elements
 
         for name, cuts in cuts_for_element.items():
@@ -4029,7 +4032,7 @@ class Line:
             strategies.append(strategy)
 
         slicer = Slicer(self, slicing_strategies=strategies)
-        slices = slicer.slice_in_place(with_progress=with_progress)
+        slices = slicer.slice_in_place(with_progress=with_progress, _table=tt)
 
         if return_slices:
             return slices
@@ -4219,11 +4222,8 @@ class Line:
         what = [ww.copy() for ww in what]
 
         tt = self.get_table()
-        line_places = []
-        for nn, enn in zip(tt.name, tt.env_name):
-            if nn == '_end_point':
-                continue
-            line_places.append(env.place(enn, at=tt['s_center', nn]))
+        line_places = [env.place(enn, at=ss)
+                       for enn, ss in zip(tt.env_name[:-1], tt.s_center[:-1])]
 
         seq_all_places = line_places + what
         mask_insertions = np.array([pp in what for pp in seq_all_places])
@@ -4366,7 +4366,7 @@ class Line:
 
         # Remove thin elements
         if tt_remove_thin:
-            idx_remove = tt_remove_thin['idx']
+            idx_remove = set(tt_remove_thin['idx'])
             self.element_names = [nn for ii, nn in enumerate(self.element_names)
                                 if ii not in idx_remove]
 
@@ -8094,8 +8094,10 @@ def mk_class_namespace(extra_classes):
 def _length(element, line):
     if isinstance(element, xt.Replica):
         element = element.resolve(line)
-    if hasattr(element, 'length'):
+    try:
         return element.length
+    except AttributeError:
+        pass
     assert hasattr(element, 'parent_name')
     return line._element_dict[element.parent_name].length * element.weight
 
@@ -8123,13 +8125,12 @@ def _is_aperture(element, line):
 def _is_thick(element, line):
     if isinstance(element, xt.Replica):
         element = element.resolve(line)
-    return hasattr(element, "isthick") and element.isthick
+    return getattr(element, 'isthick', False)
 
 def _is_collective(element, line):
     if isinstance(element, xt.Replica):
         element = element.resolve(line)
-    iscoll = not hasattr(element, 'iscollective') or element.iscollective
-    return iscoll
+    return getattr(element, 'iscollective', True)
 
 # whether backtrack in loss location refinement is allowed
 def _allow_loss_refinement(element, line):
