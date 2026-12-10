@@ -13,10 +13,11 @@
 // Highest multipole order of a magnet (as in MAD-X), checked in Python
 #define MAGNET_MAX_MULTIPOLE_ORDER 20
 
-// The data of the magnet kernel, in the order it is derived:
-// MagnetSettings (filled by the element) -> MagnetDrift and MagnetSplit (the
-// tracking model) -> MagnetField, MagnetFace (the faces) -> MagnetKick,
-// MagnetBody (the body, prepared once per element call).
+// MagnetSettings is a common container for generic magnet properties, filled
+// by each element. The face settings are supplied separately in MagnetFace.
+// These inputs are processed into the field, face and body data used for
+// tracking. MagnetPlan holds the prepared data; MagnetDrift, MagnetSplit and
+// MagnetKick describe the drift maps, field splitting and kicks of the body.
 
 
 // Settings of a magnet (or of a slice of it) for track_magnet_particles,
