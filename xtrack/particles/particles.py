@@ -287,7 +287,8 @@ class Particles(xo.HybridClass):
             Accumulated second moment of photon energies [eV^2], for radiation
             models that provide it. This is the sum of the expected squared
             photon energies, not the square of the radiated energy. Defaults
-            to zero.
+            to zero and follows the same reset and reference-particle
+            conventions as cumulative_radiated_energy.
         name : str, optional
             Optional label attached to this Particles object as ``name``.
             It does not affect particle identifiers or tracking.

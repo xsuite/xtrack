@@ -117,16 +117,18 @@ def test_radiation_particle_storage(field):
 
 @for_all_test_contexts
 @pytest.mark.parametrize('reset_s', [True, False])
-def test_radiated_energy_reset_with_s(test_context, reset_s):
+@pytest.mark.parametrize('field', ['cumulative_radiated_energy',
+                                   'cumulative_radiated_energy_second_moment'])
+def test_radiation_reset_with_s(test_context, reset_s, field):
     line = xt.Line(elements=[xt.Drift(length=1.)])
     line.build_tracker(_context=test_context)
     line.reset_s_at_end_turn = reset_s
-    p = xt.Particles(_context=test_context, p0c=1e9,
-                     cumulative_radiated_energy=3.)
-    line.track(p)
+    p = xt.Particles(_context=test_context, p0c=1e9, **{field: 3.})
+    line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
     ctx2np = test_context.nparray_from_context_array
     assert ctx2np(p.s)[0] == (0. if reset_s else 1.)
-    assert ctx2np(p.cumulative_radiated_energy)[0] == (0. if reset_s else 3.)
+    assert ctx2np(getattr(p, field))[0] == (0. if reset_s else 3.)
+    assert ctx2np(getattr(line.record_last_track, field))[0, -1] == 3.
 
 
 @allow_kernel_compilation
