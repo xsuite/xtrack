@@ -168,14 +168,17 @@ def _add_chromatic_functions_to_twiss_result(twiss_config, twiss_res):
 
 def _add_radiation_analysis_to_twiss_result(twiss_config, twiss_res):
 
-    if not twiss_config['radiation_analysis'] or twiss_config['only_orbit']:
+    if twiss_config['radiation_analysis'] is None or twiss_config['only_orbit']:
         return
 
     assert 'R_matrix' in twiss_res._data
     if twiss_config['method'] == '4d':
-        raise ValueError('method="4d" not supported for radiation_analysis=True')
+        raise ValueError('method="4d" not supported with radiation analysis')
 
     line = twiss_config['line']
+    if twiss_config['radiation_analysis'] == 'moment' and line._radiation_model != 'mean':
+        raise ValueError('radiation_analysis="moment" requires mean radiation')
+    twiss_res._data['radiation_analysis'] = twiss_config['radiation_analysis']
     with xt.line._preserve_config(line):
         with xt.line._preserve_track_flags(line):
             line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = False

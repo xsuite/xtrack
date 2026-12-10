@@ -183,9 +183,14 @@ def twiss_line(line, particle_ref=None, method=None,
         If True, compute chromatic properties. Default is None, which means
         chromatic properties are computed only for the periodic solution, but
         not for open twiss.
-    radiation_analysis : bool, optional
-        If True, the energy loss, radiation damping constants, and equilibrium
-        emittances are computed. Default is False.
+    radiation_analysis : {False, True, 'curvature', 'moment'}, optional
+        Compute energy loss, radiation damping constants and equilibrium
+        emittances. 'curvature' uses element-averaged trajectory curvature for
+        quantum excitation; 'moment' uses the photon-energy second moment
+        accumulated along the closed orbit in mean radiation tracking. True is
+        an alias for 'curvature'. Default is False. Both methods retain the
+        ultrarelativistic radiation approximation and element-level optical
+        transport; slice thick elements if the optics varies appreciably.
     radiation_method : {'full', 'kick_as_co', 'scale_as_co'}, optional
         Method to be used for the computation of twiss parameters in the presence
         of radiation. If 'full' the method described in E. Forest, "From tracking
@@ -368,7 +373,7 @@ def twiss_line(line, particle_ref=None, method=None,
         - `angle`, `rot_s_rad`, `hkick`, `vkick`, `ks`, `bs`, `length`,
           `element_type`, `isthick`, `parent_name`, `prototype`,
           `base_prototype`: element properties
-    Output fields present when `radiation_analysis=True`:
+    Output fields present when radiation analysis is enabled:
         - `energy_loss`: energy loss per turn [eV]
         - `damping_constants_turns`, `damping_constants_s`: damping constants in
           1/turn or 1/s.

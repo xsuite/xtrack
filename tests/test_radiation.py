@@ -354,6 +354,46 @@ def test_radiation_analysis_counts_only_the_radiated_energy(form):
                        result['Cavity'].partition_numbers, rtol=1e-5, atol=0.)
 
 
+@pytest.mark.parametrize('radiation_method', ['kick_as_co', 'full'])
+def test_radiation_analysis_with_photon_moment(radiation_method):
+    quadrupole = xt.Quadrupole(length=.7, k1=.1, shift_x=-.003,
+                              num_multipole_kicks=30, integrator='uniform')
+    ring = xt.LineSegmentMap(length=40., qx=.23, qy=.31, qs=.07,
+        betx=10., bety=12., bets=20.,
+        damping_rate_x=.001, damping_rate_px=.001, damping_rate_y=.001,
+        damping_rate_py=.001, damping_rate_zeta=.002, damping_rate_pzeta=.002)
+    line = xt.Line(elements={'q': quadrupole, 'ring': ring},
+                   particle_ref=xt.Particles('electron', p0c=45e9))
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    settings = dict(radiation_method=radiation_method, matrix_stability_tol=.1)
+    legacy = line.twiss(**settings, radiation_analysis=True)
+    curvature = line.twiss(**settings, radiation_analysis='curvature')
+    for field in ('eq_gemitt_x', 'eq_gemitt_y', 'eq_gemitt_zeta', 'energy_loss',
+                  'damping_constants_turns', 'n_dot_delta_kick_sq_ave'):
+        np.testing.assert_array_equal(curvature[field], legacy[field])
+    tw = line.twiss(**settings, radiation_analysis='moment')
+    moment = np.diff(tw.cumulative_radiated_energy_second_moment)
+    assert moment[0] > 0.
+    assert moment[1] == 0.
+    energy0 = tw.particle_on_co.energy0[0]
+    excitation = tw.n_dot_delta_kick_sq_ave * tw.dl_radiation / clight
+    xo.assert_allclose(excitation, moment / energy0**2, rtol=1e-14, atol=0.)
+    assert tw.eq_gemitt_zeta > 0.
+    assert tw.eq_gemitt_zeta != legacy.eq_gemitt_zeta
+    assert tw.energy_loss == legacy.energy_loss
+    np.testing.assert_array_equal(tw.damping_constants_turns, legacy.damping_constants_turns)
+    if radiation_method == 'kick_as_co':
+        # Slicing the same physical mesh preserves the emitted moment, but
+        # can change the element-level optical transport of the excitation.
+        line.discard_tracker()
+        line.slice_thick_elements([xt.Strategy(None),
+            xt.Strategy(xt.Uniform(3, mode='thick'), name='q')])
+        sliced = line.twiss(**settings, radiation_analysis='moment')
+        xo.assert_allclose(sliced.cumulative_radiated_energy_second_moment[-1],
+                           moment.sum(), rtol=1e-8, atol=0.)
+
+
 def test_radiation_analysis_preserves_loss_at_line_boundary():
     line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
     line.build_tracker(_context=xo.ContextCpu())

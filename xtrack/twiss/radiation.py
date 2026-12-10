@@ -62,40 +62,51 @@ def _extract_sr_distribution_properties(twiss_res):
         raise ValueError('Incompatible radiation flag')
 
     hx, hy, kappa0_x, kappa0_y = _get_trajectory_curvatures(twiss_res)
-    hh = np.sqrt(hx**2 + hy**2)
-
-    ptau_co = twiss_res['ptau']
     dl = twiss_res['length'] * (twiss_res['radiation_flag'] == 1)
-
     pco = twiss_res['particle_on_co']
-    mass0 = pco.mass0
-    q0 = pco.q0
+    mass0_kg = pco.mass0 / clight**2 * qe
     gamma0 = pco._xobject.gamma0[0]
-    beta0 = pco._xobject.beta0[0]
-
-    gamma = gamma0 * (1 + beta0 * ptau_co)
-
-    mass0_kg = mass0 / clight**2 * qe
-    q_coul = q0 * qe
-    B_T = hh * mass0_kg * clight * gamma0 / np.abs(q_coul)
-    r0_m = q_coul**2/(4*np.pi*epsilon_0*mass0_kg*clight**2)
-    E_crit_J = 3 * np.abs(q_coul) * hbar * gamma**2 * B_T / (2 * mass0_kg)
-    n_dot = 60 / 72 * np.sqrt(3) * r0_m * clight * np.abs(q_coul) * B_T / hbar
-    E_sq_ave_J = 11 / 27 * E_crit_J**2
-    E_ave_J = 8 * np.sqrt(3) / 45 * E_crit_J
     E0_J = mass0_kg * clight**2 * gamma0
 
-    n_dot_delta_kick_sq_ave = n_dot * E_sq_ave_J / E0_J**2
+    radiation_analysis = twiss_res._data.get('radiation_analysis', 'curvature')
+    if radiation_analysis == 'curvature':
+        hh = np.sqrt(hx**2 + hy**2)
+        ptau_co = twiss_res['ptau']
+        beta0 = pco._xobject.beta0[0]
+        gamma = gamma0 * (1 + beta0 * ptau_co)
+        q_coul = pco.q0 * qe
+        B_T = hh * mass0_kg * clight * gamma0 / np.abs(q_coul)
+        r0_m = q_coul**2/(4*np.pi*epsilon_0*mass0_kg*clight**2)
+        E_crit_J = 3 * np.abs(q_coul) * hbar * gamma**2 * B_T / (2 * mass0_kg)
+        n_dot = 60 / 72 * np.sqrt(3) * r0_m * clight * np.abs(q_coul) * B_T / hbar
+        E_sq_ave_J = 11 / 27 * E_crit_J**2
+        E_ave_J = 8 * np.sqrt(3) / 45 * E_crit_J
+        n_dot_delta_kick_sq_ave = n_dot * E_sq_ave_J / E0_J**2
+        res = {
+            'B_T': B_T,
+            'E_crit_J': E_crit_J, 'n_dot': n_dot,
+            'E_sq_ave_J': E_sq_ave_J, 'E_ave_J': E_ave_J,
+        }
+    elif radiation_analysis == 'moment':
+        cumulative = twiss_res.cumulative_radiated_energy_second_moment
+        energy2 = np.diff(cumulative, append=cumulative[-1])
+        energy2[energy2 < 0.] = 0.
+        if np.any((energy2 > 0.) & (dl <= 0.)):
+            raise ValueError('Nonzero radiation second moment without radiation length')
+        mass_ratio = pco._xobject.charge_ratio[0] / pco._xobject.chi[0]
+        n_dot_delta_kick_sq_ave = np.divide(
+            clight * energy2 * qe**2 / (E0_J * mass_ratio)**2, dl,
+            out=np.zeros_like(dl), where=dl > 0.)
+        res = {}
+    else:
+        raise ValueError(f'Unknown radiation analysis: {radiation_analysis}')
 
-    res = {
-        'B_T': B_T,
+    res.update({
         'hx': hx, 'hy': hy,
         'h0x': kappa0_x, 'h0y': kappa0_y,
-        'E_crit_J': E_crit_J, 'n_dot': n_dot,
-        'E_sq_ave_J': E_sq_ave_J, 'E_ave_J': E_ave_J,
         'n_dot_delta_kick_sq_ave': n_dot_delta_kick_sq_ave,
         'dl_radiation': dl,
-    }
+    })
 
     return res
 
