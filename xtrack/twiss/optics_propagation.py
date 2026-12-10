@@ -115,6 +115,7 @@ def _propagate_twiss_from_init(
             raise ValueError('Invalid twiss_orientation')
 
     part_for_twiss.cumulative_radiated_energy = 0.
+    part_for_twiss.cumulative_radiated_energy_second_moment = 0.
     part_for_twiss.at_turn = AT_TURN_FOR_TWISS # To avoid writing in monitors
 
     if keep_initial_particles:
@@ -186,6 +187,8 @@ def _propagate_twiss_from_init(
     kin_yp_co = line.record_last_track.kin_yp[0, i_start:i_stop+1].copy()
     cumulative_radiated_energy_co = (
         line.record_last_track.cumulative_radiated_energy[0, i_start:i_stop+1].copy())
+    cumulative_radiated_energy_second_moment_co = (
+        line.record_last_track.cumulative_radiated_energy_second_moment[0, i_start:i_stop+1].copy())
     if spin:
         spin_x_co = line.record_last_track.spin_x[0, i_start:i_stop+1].copy()
         spin_y_co = line.record_last_track.spin_y[0, i_start:i_stop+1].copy()
@@ -235,6 +238,7 @@ def _propagate_twiss_from_init(
         'kin_yprime': kin_yp_co,
         'env_name': name_co_env,
         'cumulative_radiated_energy': cumulative_radiated_energy_co,
+        'cumulative_radiated_energy_second_moment': cumulative_radiated_energy_second_moment_co,
     })
     if spin:
         twiss_res_element_by_element.update({

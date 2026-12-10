@@ -332,6 +332,8 @@ def twiss_line(line, particle_ref=None, method=None,
         - `method`: method used for the computation (`4d`, `5d` or `6d`)
         - `cumulative_radiated_energy`: cumulative radiated energy along the
           trajectory [eV]. (ebe)
+        - `cumulative_radiated_energy_second_moment`: accumulated expected sum
+          of squared photon energies in mean radiation tracking [eV^2]. (ebe)
     Output fields present only for periodic twiss:
         - `qx`, `qy`: transverse tunes
         - `qs`: synchrotron tune (zero in `4d` mode)

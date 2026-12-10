@@ -359,19 +359,27 @@ def test_radiation_analysis_preserves_loss_at_line_boundary():
     line.build_tracker(_context=xo.ContextCpu())
     line.configure_radiation(model='mean')
     tw = line.twiss(radiation_analysis=True)
-    losses = np.diff(tw.cumulative_radiated_energy)
-    radiating = np.flatnonzero(losses > 0.)
+    fields = ('cumulative_radiated_energy', 'cumulative_radiated_energy_second_moment')
+    radiating = np.flatnonzero((np.diff(tw[fields[0]]) > 0.)
+                               & (np.diff(tw[fields[1]]) > 0.))
     i_start = radiating[len(radiating) // 2] + 1
     start = tw.name[i_start]
     wrapped = line.twiss(start=start, radiation_analysis=True)
-    xo.assert_allclose(np.diff(wrapped.cumulative_radiated_energy),
-                       np.r_[losses[i_start:], losses[:i_start]],
-                       rtol=1e-12, atol=1e-6)
+    reversed_twiss = tw.reverse()
 
     # Move a radiating element to the end, immediately before the turn reset.
     line.cycle(start, inplace=True)
     cycled = line.twiss(radiation_analysis=True)
-    assert np.diff(cycled.cumulative_radiated_energy)[-1] > 0.
+    for field in fields:
+        increments = np.diff(tw[field])
+        atol = 4 * np.spacing(tw[field][-1])
+        xo.assert_allclose(np.diff(wrapped[field]),
+                           np.r_[increments[i_start:], increments[:i_start]],
+                           rtol=1e-12, atol=atol)
+        xo.assert_allclose(np.diff(reversed_twiss[field]), increments[::-1],
+                           rtol=1e-12, atol=atol)
+        assert np.diff(cycled[field])[-1] > 0.
+        xo.assert_allclose(cycled[field][-1], tw[field][-1], rtol=1e-6, atol=0.)
     xo.assert_allclose(cycled.energy_loss, tw.energy_loss, rtol=1e-6, atol=0.)
 
 
