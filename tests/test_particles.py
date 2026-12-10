@@ -92,25 +92,27 @@ def test_add_particles_rejects_different_physical_reference(reference):
         first.add_particles(second)
 
 
-def test_radiated_energy_particle_storage():
-    p = xt.Particles(p0c=1e9, cumulative_radiated_energy=[1., 2.])
-    assert np.array_equal(p.copy().cumulative_radiated_energy, [1., 2.])
-    added = xt.Particles(p0c=1e9, cumulative_radiated_energy=1., _capacity=2)
-    added.add_particles(xt.Particles(p0c=1e9, cumulative_radiated_energy=2.))
-    assert np.array_equal(added.cumulative_radiated_energy, [1., 2.])
+@pytest.mark.parametrize('field', ['cumulative_radiated_energy',
+                                   'cumulative_radiated_energy_second_moment'])
+def test_radiation_particle_storage(field):
+    p = xt.Particles(p0c=1e9, **{field: [1., 2.]})
+    assert np.array_equal(getattr(p.copy(), field), [1., 2.])
+    added = xt.Particles(p0c=1e9, _capacity=2, **{field: 1.})
+    added.add_particles(xt.Particles(p0c=1e9, **{field: 2.}))
+    assert np.array_equal(getattr(added, field), [1., 2.])
     merged = xt.Particles.merge([p, p])
     filtered = merged.filter(np.array([True, False, False, True]))
     for compact in (False, True):
         data = filtered.to_dict(compact=compact)
         restored = xt.Particles.from_dict(data)
-        assert np.array_equal(restored.cumulative_radiated_energy, [1., 2.])
-        data.pop('cumulative_radiated_energy')
-        assert np.all(xt.Particles.from_dict(data).cumulative_radiated_energy == 0.)
-    tpsa = xt.ParticlesTpsa(p0c=1e9, cumulative_radiated_energy=3.)
-    assert tpsa.to_particles().cumulative_radiated_energy[0] == 3.
-    tpsa.cumulative_radiated_energy = 4.
-    assert tpsa._xobject.cumulative_radiated_energy == 4.
-    assert tpsa.to_particles().cumulative_radiated_energy[0] == 4.
+        assert np.array_equal(getattr(restored, field), [1., 2.])
+        data.pop(field)
+        assert np.all(getattr(xt.Particles.from_dict(data), field) == 0.)
+    tpsa = xt.ParticlesTpsa(p0c=1e9, **{field: 3.})
+    assert getattr(tpsa.to_particles(), field)[0] == 3.
+    setattr(tpsa, field, 4.)
+    assert getattr(tpsa._xobject, field) == 4.
+    assert getattr(tpsa.to_particles(), field)[0] == 4.
 
 
 @for_all_test_contexts

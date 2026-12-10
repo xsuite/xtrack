@@ -73,6 +73,7 @@ per_particle_vars = (
         (xo.Float64, 'spin_z'),
         (xo.Float64, 'anomalous_magnetic_moment'),
         (xo.Float64, 'cumulative_radiated_energy'),
+        (xo.Float64, 'cumulative_radiated_energy_second_moment'),
         (xo.Int64, 'pdg_id'),
         (xo.Int64, 'particle_id'),
         (xo.Int64, 'at_element'),
@@ -282,6 +283,11 @@ class Particles(xo.HybridClass):
             In kick_as_co and scale_as_co radiation modes, it is defined only
             for the first particle; the other particles' values become NaN
             when a mean radiation kick is applied.
+        cumulative_radiated_energy_second_moment : array_like of float, optional
+            Accumulated second moment of photon energies [eV^2], for radiation
+            models that provide it. This is the sum of the expected squared
+            photon energies, not the square of the radiated energy. Defaults
+            to zero.
         name : str, optional
             Optional label attached to this Particles object as ``name``.
             It does not affect particle identifiers or tracking.
@@ -1655,6 +1661,8 @@ class Particles(xo.HybridClass):
         self.spin_y = kwargs.get('spin_y', 0)
         self.spin_z = kwargs.get('spin_z', 0)
         self.cumulative_radiated_energy = kwargs.get('cumulative_radiated_energy', 0)
+        self.cumulative_radiated_energy_second_moment = kwargs.get(
+            'cumulative_radiated_energy_second_moment', 0)
 
         pdg_id = kwargs.get('pdg_id')
         pdg_id = get_pdg_id_from_name(pdg_id)
