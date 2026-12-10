@@ -62,10 +62,12 @@ def _energy_loss_vs_no_radiation(element, radiation_flag, n_particles):
     delta_ptau = (with_radiation.ptau - without_radiation.ptau)[active]
     return -delta_ptau * p0c, with_radiation, without_radiation
 
+
 @pytest.mark.parametrize('n_particles, rtol', [
     (10, 1e-5),
 ])
 def test_bfieldexpansion_radiation_matches_bend(n_particles, rtol):
+    # Compare constant dipole field, given both as k0 and as knc component
     radiation_flag = 1
     length = 1
     h = 0.2
@@ -83,23 +85,34 @@ def test_bfieldexpansion_radiation_matches_bend(n_particles, rtol):
         k0=k0,
         num_integration_steps=100,
     )
+    bfe2 = xt.BFieldExpansion(
+        length=length,
+        h=h,
+        knc=[[k0]],
+        num_integration_steps=100,
+    )
 
     loss_bend, with_radiation_bend, without_radiation_bend = _energy_loss_vs_no_radiation(bend, radiation_flag, n_particles)
     loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
+    loss_bfe2, with_radiation_bfe2, without_radiation_bfe2 = _energy_loss_vs_no_radiation(bfe2, radiation_flag, n_particles)
 
     assert loss_bfe.all() > 0
     assert loss_bend.all() > 0
+    assert loss_bfe2.all() > 0
     xo.assert_allclose(loss_bfe, loss_bend, rtol=rtol, atol=0)
+    xo.assert_allclose(loss_bfe2, loss_bend, rtol=rtol, atol=0)
     xo.assert_allclose(with_radiation_bfe.x, with_radiation_bend.x, rtol=rtol, atol=0)
+    xo.assert_allclose(with_radiation_bfe2.x, with_radiation_bend.x, rtol=rtol, atol=0)
     xo.assert_allclose(without_radiation_bfe.px, without_radiation_bend.px, rtol=rtol, atol=0)
+    xo.assert_allclose(without_radiation_bfe2.px, without_radiation_bend.px, rtol=rtol, atol=0)
 
-@pytest.mark.parametrize('n_particles, rtol', [
-    (10, 1e-5),
+
+@pytest.mark.parametrize('knc, ksc, n_particles, rtol', [
+    ([np.array([0.2, 0.01, -0.005])], [np.array([0.0])], 10, 1e-5),
 ])
-def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(n_particles, rtol):
+def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(knc, ksc, n_particles, rtol):
     radiation_flag = 1
     length = 1
-    b1_coeffs = np.array([0.2, 0.01, -0.005])
 
     particles_ref = _make_particles(n_particles)
     brho = particles_ref.rigidity0[0]
@@ -107,15 +120,15 @@ def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(n_particle
     bfe = xt.BFieldExpansion(
         length=length,
         h=0.0,
-        knc=[b1_coeffs],
-        ksc=[[0.0]],
+        knc=knc,
+        ksc=ksc,
         num_integration_steps=100,
     )
     sb = xt.SplineBoris(
         length=length,
         n_steps=1000,
-        by=(_hermite_from_poly(b1_coeffs * brho, length),),
-        bx=(_hermite_from_poly([0.0], length),),
+        by=(_hermite_from_poly(knc[0] * brho, length),),
+        bx=(_hermite_from_poly(ksc[0], length),),
     )
 
     loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
@@ -127,15 +140,16 @@ def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(n_particle
     xo.assert_allclose(with_radiation_bfe.x, with_radiation_sb.x, rtol=rtol, atol=0)
     xo.assert_allclose(without_radiation_bfe.px, without_radiation_sb.px, rtol=rtol, atol=0)
 
-@pytest.mark.parametrize('n_particles, rtol', [
-    (10000, 5e-3),
+@pytest.mark.parametrize('knc, ksc, h, n_particles, rtol', [
+    ([[0.1]], [[0]], 0.2, 10000, 5e-3),
+    ([[0.1, 0.01], [0.1, 0]], [[0, 0.1], [0.05, 0]], 0.2, 10000, 5e-3),
+    ([[0.1, 0.01, -0.005], [0.1, 0, 0]], [[0, 0.1, 0], [0.05, 0, 0]], 0, 10000, 5e-3),
 ])
 # Average and stochastic models should give same mean energy loss
-def test_bfieldexpansion_radiation_stochastic_models(n_particles, rtol):
+@fix_random_seed(12345)
+def test_bfieldexpansion_radiation_stochastic_models(knc, ksc, h, n_particles, rtol):
     # Track particles
     length = 1
-    h = 0.2
-    k0 = 0.1
 
     # Create test particles
     pp = xt.Particles(
@@ -156,21 +170,24 @@ def test_bfieldexpansion_radiation_stochastic_models(n_particles, rtol):
     bfe_mean = xt.BFieldExpansion(
         length=length,
         h=h,
-        k0=k0,
+        knc=knc,
+        ksc=ksc,
         num_integration_steps=100,
         radiation_flag=1,
     )
     bfe_qntm = xt.BFieldExpansion(
         length=length,
         h=h,
-        k0=k0,
+        knc=knc,
+        ksc=ksc,
         num_integration_steps=100,
         radiation_flag=2,
     )
     bfe_qntm_kick = xt.BFieldExpansion(
         length=length,
         h=h,
-        k0=k0,
+        knc=knc,
+        ksc=ksc,
         num_integration_steps=100,
         radiation_flag=3,
     )
