@@ -21,9 +21,7 @@ from ._common import (
     _HasKnlKsl,
 )
 from ._edge import (
-    EDGE_ACTIVE,
     STRAIGHT_EDGE_MODELS,
-    STRAIGHT_EDGE_PARAMS,
     _HasEdges,
     edge_xofields,
 )
@@ -77,11 +75,9 @@ class UniformSolenoid(_HasEdges, _HasKnlKsl, _HasIntegrator, BeamElement):
         'inv_factorial_order': xo.Float64,
         'knl': xo.Float64[:],
         'ksl': xo.Float64[:],
-        # Active, model "suppressed": only the vector potential, as on main
-        # ("full" adds the hard-edge fringe of knl, ksl)
-        **edge_xofields(
-            EDGE_ACTIVE | STRAIGHT_EDGE_MODELS['suppressed'], STRAIGHT_EDGE_PARAMS
-        ),
+        # "suppressed" applies only the vector potential;
+        # "full" also applies the fringe of knl, ksl.
+        **edge_xofields(model='suppressed', body='straight', active=True),
         'num_multipole_kicks': xo.Int64,
         'integrator': xo.Int64,
         'radiation_flag': xo.Int64,

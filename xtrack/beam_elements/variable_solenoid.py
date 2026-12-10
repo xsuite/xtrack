@@ -20,9 +20,7 @@ from ._common import (
     _HasKnlKsl,
 )
 from ._edge import (
-    EDGE_ACTIVE,
     STRAIGHT_EDGE_MODELS,
-    STRAIGHT_EDGE_PARAMS,
     _HasEdges,
     edge_xofields,
 )
@@ -70,10 +68,7 @@ class VariableSolenoid(_HasEdges, _HasKnlKsl, _HasIntegrator, BeamElement):
         'knl': xo.Float64[:],
         'ksl': xo.Float64[:],
         'num_multipole_kicks': xo.Int64,
-        # Active, model "suppressed": no fringe map
-        **edge_xofields(
-            EDGE_ACTIVE | STRAIGHT_EDGE_MODELS['suppressed'], STRAIGHT_EDGE_PARAMS
-        ),
+        **edge_xofields(model='suppressed', body='straight', active=True),
         'integrator': xo.Int64,
         'radiation_flag': xo.Int64,
         'delta_taper': xo.Float64,

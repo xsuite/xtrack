@@ -15,8 +15,6 @@ from ..general import DEPRECATION_INFO_PREP_1_0
 from ..internal_record import RecordIndex
 from ._edge import (
     BEND_EDGE_MODELS,
-    BEND_EDGE_PARAMS,
-    EDGE_ACTIVE,
     _HasEdges,
     edge_xofields,
 )
@@ -698,7 +696,7 @@ class _BendCommon(_HasEdges, _HasKnlKsl, _HasIntegrator, _HasModelCurved):
         'integrator': xo.Int64,
         'radiation_flag': xo.Int64,
         'delta_taper': xo.Float64,
-        **edge_xofields(EDGE_ACTIVE | BEND_EDGE_MODELS['linear'], BEND_EDGE_PARAMS),
+        **edge_xofields(model='linear', body='bend', active=True),
         'num_multipole_kicks': xo.Int64,
         'order': xo.Int64,
         'inv_factorial_order': xo.Float64,

@@ -25,7 +25,6 @@ from ._common import (
 )
 from ._edge import (
     STRAIGHT_EDGE_MODELS,
-    STRAIGHT_EDGE_PARAMS,
     _HasEdges,
     edge_xofields,
 )
@@ -112,9 +111,8 @@ class Multipole(_HasEdges, _HasKnlKsl, _HasModelStraight, _HasIntegrator, BeamEl
         'num_multipole_kicks': xo.Int64,
         'model': xo.Int64,
         'integrator': xo.Int64,
-        # Faces of a thick multipole (a thin one has none). Not active,
-        # model "full"
-        **edge_xofields(STRAIGHT_EDGE_MODELS['full'], STRAIGHT_EDGE_PARAMS),
+        # Faces of a thick multipole (a thin one has none).
+        **edge_xofields(model='full', body='straight', active=False),
     }
 
     _rename = {
