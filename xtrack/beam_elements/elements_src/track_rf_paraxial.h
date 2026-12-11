@@ -294,9 +294,10 @@ RFComplex track_rf_paraxial_edge_amplitude(const RFSource* source, xt_float_or_t
 // Gradient of Omega with respect to (X, Y, T, U, V, E).
 GPUFUN
 int track_rf_paraxial_gradient(const RFComplex term[RF_MAGNUS_TERMS], xt_float_or_tpsa_arg Q,
-                               const xt_float_or_tpsa q[6], xt_float_or_tpsa out[6]) {
+                               const xt_float_or_tpsa q[6], xt_float_or_tpsa_arg clock_origin,
+                               xt_float_or_tpsa out[6]) {
     const int layout[RF_MAGNUS_TERMS][4] = RF_MAGNUS_LAYOUT_VALUES;
-    const xt_float_or_tpsa X = q[0], Y = q[1], T = q[2], U = q[3], V = q[4], E = q[5];
+    const xt_float_or_tpsa X = q[0], Y = q[1], T = q[2] + clock_origin, U = q[3], V = q[4], E = q[5];
     const xt_float_or_tpsa square = (E - 1.) * (E + 1.);
     if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
     const xt_float_or_tpsa p = sqrt(square), inverse = 1. / p;
@@ -354,13 +355,13 @@ int track_rf_paraxial_gradient(const RFComplex term[RF_MAGNUS_TERMS], xt_float_o
 GPUFUN
 int track_rf_paraxial_flow(xt_float_or_tpsa q[6], const RFComplex term[RF_MAGNUS_TERMS],
                            xt_float_or_tpsa_arg Q, double sign, int freeze_energy,
-                           int freeze_zeta) {
+                           int freeze_zeta, xt_float_or_tpsa_arg clock_origin) {
     xt_float_or_tpsa next[6], mid[6], g[6];
     for (int j = 0; j < 6; ++j) next[j] = q[j];
     int converged = 0;
     for (int iteration = 0; iteration < RF_PHASE_AVERAGED_MIDPOINT_ITERATIONS; ++iteration) {
         for (int j = 0; j < 6; ++j) mid[j] = (q[j] + next[j]) * .5;
-        const int status = track_rf_paraxial_gradient(term, Q, mid, g);
+        const int status = track_rf_paraxial_gradient(term, Q, mid, clock_origin, g);
         if (status != RF_MODEL_OK) return status;
         xt_float_or_tpsa candidate[6];
         candidate[0] = q[0] + sign * g[3];
@@ -399,12 +400,14 @@ int track_rf_paraxial_edge(xt_float_or_tpsa q[6], const RFSource* source, xt_flo
     double before[6];
     for (int j = 0; j < 6; ++j) before[j] = xt_float_or_tpsa_const_part(q[j]);
     const int status =
-        track_rf_paraxial_flow(q, term, Q, sign, source->freeze_energy, source->freeze_zeta);
+        track_rf_paraxial_flow(q, term, Q, sign, source->freeze_energy,
+                               source->freeze_zeta, source->clock_origin);
     if (status != RF_MODEL_OK || !effects || !effects->spin) return status;
     // Edge precession at the midpoint state: (y, -x, (xV - yU)/(E beta)) rho,
     // rho = c_E Re{e^{iT} C}/2.
     double mid[6];
     for (int j = 0; j < 6; ++j) mid[j] = (before[j] + xt_float_or_tpsa_const_part(q[j])) * .5;
+    mid[2] += xt_float_or_tpsa_const_part(source->clock_origin);
     const double E = mid[5], beta = sqrt(E * E - 1.) / E, c_E = effects->anomaly + 1. / (E + 1.);
     const double rho = sign * xt_float_or_tpsa_const_part(Q) * c_E * .5 *
                        (xt_float_or_tpsa_const_part(amplitude.re) * cos(mid[2]) -
@@ -655,7 +658,7 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             for (int i = 0; i < 6; ++i) before[i] = xt_float_or_tpsa_const_part(q[i]);
             if (status == RF_MODEL_OK)
                 status = track_rf_paraxial_flow(q, step->term, Q, sub_sign, source->freeze_energy,
-                                                source->freeze_zeta);
+                                                source->freeze_zeta, source->clock_origin);
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
             if (status == RF_MODEL_OK && mean) {
                 for (int i = 0; i < 6; ++i) mid[i] = (before[i] + q[i]) * .5;
@@ -670,6 +673,7 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                 const double solenoid = xt_float_or_tpsa_const_part(field.solenoid);
                 mid[3] += .5 * solenoid * mid[1] / xt_float_or_tpsa_const_part(source->k);
                 mid[4] -= .5 * solenoid * mid[0] / xt_float_or_tpsa_const_part(source->k);
+                mid[2] += xt_float_or_tpsa_const_part(source->clock_origin);
                 track_rf_paraxial_spin_step(effects, step, Q_spin, sub_sign, mid);
             }
             if (status == RF_MODEL_OK)

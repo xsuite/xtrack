@@ -223,7 +223,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     const double start = el->slice_offset, end = el->slice_offset + el->weight * el->length;
     const int entry_face = el->edge_entry_active && start <= 1e-9 * el->length;
     const int exit_face = el->edge_exit_active && end >= (1. - 1e-9) * el->length;
-    xt_float_or_tpsa q[6], clock_base = 0., z = 0., z_start = 0., z_end = 0.;
+    xt_float_or_tpsa q[6], absolute_phase = 0., z = 0., z_start = 0., z_end = 0.;
     double anomaly = 0., spin[3] = {0., 0., 0.};
     RFEffects effects = {NULL, 0.};
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
@@ -297,12 +297,11 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         }
 #endif
 
-        // Relative clock: T = clock_origin + (Z + half_span - k zeta)/beta0.
-        // Absolute time adds the RF phase at the parent entrance.
+        // Keep the RF phase origin separate from the integrated flight time.
+        // The time coordinate q[2] = (Z + half_span - k zeta)/beta0.
         z_start = source.k * (reverse ? end : start) - source.half_span;
         z_end = source.k * (reverse ? start : end) - source.half_span;
         z = z_start;
-        clock_base = source.clock_origin;
         if (el->absolute_time) {
             const xt_float_or_tpsa entry_s = LocalParticle_get_s(part)
                                              - (reverse ? end : start);
@@ -311,12 +310,13 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
                 entry_s0 / (beta0 * C_LIGHT));
             const double origin0 = xt_float_or_tpsa_const_part(source.clock_origin);
             source.clock_origin = (source.clock_origin - origin0) + atan2(sin(origin0), cos(origin0));
-            clock_base = source.clock_origin + source.k * (entry_s - entry_s0) / beta0
-                         + atan2(sin(absolute_phase0), cos(absolute_phase0));
+            absolute_phase = source.k * (entry_s - entry_s0) / beta0
+                             + atan2(sin(absolute_phase0), cos(absolute_phase0));
+            source.clock_origin += absolute_phase;
         }
         q[0] = source.k * LocalParticle_get_x(part);
         q[1] = source.k * LocalParticle_get_y(part);
-        q[2] = clock_base + (z + source.half_span) / beta0
+        q[2] = (z + source.half_span) / beta0
                - source.k * LocalParticle_get_zeta(part) / beta0;
         // Solenoid: px - ax and py - ay are kinetic momenta.
         q[3] = kappa * LocalParticle_get_px(part);
@@ -341,7 +341,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     xt_float_or_tpsa nominal_gain = 0.;
     if (status == RF_MODEL_OK && el->model == RF_MODEL_FROZEN)
         nominal_gain = fabs(q0) * el->voltage / mass0
-                       * sin(el->phase + clock_base - source.clock_origin);
+                       * sin(el->phase + absolute_phase);
     const double voltage_over_energy = fabs(q0 * el->voltage) / sqrt(mass0 * mass0 + p0c * p0c);
     int64_t cells = 1;
     if (status == RF_MODEL_OK) {
@@ -399,7 +399,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         frozen.voltage = copysign(1., q0) * Q * el->voltage / mass0;
         frozen.nominal_momentum = kappa;
         frozen.nominal_gain = nominal_gain;
-        frozen.phase = el->phase;
+        frozen.phase = el->phase + absolute_phase;
         frozen.levels = el->integrator == RF_INTEGRATOR_YOSHIDA4   ? 1
                         : el->integrator == RF_INTEGRATOR_YOSHIDA6 ? 2
                         : el->integrator == RF_INTEGRATOR_YOSHIDA8 ? 3
@@ -473,7 +473,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         result[1] = q[3] / kappa;
         result[2] = q[1] / source.k;
         result[3] = q[4] / kappa;
-        result[4] = beta0 / source.k * (clock_base + (z + source.half_span) / beta0 - q[2]);
+        result[4] = beta0 / source.k * ((z + source.half_span) / beta0 - q[2]);
         result[5] = sqrt((q[5] - 1.) * (q[5] + 1.)) / kappa - 1.;
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
         if (effects.radiation_flag > 0) {

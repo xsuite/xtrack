@@ -16,54 +16,75 @@ REDUCED_MODELS = ('_phase-averaged', '_phase-resolved-paraxial')
 ALL_MODELS = (*MODELS, '_phase-resolved-frozen')
 
 
-@pytest.mark.parametrize('model', ALL_MODELS)
-@pytest.mark.parametrize('overlapped', [False, True])
-def test_disabled_rf_map(model, overlapped):
-    """Zero voltage leaves a field-free drift or the static map, independent
-    of the RF geometry and frequency."""
+@pytest.mark.parametrize('element_class, model', [
+    *((element_class, model) for element_class in (xt.Cavity, xt.MagnetOverlappedCavity)
+      for model in ALL_MODELS),
+    (xt.FieldExpansionCavity, '_phase-resolved')])
+def test_disabled_rf_map(element_class, model):
+    """Zero voltage leaves the drift or the static map, independent of RF phase."""
     settings = dict(model=model, length=.5, voltage=0., frequency=0., num_kicks=24,
-                    counter_wave_amplitude=0.)
-    cavity = (xt.MagnetOverlappedCavity(ks=.5, **settings) if overlapped
-              else xt.Cavity(**settings))
+                    phase=.4)
+    if element_class is xt.FieldExpansionCavity:
+        settings.update(wave_numbers=[0., 20.], amplitudes=[1., .5j])
+    else:
+        settings['counter_wave_amplitude'] = 0.
+    if element_class is xt.MagnetOverlappedCavity:
+        settings['ks'] = .5
+    cavity = element_class(**settings)
     start = xt.Particles('proton', p0c=1e9, x=1e-3, px=.01, y=1e-3, py=-.002,
-                         zeta=1e-3)
+                         zeta=1e-3, s=.13, time_s=86400.12345, spin_x=.6, spin_z=.8)
     reference = start.copy()
-    if overlapped:
+    if element_class is xt.MagnetOverlappedCavity:
         cavity.track(reference)
     else:
         xt.DriftExact(length=cavity.length).track(reference)
     assert reference.state[0] == 1
-    if model != '_phase-resolved-frozen':
+    if element_class is not xt.FieldExpansionCavity and model != '_phase-resolved-frozen':
         cavity.n_cells = 5
     if model == '_phase-resolved':
-        cavity.radial_order = 8
-    for frequency in (0., FREQUENCY):
-        cavity.frequency = frequency
-        particles = start.copy()
-        cavity.track(particles)
-        assert particles.state[0] == 1
-        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
-            xo.assert_allclose(getattr(particles, name), getattr(reference, name),
-                               rtol=0, atol=1e-14)
+        cavity.radial_order = 2 if element_class is xt.Cavity else 8
+    for absolute_time in (False, True):
+        cavity.absolute_time = absolute_time
+        for frequency in (0., FREQUENCY, 1., 1e-50):
+            cavity.frequency = frequency
+            particles = start.copy()
+            cavity.track(particles)
+            assert particles.state[0] == 1
+            for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's',
+                         'spin_x', 'spin_y', 'spin_z'):
+                xo.assert_allclose(getattr(particles, name), getattr(reference, name),
+                                   rtol=0, atol=1e-14)
 
 
-@pytest.mark.parametrize('radial_order', [2, 8])
-def test_disabled_phase_resolved_cavity_drifts(radial_order):
-    """The field-free limit is independent of the wave number and radial order."""
-    start = xt.Particles('proton', p0c=1e9, x=1e-3, px=1e-4,
-                         y=1e-3, py=-2e-4, zeta=1e-3)
-    reference = start.copy()
-    xt.DriftExact(length=.5).track(reference)
-    for frequency in (0., FREQUENCY, 1e-50):
-        cavity = xt.Cavity(model='_phase-resolved', length=.5, voltage=0.,
-                           frequency=frequency, phase=np.pi/2, n_cells=1,
-                           radial_order=radial_order, num_kicks=2)
-        particles = start.copy()
-        cavity.track(particles)
-        assert particles.state[0] == 1
-        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
-            xo.assert_allclose(getattr(particles, name), getattr(reference, name),
-                               rtol=0, atol=1e-14)
+@pytest.mark.parametrize('element_class, model', [
+    *((xt.Cavity, model) for model in ALL_MODELS),
+    (xt.FieldExpansionCavity, '_phase-resolved')])
+def test_slow_rf_field_time_of_flight(element_class, model):
+    """As k L -> 0, on-axis acceleration approaches a constant electric field."""
+    length, voltage, phase, frequency = .5, 1e6, .4, 1e-6
+    start = xt.Particles('proton', p0c=1e9, zeta=.001, s=.13, time_s=86400.12345)
+    if element_class is xt.FieldExpansionCavity:
+        wave = dict(wave_numbers=[2 * np.pi * frequency / clight], amplitudes=[1.])
+    else:
+        wave = dict(counter_wave_amplitude=0.)
+    cavity = element_class(model=model, length=length, voltage=voltage, phase=phase,
+                           frequency=frequency, num_kicks=128, **wave)
+    for absolute_time in (False, True):
+        cavity.absolute_time = absolute_time
+        seen_phase = phase
+        if absolute_time:
+            seen_phase += 2 * np.pi * frequency * (
+                start.time_s + start.s[0] / (start.beta0[0] * clight))
+        # Integral of 1/beta over the constant-gradient orbit.
+        final_energy = start.energy[0] + voltage * np.sin(seen_phase)
+        p1 = np.sqrt((final_energy - start.mass0) * (final_energy + start.mass0))
+        expected_zeta = start.zeta[0] + length * (
+            1 - start.beta0[0] * (final_energy + start.energy[0]) / (p1 + start.p0c[0]))
+        p = start.copy()
+        cavity.track(p)
+        assert p.state[0] == 1
+        xo.assert_allclose(p.energy, final_energy, rtol=0, atol=1e-3)
+        xo.assert_allclose(p.zeta, expected_zeta, rtol=0, atol=1e-11)
 
 
 def test_cavity_neutral_reference_drifts():

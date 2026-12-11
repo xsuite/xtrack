@@ -407,14 +407,19 @@ def test_tpsa_rf_on_axis_convergence(order, integrator):
         np.testing.assert_allclose(coefficients, cubic, rtol=0, atol=2e-7)
 
 
-@pytest.mark.parametrize('entrance', ['nonzero_s', 'drift', 'drift_marker'])
-def test_tpsa_absolute_time_standalone_cavity_position(entrance):
+@pytest.mark.parametrize('entrance, frequency, model', [
+    ('nonzero_s', 1.3e9, '_phase-resolved'),
+    ('drift', 1.3e9, '_phase-resolved'),
+    ('drift_marker', 1.3e9, '_phase-resolved'),
+    ('nonzero_s', 1., '_phase-resolved'),
+    ('nonzero_s', 1e-6, '_phase-resolved-frozen')])
+def test_tpsa_absolute_time_standalone_cavity_position(entrance, frequency, model):
     settings = dict(p0c=1e8, pdg_id_0='electron', time_s=1.23456e-7,
                     x=.001, px=.0002, zeta=.001, delta=.001,
                     s=.12 if entrance == 'nonzero_s' else 0.)
-    elements = [xt.Cavity(length=.3, voltage=2e6, frequency=1.3e9, phase=.3,
+    elements = [xt.Cavity(length=.3, voltage=2e6, frequency=frequency, phase=.3,
                           absolute_time=True, counter_wave_amplitude=0., num_kicks=8,
-                          model='_phase-resolved')]
+                          model=model)]
     if entrance != 'nonzero_s':
         elements.insert(0, xt.Drift(length=.12))
     if entrance == 'drift_marker':

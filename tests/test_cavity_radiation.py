@@ -47,8 +47,10 @@ def quadrupole_photon_moments():
     return moments
 
 
-@pytest.mark.parametrize('model', MODELS)
-def test_quadrupole_radiation_limit(model, quadrupole_photon_moments):
+@pytest.mark.parametrize('model, frequency', [
+    *((model, QUADRUPOLE['frequency']) for model in MODELS),
+    ('_phase-resolved', 1e-50)])
+def test_quadrupole_radiation_limit(model, frequency, quadrupole_photon_moments):
     """With RF off, dE/E = -(2/3) r_e gamma^3 k1^2 int (x^2 + y^2) ds.
     The stochastic moments agree with those of the conventional magnet."""
     gamma = P0C / xt.ELECTRON_MASS_EV
@@ -56,7 +58,8 @@ def test_quadrupole_radiation_limit(model, quadrupole_photon_moments):
     along = .5 * (LENGTH + np.sin(2 * root * LENGTH) / (2 * root))
     across = .5 * (LENGTH + np.sinh(2 * root * LENGTH) / (2 * root))
     expected = -2 / 3 * R_E * gamma**3 * K1**2 * (X**2 * along + Y**2 * across)
-    line = xt.Line(elements=[xt.MagnetOverlappedCavity(model=model, **QUADRUPOLE)],
+    line = xt.Line(elements=[xt.MagnetOverlappedCavity(
+        model=model, **{**QUADRUPOLE, 'frequency': frequency})],
                    particle_ref=xt.Particles('electron', p0c=P0C))
     line.build_tracker()
     p = line.build_particles(x=X, y=Y)

@@ -144,7 +144,7 @@ int track_rf_phase_averaged_edge(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg jum
     const double energy = xt_float_or_tpsa_const_part(q[5]);
     const xt_float_or_tpsa r2 = q[0] * q[0] + q[1] * q[1];
     const int status = track_rf_phase_averaged_midpoint(
-        q, jump * r2 / 4., jump / 2., phase, kind, source->carrier,
+        q, jump * r2 / 4., jump / 2., phase - source->clock_origin, kind, source->carrier,
         source->freeze_energy, source->freeze_zeta);
     if (status == RF_MODEL_OK)
         track_rf_spin_kick(effects, xt_float_or_tpsa_const_part(q[3]) - px0,
@@ -158,8 +158,9 @@ GPUFUN
 void track_rf_reduced_open_energy(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z,
                                   xt_float_or_tpsa_arg Q, const RFSource* source, int inward) {
     if (source->freeze_energy) return;
-    const xt_float_or_tpsa forward = q[2] - source->carrier * z;
-    const xt_float_or_tpsa backward = q[2] + source->carrier * z + source->counter_phase;
+    const xt_float_or_tpsa T = q[2] + source->clock_origin;
+    const xt_float_or_tpsa forward = T - source->carrier * z;
+    const xt_float_or_tpsa backward = T + source->carrier * z + source->counter_phase;
     const xt_float_or_tpsa potential =
         .25 * (q[0] * q[0] + q[1] * q[1]) * source->carrier
         * (source->forward * sin(forward) - source->backward * sin(backward));
@@ -188,7 +189,7 @@ int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg 
         const xt_float_or_tpsa df = (nu * nu - nu * u - 2.) / (d * d * d);
         const xt_float_or_tpsa kappa = -.5 * jump * f / p;
         const xt_float_or_tpsa dkappa = .5 * jump * (df / (p * p * p * p) + f * u / (p * p));
-        const xt_float_or_tpsa theta = Tm - phase;
+        const xt_float_or_tpsa theta = Tm + source->clock_origin - phase;
         scale = kappa * sin(theta);
         xt_float_or_tpsa dT = -dkappa * sin(theta) * P, dE = kappa * cos(theta) * P;
         if (source->freeze_zeta) dT = 0.;
@@ -286,7 +287,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
     for (int side = 0; side < 2 && status == RF_MODEL_OK; ++side) {
         const xt_float_or_tpsa r2 = q[0] * q[0] + q[1] * q[1];
         status = track_rf_phase_averaged_midpoint(q, gradient * h * r2 / 8., gradient * h / 4.,
-                                                  phase, 1, source->carrier, freeze_energy,
+                                                  phase - source->clock_origin, 1, source->carrier, freeze_energy,
                                                   freeze_zeta);
         // The RF and static spin rotations do not commute: reverse their order
         // on a negative step.
@@ -301,10 +302,10 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
             const double py =
                 xt_float_or_tpsa_const_part(q[4] - .5 * field->solenoid * q[0] / source->k);
             const double E0 = xt_float_or_tpsa_const_part(q[5]);
-            const xt_float_or_tpsa carrier_phase = q[2] - phase;
+            const xt_float_or_tpsa carrier_phase = q[2] + source->clock_origin - phase;
             if (!freeze_energy) {
                 // Integrate both waves along T(Z) = T_mid + (Z - z_mid)/beta0.
-                const xt_float_or_tpsa slip = q[2] - z_mid / source->reference_beta;
+                const xt_float_or_tpsa slip = q[2] + source->clock_origin - z_mid / source->reference_beta;
                 xt_float_or_tpsa co_gain[2], counter_gain[2];
                 track_rf_phase_averaged_wave_gain(h, z_mid,
                                                   1. / source->reference_beta - source->carrier,

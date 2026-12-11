@@ -31,7 +31,8 @@ void track_rf_edge_open(
     xt_float_or_tpsa real[RF_MODEL_JETS], imag[RF_MODEL_JETS];
     xt_float_or_tpsa S[RF_MODEL_JETS];
     track_rf_field_profile(z, source, real, imag, jets);
-    const xt_float_or_tpsa c = cos(q[2]), s = sin(q[2]);
+    const xt_float_or_tpsa T = q[2] + source->clock_origin;
+    const xt_float_or_tpsa c = cos(T), s = sin(T);
     for (int j = 0; j < jets; ++j) S[j] = real[j] * s - imag[j] * c;
     const xt_float_or_tpsa r2 = q[0] * q[0] + q[1] * q[1];
     xt_float_or_tpsa radial = 0., power = 1.;
@@ -220,7 +221,7 @@ int track_rf_edge_generator(
     xt_float_or_tpsa gradient[6],
     xt_float_or_tpsa fields[6]
 ) {
-    const xt_float_or_tpsa X = q[0], Y = q[1], T = q[2], E = q[5];
+    const xt_float_or_tpsa X = q[0], Y = q[1], T = q[2] + source->clock_origin, E = q[5];
     const xt_float_or_tpsa gauge = .5 * Q * source->magnetic_scale * source->ks / source->k;
     const xt_float_or_tpsa Px = q[3] + gauge * Y, Py = q[4] - gauge * X;
     const xt_float_or_tpsa square = (E - 1.) * (E + 1.) - Px * Px - Py * Py;

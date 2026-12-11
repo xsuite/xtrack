@@ -469,7 +469,8 @@ void track_rf_field_potential_from_polynomials(
 ) {
     const int M = (int)(source->radial_order / 2);
     const xt_float_or_tpsa x = q[0], y = q[1], r2 = x * x + y * y;
-    const xt_float_or_tpsa sine = sin(q[2]), cosine = cos(q[2]);
+    const xt_float_or_tpsa T = q[2] + source->clock_origin;
+    const xt_float_or_tpsa sine = sin(T), cosine = cos(T);
     xt_float_or_tpsa a[2], da[2], b[2], db[2];
     for (int part = 0; part < 2; ++part) {
         a[part] = polynomials->axial[part][M];
@@ -661,7 +662,8 @@ int track_rf_spin_fields_from_polynomials(
 ) {
     const int M = (int)(source->radial_order / 2);
     const double x = q[0], y = q[1], r2 = x * x + y * y;
-    const double sine = sin(q[2]), cosine = cos(q[2]);
+    const double T = q[2] + source->clock_origin;
+    const double sine = sin(T), cosine = cos(T);
     double Ez = 0., K = 0., L = 0.;
     for (int n = M; n >= 0; --n) {
         const double re = polynomials->axial[0][n], im = polynomials->axial[1][n];

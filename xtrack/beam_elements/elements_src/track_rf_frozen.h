@@ -17,8 +17,7 @@
 // and reference charges respectively. solenoid [1/m] and gradient [1/m^2]
 // include the particle's charge Q.
 typedef struct {
-    xt_float_or_tpsa voltage, nominal_momentum, nominal_gain;
-    double phase;
+    xt_float_or_tpsa voltage, nominal_momentum, nominal_gain, phase;
     int levels;
     xt_float_or_tpsa Q, solenoid, gradient;
 } RFFrozen;
@@ -159,6 +158,7 @@ int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* s
     RFSource wave;
     if (radiating) {
         wave = *source;
+        wave.clock_origin = 0.;   // stage[2] is the synchronous-wave phase.
         wave.forward = frozen->voltage / (frozen->Q * source->k * source->length);
         wave.backward = 0.;
         wave.radial_order = 2;
@@ -257,7 +257,7 @@ int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source
     xt_float_or_tpsa state[6];
     state[0] = q[0] / k;
     state[1] = q[1] / k;
-    state[2] = (q[2] - source->clock_origin) / k - (reverse ? exit : entrance) * L / beta0;
+    state[2] = q[2] / k - (reverse ? exit : entrance) * L / beta0;
     for (int i = 3; i < 6; ++i) state[i] = q[i];
     xt_float_or_tpsa p, ps;
     int status = track_rf_magnet_shell(state, frozen->solenoid, &p, &ps);
@@ -295,7 +295,7 @@ int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source
     if (status != RF_MODEL_OK) return status;
     output[0] = k * state[0];
     output[1] = k * state[1];
-    output[2] = source->clock_origin + k * (state[2] + (reverse ? entrance : exit) * L / beta0);
+    output[2] = k * (state[2] + (reverse ? entrance : exit) * L / beta0);
     for (int i = 3; i < 6; ++i) output[i] = state[i];
     return track_rf_vector_finite(output, 6) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
 }
