@@ -11,9 +11,9 @@
 
 GPUFUN
 void LimitEllipse_track_local_particle(LimitEllipseData el, LocalParticle* part0){
-    #if defined(XTRACK_TPSA_TRACK)
-        return;
-    #endif
+#ifdef XTRACK_TPSA_TRACK
+    return;
+#else
 
     if(LocalParticle_check_track_flag(part0, XS_FLAG_IGNORE_LOCAL_APERTURE)){
         return;
@@ -38,6 +38,7 @@ void LimitEllipse_track_local_particle(LimitEllipseData el, LocalParticle* part0
         }
 
     END_PER_PARTICLE_BLOCK;
+#endif
 }
 
 #endif

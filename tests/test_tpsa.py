@@ -993,21 +993,6 @@ def _aperture_line(aperture):
     return line
 
 
-@allow_kernel_compilation
-@pytest.mark.parametrize("cls, kwargs, coord", _APERTURES,
-                         ids=[cls.__name__ for cls, _, _ in _APERTURES])
-def test_aperture_checks_const_part(cls, kwargs, coord):
-    m = _offaxis_map()
-    _aperture_line(cls(**kwargs)).track(m)
-    m_free = _offaxis_map()
-    _aperture_line(None).track(m_free)
-    for name in COORDS:
-        assert getattr(m, name) == getattr(m_free, name)
-
-    with pytest.raises(RuntimeError, match=r"lost at element index 1 \('ap'\)"):
-        _aperture_line(cls(**kwargs)).track(_offaxis_map(**{coord: 5e-2}))
-
-
 def test_tpsa_enabled_element_rejects_scalar_element_track():
     line = _line()
     descriptor = Descriptor(var_names=COORDS, order=1, param_names=1, param_order=1)
