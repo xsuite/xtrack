@@ -15,10 +15,6 @@ typedef struct MagnetDrift_s {
     xt_float_or_tpsa k0, k1, ks;
     double h;
     double x0_solenoid, y0_solenoid;
-#ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor
-    MagnetDrift_s() : k0(0.), k1(0.), ks(0.) {}
-#endif
 } MagnetDrift;
 
 
@@ -31,11 +27,6 @@ typedef struct MagnetSplit_s {
     xt_float_or_tpsa k0_h_correction, k1_h_correction;  // curvature terms of the kick
     int8_t kick_rot_frame;
     uint8_t do_drift_correction;  // exact path correction in the kick (model 9)
-#ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor
-    MagnetSplit_s()
-        : k0_kick(0.), k1_kick(0.), k0_h_correction(0.), k1_h_correction(0.) {}
-#endif
 } MagnetSplit;
 
 #endif // XTRACK_TRACK_MAGNET_DRIFT_STRUCTS_H

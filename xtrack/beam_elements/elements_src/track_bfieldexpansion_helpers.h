@@ -31,20 +31,11 @@ typedef struct FieldValue_s {
     xt_float_or_tpsa Ax, Ay, As;
     xt_float_or_tpsa dAx_dx, dAx_dy, dAx_ds;
     xt_float_or_tpsa dAs_dx, dAs_dy, dAs_ds;
-#ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor
-    FieldValue_s()
-        : phi(0.), Bx(0.), By(0.), Bs(0.), Ax(0.), Ay(0.), As(0.), dAx_dx(0.), dAx_dy(0.),
-          dAx_ds(0.), dAs_dx(0.), dAs_dy(0.), dAs_ds(0.) {}
-#endif
 } FieldValue;
 
 typedef struct HamiltonianFlow_s {
     xt_float_or_tpsa rhs[6]; /* canonical flow dz/ds */
     FieldValue pot;
-#ifdef XTRACK_TPSA_TRACK
-    HamiltonianFlow_s() : rhs{0., 0., 0., 0., 0., 0.} {}
-#endif
 } HamiltonianFlow;
 
 GPUFUN

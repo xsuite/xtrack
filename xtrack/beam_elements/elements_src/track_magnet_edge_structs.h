@@ -35,11 +35,6 @@ typedef struct MagnetField_s {
     // which holds only doubles: a TPSA is built only for an active face.
     xt_float_or_tpsa r21[2], r43[2];
     uint8_t has_mult;  // a multipole of order >= 1 (the multipole fringe)
-#ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor
-    MagnetField_s() : knorm{0., 0., 0., 0.}, kskew{0., 0., 0., 0.}, ks(0.), k0(0.), k1(0.), k1s(0.),
-                      r21{0., 0.}, r43{0., 0.} {}
-#endif
 } MagnetField;
 
 

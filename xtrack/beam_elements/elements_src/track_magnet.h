@@ -642,7 +642,7 @@ void MagnetPlan_prepare(
         inv_factorial_order_tot /= ii;
     }
 #ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor: lift zero-initialised storage
+    // Allocate zero-valued TPSA multipoles using the active tracking descriptor
     const double zeros[MAGNET_MAX_MULTIPOLE_ORDER + 1] = {0};
     plan->knl_tot.lift(zeros, order_tot + 1);
     plan->ksl_tot.lift(zeros, order_tot + 1);

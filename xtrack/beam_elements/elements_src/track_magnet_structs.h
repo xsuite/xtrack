@@ -61,12 +61,6 @@ typedef struct MagnetSettings_s {
     double rbend_angle_diff;
     double length_straight;
     int64_t body_active;
-#ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor
-    MagnetSettings_s()
-        : rel_ref_strength(0.), k0(0.), k1(0.), k2(0.), k3(0.), k0s(0.), k1s(0.), k2s(0.),
-          k3s(0.), ks(0.) {}
-#endif
 } MagnetSettings;
 
 
@@ -91,12 +85,6 @@ typedef struct MagnetKick_s {
     uint8_t is_empty;
     uint8_t has_main;       // some of k0 ... k3 is non-zero
     uint8_t has_curvature;  // h or hxl is non-zero
-#ifdef XTRACK_TPSA_TRACK
-    // The TPSA type has no default constructor
-    MagnetKick_s()
-        : knl_main{0., 0., 0., 0.}, ksl_main{0., 0., 0., 0.},
-          k0_h_coeff(0.), k1_h_coeff(0.) {}
-#endif
 } MagnetKick;
 
 
