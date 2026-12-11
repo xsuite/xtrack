@@ -18,4 +18,20 @@ xt_float_or_tpsa asinc(xt_float_or_tpsa_arg z) {
     return asin(z) / z;
 }
 
+// sinh(sqrt(m))/sqrt(m) and cosh(sqrt(m)), with sinhc(0) = 1.
+GPUFUN
+void sincoshq(
+    xt_float_or_tpsa_arg m,
+    xt_float_or_tpsa* sinhc_f,
+    xt_float_or_tpsa* cosh_f
+) {
+#ifdef XTRACK_TPSA_TRACK
+    std::tie(*sinhc_f, *cosh_f) = mad::sincoshq(m);
+#else
+    const double f = sqrt(m);
+    *cosh_f = cosh(f);
+    *sinhc_f = f == 0. ? 1. : sinh(f) / f;
+#endif
+}
+
 #endif  // XTRACK_COMMON_H

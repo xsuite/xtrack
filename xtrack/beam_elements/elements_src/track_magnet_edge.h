@@ -5,7 +5,7 @@
 #ifndef XTRACK_TRACK_MAGNET_EDGE_H
 #define XTRACK_TRACK_MAGNET_EDGE_H
 
-#include "xtrack/headers/track.h"
+#include "xtrack/headers/common.h"
 #include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_edge_structs.h"
 #include "xtrack/beam_elements/elements_src/edge_flags.h"
@@ -64,31 +64,6 @@ void MagnetEdge_vector_potential_single_particle(
 }
 
 
-// cosh(f) and sinh(f)/f as functions of m = f^2, regular at m = 0 (series
-// below m = 1 on the constant part, so that they also hold for TPSA)
-GPUFUN
-void MagnetEdge_cosh_sinhc(
-    xt_float_or_tpsa_arg m,
-    xt_float_or_tpsa* cosh_f,
-    xt_float_or_tpsa* sinhc_f
-) {
-    if (xt_float_or_tpsa_const_part(m) < 1.) {
-        xt_float_or_tpsa c = 1., s = 1.;
-        for (int n = 12; n >= 1; n--) {
-            c = 1. + m * c / ((2. * n - 1.) * (2. * n));
-            s = 1. + m * s / ((2. * n) * (2. * n + 1.));
-        }
-        *cosh_f = c;
-        *sinhc_f = s;
-    }
-    else {
-        const xt_float_or_tpsa f = sqrt(m);
-        *cosh_f = cosh(f);
-        *sinhc_f = sinh(f) / f;
-    }
-}
-
-
 // Lee-Whiting soft quadrupole fringe. Sources:
 //   - the map: E. Forest, ch. 13.2.3, eq. 13.33;
 //   - its use in production: SAD, subroutine tqlfre (bz = 0 branch):
@@ -132,7 +107,7 @@ void MagnetEdge_quad_lw_fringe_single_particle(
 
     const xt_float_or_tpsa kk = POW2(k1) + POW2(k1s);
     xt_float_or_tpsa cosh_f = 1., sinhc_f = 1.;
-    MagnetEdge_cosh_sinhc(POW2(c1) * kk, &cosh_f, &sinhc_f);
+    sincoshq(POW2(c1) * kk, &sinhc_f, &cosh_f);
 
     // K q and K p
     const xt_float_or_tpsa kq_x = k1 * x - k1s * y;
