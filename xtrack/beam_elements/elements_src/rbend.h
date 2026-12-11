@@ -42,6 +42,10 @@ void RBend_prepare_magnet(
     magnet.model                    = magnet_or_default(RBendData_get_model(el), RBEND_DEFAULT_MODEL);
     magnet.integrator               = magnet_or_default(RBendData_get_integrator(el), RBEND_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = RBendData_get_radiation_flag(el);
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        RBendData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = RBendData_get_delta_taper(el);
     magnet.h                        = RBendData_get_h(el);
     magnet.k0                       = RBendData_get_k0(el);
@@ -53,7 +57,7 @@ void RBend_prepare_magnet(
     magnet.rbend_angle_diff         = RBendData_get_rbend_angle_diff(el);
     magnet.length_straight          = RBendData_get_length_straight(el);
     // Kept at default (MagnetSettings_init_default):
-    //     weight, radiation_record, hxl, k3, k0s, k1s,
+    //     weight, hxl, k3, k0s, k1s,
     //     k2s, k3s, ks, dks_ds, x0_solenoid, y0_solenoid, body_active
     // clang-format on
     MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);

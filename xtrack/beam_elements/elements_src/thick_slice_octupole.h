@@ -44,13 +44,17 @@ void ThickSliceOctupole_prepare_magnet(
     magnet.model                    = magnet_or_default(ThickSliceOctupoleData_get__parent_model(el), OCTUPOLE_DEFAULT_MODEL);
     magnet.integrator               = magnet_or_default(ThickSliceOctupoleData_get__parent_integrator(el), OCTUPOLE_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = magnet_radiation_flag(ThickSliceOctupoleData_get_radiation_flag(el), ThickSliceOctupoleData_get__parent_radiation_flag(el));
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        ThickSliceOctupoleData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = ThickSliceOctupoleData_get_delta_taper(el);
     magnet.k3                       = ThickSliceOctupoleData_get__parent_k3(el);
     magnet.k3s                      = ThickSliceOctupoleData_get__parent_k3s(el);
     // Kept at default (MagnetSettings_init_default):
-    //     radiation_record, h, hxl, k0, k1, k2, k0s, k1s, k2s, ks, dks_ds,
-    //     x0_solenoid, y0_solenoid, rbend_model, rbend_compensate_sagitta,
-    //     rbend_shift, rbend_angle_diff, length_straight, body_active
+    //     h, hxl, k0, k1, k2, k0s, k1s, k2s, ks, dks_ds, x0_solenoid,
+    //     y0_solenoid, rbend_model, rbend_compensate_sagitta, rbend_shift,
+    //     rbend_angle_diff, length_straight, body_active
     // clang-format on
     MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
 }

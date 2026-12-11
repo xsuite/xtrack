@@ -42,11 +42,15 @@ void Quadrupole_prepare_magnet(
     magnet.model                    = magnet_or_default(QuadrupoleData_get_model(el), QUADRUPOLE_DEFAULT_MODEL);
     magnet.integrator               = magnet_or_default(QuadrupoleData_get_integrator(el), QUADRUPOLE_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = QuadrupoleData_get_radiation_flag(el);
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        QuadrupoleData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = QuadrupoleData_get_delta_taper(el);
     magnet.k1                       = QuadrupoleData_get_k1(el);
     magnet.k1s                      = QuadrupoleData_get_k1s(el);
     // Kept at default (MagnetSettings_init_default):
-    //     weight, radiation_record, h, hxl, k0, k2, k3,
+    //     weight, h, hxl, k0, k2, k3,
     //     k0s, k2s, k3s, ks, dks_ds, x0_solenoid, y0_solenoid, rbend_model,
     //     rbend_compensate_sagitta, rbend_shift, rbend_angle_diff,
     //     length_straight, body_active

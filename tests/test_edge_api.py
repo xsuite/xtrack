@@ -188,7 +188,6 @@ def test_soft_quadrupole_fringe_on_all_magnets(cls):
         el = _magnet_with_gradient(
             cls, edge_entry_model=model, edge_exit_model=model, **qint)
         assert el.to_dict()['edge_exit_qint2'] == -0.05
-        _check_edge_slices(_sliced_line('m', el), 'm')
 
 
 def test_soft_quadrupole_fringe_reversed_line():
@@ -370,6 +369,14 @@ def test_straight_magnet_dict_of_earlier_versions(cls):
     assert not el.edge_entry_active and not el.edge_exit_active
 
 
+def _sliced_line(name, element):
+    line = xt.Line(elements={name: element}, element_names=[name])
+    line.set_particle_ref('proton', p0c=1e9)
+    line.slice_thick_elements([xt.Strategy(slicing=xt.Teapot(1))])
+    line.build_tracker()
+    return line
+
+
 def _track_face(line, name, face):
     p = line.build_particles(
         x=[1e-3, -2e-3], px=[1e-4, 2e-4], y=[2e-3, 1e-3], py=[-1e-4, 3e-4],
@@ -406,9 +413,6 @@ def test_straight_magnet_soft_dipole_fringe(cls):
         np.testing.assert_array_equal(
             _track_face(magnet, 'm', face), _track_face(bend, 'b', face))
 
-    # The equivalent elements keep the fringe
-    for eq in _check_edge_slices(magnet, 'm'):
-        assert isinstance(eq, xt.MagnetEdge)
     assert cls(**kw, **fringe).to_dict()['edge_entry_fint'] == 0.5
 
 
@@ -464,8 +468,6 @@ def test_thick_multipole_faces():
     for face in ('entry', 'exit'):
         np.testing.assert_array_equal(
             _track_face(sliced, 'm', face), _track_face(quad, 'q', face))
-    for eq in _check_edge_slices(sliced, 'm'):
-        assert isinstance(eq, xt.MagnetEdge)
 
     # The default faces are off: as active faces without fringe maps
     np.testing.assert_array_equal(

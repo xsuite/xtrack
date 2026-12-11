@@ -45,12 +45,15 @@ void ThinSliceMultipole_prepare_magnet(
     magnet.model                    = MODEL_KICK_ONLY;
     magnet.integrator               = INTEGRATOR_UNIFORM;
     magnet.radiation_flag           = magnet_radiation_flag(ThinSliceMultipoleData_get_radiation_flag(el), ThinSliceMultipoleData_get__parent_radiation_flag(el));
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record         = (SynchrotronRadiationRecordData) ThinSliceMultipoleData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = ThinSliceMultipoleData_get_delta_taper(el);
     magnet.hxl                      = ThinSliceMultipoleData_get__parent_hxl(el);
     // Kept at default (MagnetSettings_init_default):
-    //     radiation_record, h, k0, k1, k2, k3, k0s, k1s, k2s, k3s, ks, dks_ds,
-    //     x0_solenoid, y0_solenoid, rbend_model, rbend_compensate_sagitta,
-    //     rbend_shift, rbend_angle_diff, length_straight, body_active
+    //     h, k0, k1, k2, k3, k0s, k1s, k2s, k3s, ks, dks_ds, x0_solenoid,
+    //     y0_solenoid, rbend_model, rbend_compensate_sagitta, rbend_shift,
+    //     rbend_angle_diff, length_straight, body_active
     // clang-format on
     MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
 }

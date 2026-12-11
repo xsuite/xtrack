@@ -537,7 +537,7 @@ void MagnetPlan_prepare(
     const double weight = settings->weight;
     double length = settings->length;
     double h = settings->h;
-    double hxl = settings->hxl;
+    double hxl = settings->hxl * weight;
     const int64_t rbend_model = settings->rbend_model;
     const int64_t radiation_flag = settings->radiation_flag;
 

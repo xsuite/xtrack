@@ -42,11 +42,15 @@ void Sextupole_prepare_magnet(
     magnet.model                    = magnet_or_default(SextupoleData_get_model(el), SEXTUPOLE_DEFAULT_MODEL);
     magnet.integrator               = magnet_or_default(SextupoleData_get_integrator(el), SEXTUPOLE_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = SextupoleData_get_radiation_flag(el);
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        SextupoleData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = SextupoleData_get_delta_taper(el);
     magnet.k2                       = SextupoleData_get_k2(el);
     magnet.k2s                      = SextupoleData_get_k2s(el);
     // Kept at default (MagnetSettings_init_default):
-    //     weight, radiation_record, h, hxl, k0, k1, k3,
+    //     weight, h, hxl, k0, k1, k3,
     //     k0s, k1s, k3s, ks, dks_ds, x0_solenoid, y0_solenoid, rbend_model,
     //     rbend_compensate_sagitta, rbend_shift, rbend_angle_diff,
     //     length_straight, body_active

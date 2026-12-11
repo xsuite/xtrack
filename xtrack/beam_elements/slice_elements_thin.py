@@ -3,7 +3,9 @@ import xobjects as xo
 from ..base_element import BeamElement
 from ..general import _pkg_root
 from ._common import SynchrotronRadiationRecord
-from .slice_base import _SliceBase, _ThinSliceHasKnlKsl, COMMON_SLICE_XO_FIELDS
+from .slice_base import (
+    COMMON_SLICE_XO_FIELDS, ID_RADIATION_FROM_PARENT, _SliceBase, _ThinSliceHasKnlKsl,
+)
 from .bend import Bend
 from .cavity import Cavity
 from .crab_cavity import CrabCavity
@@ -12,12 +14,6 @@ from .octupole import Octupole
 from .quadrupole import Quadrupole
 from .rbend import RBend
 from .sextupole import Sextupole
-from .slice_base import (
-    COMMON_SLICE_XO_FIELDS,
-    ID_RADIATION_FROM_PARENT,
-    _raise_if_parent_has_transverse_rotation,
-    _SliceBase,
-)
 
 
 class _ThinSliceElementBase(_SliceBase):

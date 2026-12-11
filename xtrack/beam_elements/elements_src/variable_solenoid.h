@@ -60,6 +60,10 @@ void VariableSolenoid_prepare_magnet(
     magnet.model                    = MODEL_SOL_KICK_SOL;
     magnet.integrator               = magnet_or_default(VariableSolenoidData_get_integrator(el), SOLENOID_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = VariableSolenoidData_get_radiation_flag(el);
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        VariableSolenoidData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = VariableSolenoidData_get_delta_taper(el);
     magnet.ks                       = ks;
     magnet.dks_ds                   = dks_ds;
@@ -67,7 +71,7 @@ void VariableSolenoid_prepare_magnet(
     magnet.y0_solenoid              = y0;
     // Kept at default (MagnetSettings_init_default):
     //     weight, order_rel, knl_rel, ksl_rel, rel_ref_strength,
-    //     radiation_record, h, hxl, k0,
+    //     h, hxl, k0,
     //     k1, k2, k3, k0s, k1s, k2s, k3s, rbend_model,
     //     rbend_compensate_sagitta, rbend_shift, rbend_angle_diff,
     //     length_straight, body_active

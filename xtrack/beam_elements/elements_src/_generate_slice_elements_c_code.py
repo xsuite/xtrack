@@ -99,17 +99,20 @@ def slice_settings(lines, generated_class, generating):
     _set_field(lines, 'radiation_flag',
                f'magnet_radiation_flag({data}_get_radiation_flag(el), '
                f'{data}_get__parent_radiation_flag(el))')
-    # Not supported in slices: kept at the default (NULL). The parent sets it
-    # in a radiation-enabled block, removed whole
-    for k, line in enumerate(lines):
-        if line.strip() == ('#if !defined(XTRACK_TPSA_TRACK) && '
-                            '!defined(XTRACK_MULTIPOLE_NO_SYNRAD)') and re.match(
-                r'\s*magnet\.radiation_record\s*=', lines[k + 1]):
-            k1 = next(j for j in range(k, len(lines))
-                      if lines[j].strip() == '#endif')
-            del lines[k:k1 + 1]
-            break
-    _unset_field(lines, 'radiation_record')
+    # Body slices use their own photon record; edge slices do not radiate.
+    if generating in ('entry_slice', 'exit_slice'):
+        for k, line in enumerate(lines):
+            if line.strip() == ('#if !defined(XTRACK_TPSA_TRACK) && '
+                                '!defined(XTRACK_MULTIPOLE_NO_SYNRAD)') and re.match(
+                    r'\s*magnet\.radiation_record\s*=', lines[k + 1]):
+                k1 = next(j for j in range(k, len(lines))
+                          if lines[j].strip() == '#endif')
+                del lines[k:k1 + 1]
+                break
+        _unset_field(lines, 'radiation_record')
+    else:
+        for k, line in enumerate(lines):
+            lines[k] = line.replace('_getp__parent_internal_record', '_getp_internal_record')
     if generating in ('thick_slice', 'thin_slice'):
         _set_field(lines, 'weight', f'{data}_get_weight(el)')
     if generating == 'thin_slice':
@@ -352,8 +355,11 @@ for td in to_do:
                     ll = line
                     if '_getp_' in ll:
                         assert '(SynchrotronRadiationRecordData)' in ll
-                        ll = ll.split('(SynchrotronRadiationRecordData)')[0]
-                        ll += 'NULL' + _end(line) # Not yet supported in slices
+                        if generating in ('entry_slice', 'exit_slice'):
+                            ll = ll.split('(SynchrotronRadiationRecordData)')[0]
+                            ll += 'NULL' + _end(line)
+                        else:
+                            ll = ll.replace('_getp__parent_internal_record', '_getp_internal_record')
                     out_lines[i] = ll
             assert found_integrator, "Did not find integrator line to modify"
             assert found_model, "Did not find model line to modify"

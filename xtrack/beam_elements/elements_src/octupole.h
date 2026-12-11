@@ -42,11 +42,15 @@ void Octupole_prepare_magnet(
     magnet.model                    = magnet_or_default(OctupoleData_get_model(el), OCTUPOLE_DEFAULT_MODEL);
     magnet.integrator               = magnet_or_default(OctupoleData_get_integrator(el), OCTUPOLE_DEFAULT_INTEGRATOR);
     magnet.radiation_flag           = OctupoleData_get_radiation_flag(el);
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        OctupoleData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = OctupoleData_get_delta_taper(el);
     magnet.k3                       = OctupoleData_get_k3(el);
     magnet.k3s                      = OctupoleData_get_k3s(el);
     // Kept at default (MagnetSettings_init_default):
-    //     weight, radiation_record, h, hxl, k0, k1, k2,
+    //     weight, h, hxl, k0, k1, k2,
     //     k0s, k1s, k2s, ks, dks_ds, x0_solenoid, y0_solenoid, rbend_model,
     //     rbend_compensate_sagitta, rbend_shift, rbend_angle_diff,
     //     length_straight, body_active

@@ -44,6 +44,10 @@ void ThinSliceRBend_prepare_magnet(
     magnet.model                    = MODEL_KICK_ONLY;
     magnet.integrator               = INTEGRATOR_UNIFORM;
     magnet.radiation_flag           = magnet_radiation_flag(ThinSliceRBendData_get_radiation_flag(el), ThinSliceRBendData_get__parent_radiation_flag(el));
+    #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    magnet.radiation_record = (SynchrotronRadiationRecordData)
+        ThinSliceRBendData_getp_internal_record(el, part0);
+    #endif
     magnet.delta_taper              = ThinSliceRBendData_get_delta_taper(el);
     magnet.h                        = ThinSliceRBendData_get__parent_h(el);
     magnet.k0                       = ThinSliceRBendData_get__parent_k0(el);
@@ -55,8 +59,8 @@ void ThinSliceRBend_prepare_magnet(
     magnet.rbend_angle_diff         = ThinSliceRBendData_get__parent_rbend_angle_diff(el);
     magnet.length_straight          = ThinSliceRBendData_get__parent_length_straight(el);
     // Kept at default (MagnetSettings_init_default):
-    //     radiation_record, hxl, k3, k0s, k1s, k2s, k3s, ks, dks_ds,
-    //     x0_solenoid, y0_solenoid, body_active
+    //     hxl, k3, k0s, k1s, k2s, k3s, ks, dks_ds, x0_solenoid, y0_solenoid,
+    //     body_active
     // clang-format on
     MagnetPlan_prepare(plan, &magnet, &entry_face, &exit_face, part0);
 }
