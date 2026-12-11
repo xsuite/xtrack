@@ -3,15 +3,10 @@
 // Copyright (c) CERN, 2026.                 //
 // ######################################### //
 
-// C engine of xtrack/_temp/lorentz_reference.py: the same fields, Lorentz
-// force, Thomas-BMT spin and Lienard radiated energy, integrated along z by
-// the same DOP853 steps, the bunch as one system held to its worst
-// particle's error. The hard faces are the Python module's, for both engines.
-//
-// State of a particle: x, y, c t [m], P_x c, P_y c, E [eV], then spin_x,
-// spin_y, spin_z with spin, then the radiated energy [eV] with radiation.
-// The state of all particles is stored by blocks: component i of particle p
-// at state[i * count + p].
+// C Lorentz reference: DOP853 integration of the Lorentz force, Thomas-BMT
+// and Lienard loss in z. Hard faces are applied in Python.
+// State by blocks at state[i * count + p]: (x, y, c t) [m], (P_x c, P_y c, E) [eV],
+// then spin components and radiated energy [eV] when requested.
 
 #ifndef XTRACK_LORENTZ_REFERENCE_H
 #define XTRACK_LORENTZ_REFERENCE_H
@@ -27,9 +22,7 @@
 #define LORENTZ_MAX_TERMS 60
 #define LORENTZ_MAX_DERIVATIVES (2 * LORENTZ_MAX_TERMS + 2)
 
-// The Dormand-Prince DOP853 tableau, as in SciPy (scipy.integrate._ivp.
-// dop853_coefficients), so both engines integrate with one method;
-// test_lorentz_reference checks these values against SciPy's.
+// Dormand-Prince DOP853 coefficients, as in scipy.integrate._ivp.dop853_coefficients.
 #define LORENTZ_DOP853_STAGES 12
 static const double LORENTZ_DOP853_A[12][12] = {
     {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -458,10 +451,9 @@ static int lorentz_bunch_rates(const LorentzSetup *f, double z, const double *y,
     return 1;
 }
 
-// The bunch from z = a to b by DOP853 as one system, as the Python engine
-// integrates it: SciPy's step control, starting from max_step, with the
-// error norm of the worst particle. `work` holds 14 count n doubles. Returns
-// 1, or 0 if the step control fails or a particle cannot move along z.
+// DOP853 on the full bunch; step control uses the largest per-particle
+// error norm, as in the Python engine.
+// work holds 14 count n doubles; returns 0 if integration fails.
 static int lorentz_dop853(const LorentzSetup *f, double a, double b, int64_t count, int n,
                           double *s, double *work, int fringe, double rtol, const double *atol,
                           double max_step) {
@@ -476,11 +468,9 @@ static int lorentz_dop853(const LorentzSetup *f, double a, double b, int64_t cou
         int rejected = 0;
         for (;;) {
             if (h < min_step) return 0;
-            // The last step ends exactly on b, as in SciPy.
             const double next = z + h > b ? b : z + h;
             h = next - z;
 
-            // Stages.
             for (int stage = 1; stage < LORENTZ_DOP853_STAGES; ++stage) {
                 for (int64_t i = 0; i < size; ++i) {
                     double sum = 0.;
@@ -492,7 +482,6 @@ static int lorentz_dop853(const LorentzSetup *f, double a, double b, int64_t cou
                     return 0;
             }
 
-            // Eighth-order solution, and the rates at its end.
             for (int64_t i = 0; i < size; ++i) {
                 double sum = 0.;
                 for (int j = 0; j < LORENTZ_DOP853_STAGES; ++j) sum += K[j * size + i] * LORENTZ_DOP853_B[j];
@@ -522,7 +511,6 @@ static int lorentz_dop853(const LorentzSetup *f, double a, double b, int64_t cou
                 if (denom > 0.) norm = fmax(norm, h * err5 / sqrt(denom * n));
             }
 
-            // Accept and grow the step, or shrink it and retry, as SciPy does.
             if (norm < 1.) {
                 double factor = norm == 0. ? 10. : fmin(10., .9 * pow(norm, -1. / 8.));
                 if (rejected) factor = fmin(1., factor);
@@ -541,10 +529,8 @@ static int lorentz_dop853(const LorentzSetup *f, double a, double b, int64_t cou
     return 1;
 }
 
-// The bunch through the segments, from planes[i] to planes[i + 1] with steps
-// of at most steps[i], in a fringe where fringes[i], in place, the states
-// stored by blocks. `work` holds 14 count n doubles. status[0] is 1, or 0 if
-// the bunch failed.
+// Track each segment in place using steps[i] and fringes[i].
+// work holds 14 count n doubles; status[0] = 0 on failure.
 void lorentz_track(int64_t count, double *state, int64_t *status, double *work,
                    int64_t harmonics, const double *wave_number, const double *re,
                    const double *im, double k, int64_t order,

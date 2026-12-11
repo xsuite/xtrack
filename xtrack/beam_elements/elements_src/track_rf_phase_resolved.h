@@ -5,17 +5,15 @@
 #ifndef XTRACK_TRACK_RF_PHASE_RESOLVED_H
 #define XTRACK_TRACK_RF_PHASE_RESOLVED_H
 
-// The phase-resolved model: the full Hamiltonian of the RF field, integrated in
-// Gauss-Legendre cells (fourth or sixth order, symplectic) or compositions of
-// fourth-order cells, with hard RF faces and the spin turned along.
+// Full phase-resolved Hamiltonian integrated by fourth- or sixth-order
+// symplectic Gauss-Legendre collocation.
 #include "xtrack/beam_elements/elements_src/integrator_gauss.h"
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_radiation.h"
 
-// Triple-jump compositions of a symmetric step of order 2 first_level: each
-// level l up to last_level replaces every substep by three, with
-// w = 1 / (2 - 2^(1 / (2 l + 1))) outside and 1 - 2w inside, raising the order
-// by 2. Returns the number of substeps; a negative weight is a step backwards.
+// Triple jump on a symmetric step of order 2l raises its order by two.
+// Weights: w, 1 - 2w, w with w = 1/(2 - 2^(1/(2l + 1))).
+// Repeat for l from first_level to last_level; a negative weight is a backstep.
 #define RF_MODEL_COMPOSITION_MAX 27
 GPUFUN
 int track_rf_composition(int first_level, int last_level,
@@ -36,12 +34,11 @@ int track_rf_composition(int first_level, int last_level,
     return count;
 }
 
-// Collocation solve of one Gauss cell.
 #define RF_PHASE_RESOLVED_GAUSS_ITERATIONS 80
 #define RF_PHASE_RESOLVED_GAUSS_TOLERANCE 2e-13
 
-// Per-call, per-thread cache of the fixed spatial nodes of a harmonic field.
-// The source owner invalidates it on recalibration; the mesh is keyed here.
+// Spatial-node cache for directly summed harmonics, per CPU call and thread.
+// Invalidate on recalibration or mesh change.
 typedef struct {
     RFFieldPolynomials* values;
     size_t capacity, ready_steps;   // polynomials allocated, substeps filled
@@ -92,12 +89,10 @@ int track_rf_phase_resolved_flow(
     return track_rf_vector_finite(flow, 6) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
 }
 
-// One Gauss cell of length h along Z (negative steps backwards). The stages are
-// solved as increments about q, so the residual does not subtract the large
-// energy and clock; under TPSA every Taylor coefficient must converge.
-// `stages_out`, if given, receives the accepted stage states for the spin.
-// The orbit and stage outputs are written only on success. The checked flow
-// at the endpoint supplies the next cell's initial predictor.
+// Solve stage increments about q to avoid cancellation in energy and clock.
+// Check each Taylor coefficient against its own scale. Reuse the accepted
+// endpoint flow as the next step's predictor.
+// Write the orbit and optional stage outputs only on success.
 GPUFUN
 int track_rf_phase_resolved_gauss(
     const xt_float_or_tpsa q[6],
@@ -135,7 +130,7 @@ int track_rf_phase_resolved_gauss(
             }
         if (change >= RF_PHASE_RESOLVED_GAUSS_TOLERANCE) continue;
 
-        // Converged: check the residual at the final stages.
+        // Check the residual at the accepted stages.
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < 6; ++j) state[j] = q[j] + stages[i][j];
             status = track_rf_phase_resolved_flow(state, &nodes[i], Q, source, values[i]);
@@ -151,7 +146,6 @@ int track_rf_phase_resolved_gauss(
             }
         if (residual >= RF_PHASE_RESOLVED_GAUSS_TOLERANCE) continue;
 
-        // The cell ends where the particle can still move along Z.
         xt_float_or_tpsa result[6];
         // Preserve the two-stage sum's rounding.
         for (int j = 0; j < 6; ++j) {
@@ -171,7 +165,7 @@ int track_rf_phase_resolved_gauss(
 }
 
 #ifndef XTRACK_TPSA_TRACK
-// The spin's rotation generator at q: the precession rate per unit Z.
+// Thomas-BMT generator per unit Z.
 GPUFUN
 int track_rf_phase_resolved_spin_generator(
     const double q[6],
@@ -185,7 +179,6 @@ int track_rf_phase_resolved_spin_generator(
     int status = track_rf_spin_fields_from_polynomials(q, source, polynomials, &field);
     if (status != RF_MODEL_OK) return status;
 
-    // Kinetic momenta: the potential's transverse part taken from the canonical.
     RFPotential potential;
     track_rf_field_potential_from_polynomials(q, source, polynomials, &potential);
     track_rf_magnet_potential(q, source, &potential);
@@ -198,8 +191,7 @@ int track_rf_phase_resolved_spin_generator(
     double omega[3];
     status = track_rf_spin_precession(u, Q, anomaly, &field, omega);
     if (status != RF_MODEL_OK) return status;
-    // dT/dZ converts the rate per unit time to one per unit Z: gamma / u_z, or the
-    // reference's rate when an analysis freezes the clock, as in the orbit.
+    // dT/dZ = gamma/u_z, or the reference rate with the clock frozen.
     const double clock = source->freeze_zeta ? 1. / source->reference_beta : gamma / u[2];
     const double w[3] = {omega[0] * clock, omega[1] * clock, omega[2] * clock};
     const double skew[9] = {0., -w[2], w[1], w[2], 0., -w[0], -w[1], w[0], 0.};
@@ -207,9 +199,8 @@ int track_rf_phase_resolved_spin_generator(
     return RF_MODEL_OK;
 }
 
-// The spin's rotation over one Gauss cell, at the orbit's accepted stages: the
-// collocation equations, linear in the spin, are solved for its three columns,
-// and their residual checked independently of the factorisation.
+// Solve the linear spin collocation equations for the rotation matrix
+// at the accepted orbit stages.
 GPUFUN
 int track_rf_phase_resolved_spin_rotation(
     const double stages[],
@@ -302,8 +293,7 @@ int track_rf_phase_resolved_spin_rotation(
 
 #endif  // !XTRACK_TPSA_TRACK
 
-// One cell, the spin turned along when `effects` carries it. The requested
-// mesh is fixed: state-dependent subdivision would not be reversible.
+// Keep the mesh independent of the orbit to preserve reversibility.
 GPUFUN
 int track_rf_phase_resolved_cell(
     const xt_float_or_tpsa q[6],
@@ -358,9 +348,6 @@ int track_rf_phase_resolved_cell(
     return RF_MODEL_OK;
 }
 
-// The phase-resolved body: `cells` Gauss cells of length h along Z, each a
-// composition for yoshida-6 and -8; the spin turned along when `effects`
-// carries it.
 GPUFUN
 int track_rf_phase_resolved_body(
     xt_float_or_tpsa q[6],
@@ -373,8 +360,7 @@ int track_rf_phase_resolved_body(
     const RFEffects* effects,
     RFGaussCache* cache
 ) {
-    // Direct Gauss 6 uses the three-stage rule. The other choices use
-    // the two-stage rule, with triple-jump compositions for Yoshida 6 and 8.
+    // Yoshida 6 and 8 compose the fourth-order Gauss rule.
     const GaussLegendreRule fourth = {2, GAUSS_LEGENDRE4_C, GAUSS_LEGENDRE4_A, GAUSS_LEGENDRE4_B};
     const GaussLegendreRule sixth = {3, GAUSS_LEGENDRE6_C, GAUSS_LEGENDRE6_A, GAUSS_LEGENDRE6_B};
     const GaussLegendreRule* rule = integrator == INTEGRATOR_GAUSS6 ? &sixth : &fourth;
@@ -444,8 +430,7 @@ int track_rf_phase_resolved_body(
             }
         }
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-        // The fields radiate once per cell, at its end, from the kinetic momenta and
-        // the energy outside the potential.
+        // Apply the cell's integrated radiation to the exit kinetic state.
         if (status == RF_MODEL_OK && effects && effects->radiation_flag > 0) {
             RFPotential potential;
             track_rf_field_potential_from_polynomials(q, source, &nodes[rule->stages], &potential);
@@ -454,7 +439,7 @@ int track_rf_phase_resolved_body(
                            q[4] - Q * potential.a[1], q[5] - Q * potential.a[3]};
             status = track_rf_radiate_state(effects, u, q, start_xy, source->k, 0.,
                                             source, mean);
-            // Radiation changes the state at the endpoint used by the next cell.
+            // Refresh the predictor after recoil.
             if (status == RF_MODEL_OK && cell + 1 < cells)
                 status = track_rf_phase_resolved_flow(q, &nodes[rule->stages], Q, source, endpoint_flow);
         }

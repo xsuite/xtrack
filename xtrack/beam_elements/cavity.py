@@ -179,7 +179,6 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         _for_docstring_alignment, '\n',
         _docstring_general_notes + '\n\n    ' + _docstring_rf_models, '\n\n'])
 
-    # The RF code's radiation: its random numbers and record.
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
     _radiation_diffusion_excluded = True

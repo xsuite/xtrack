@@ -5,11 +5,9 @@
 #ifndef XTRACK_TRACK_RF_MAGNET_H
 #define XTRACK_TRACK_RF_MAGNET_H
 
-// The overlapped magnet's fields in the reduced models: an exact solenoid
-// helix, or else the normal quadrupole's split quadratic flow and kinematic
-// remainder, and the other multipoles as thin kicks.
-// State: (x [m], y [m], d = c t - s / beta0 [m], Px / (m c), Py / (m c), E / (m c^2)),
-// the momenta canonical in the solenoid's symmetric gauge.
+// Static maps for reduced RF models: solenoid helix, split normal quadrupole
+// and thin kicks for other multipoles. State as in the frozen model, with
+// canonical momenta in the symmetric solenoid gauge.
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 
 // C(u) = cos(sqrt(u)) and S(u) = sin(sqrt(u)) / sqrt(u), entire in u: a negative u
@@ -39,7 +37,6 @@ void track_rf_magnet_cs(xt_float_or_tpsa_arg u, xt_float_or_tpsa* cosine,
 #endif
 }
 
-// The momentum and its longitudinal part.
 GPUFUN
 int track_rf_magnet_shell(const xt_float_or_tpsa state[6], xt_float_or_tpsa_arg solenoid,
                           xt_float_or_tpsa* momentum, xt_float_or_tpsa* longitudinal) {
@@ -141,9 +138,9 @@ int track_rf_magnet_remainder(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg di
     return RF_MODEL_OK;
 }
 
-// The normal quadrupole's body, split as R/2, Q, R, ..., Q, R/2: the remainder
-// shear R and the quadratic flow Q, one step per 0.2 of g s^2 / p. The spin
-// turns from the momentum's change.
+// Split the normal quadrupole as R/2 Q R ... Q R/2, with quadratic flow Q
+// and kinematic remainder R. Use 1 + floor(|g s^2/p0|/0.2) substeps,
+// with reference momentum p0 and body length s.
 GPUFUN
 int track_rf_magnet_quadrupole(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
                                xt_float_or_tpsa_arg beta0, xt_float_or_tpsa_arg gradient,
@@ -170,9 +167,7 @@ int track_rf_magnet_quadrupole(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg d
     return status;
 }
 
-// The body of the static fields: the exact solenoid helix (`solenoid` [1/m]),
-// or else the split normal quadrupole (`gradient` [1/m^2]), or else a drift.
-// The solenoid turns the spin from the kinetic momenta before and after.
+// Solenoid helix or split normal quadrupole body; spin from kinetic momenta.
 GPUFUN
 int track_rf_magnet_body(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
                          xt_float_or_tpsa_arg beta0, xt_float_or_tpsa_arg solenoid,
@@ -198,8 +193,8 @@ int track_rf_magnet_body(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distanc
                                       freeze_zeta, effects);
 }
 
-// The thin kick of the static multipoles over `length` metres at (x, y) in metres,
-// with its spin turn; the normal quadrupole is left out when tracked in the body.
+// Thin multipole kick (length in metres); omit the normal quadrupole
+// when included in the body.
 GPUFUN
 void track_rf_magnet_multipole_kick(xt_float_or_tpsa_arg x, xt_float_or_tpsa_arg y,
                                     xt_float_or_tpsa* px, xt_float_or_tpsa* py,

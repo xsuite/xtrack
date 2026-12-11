@@ -415,17 +415,14 @@ def _radial_series(order, u):
     return total
 
 
-# Series of the fields in the derivatives of the profile.
-#
-# Term n of a harmonic's field is a list of components, each a polynomial in u
-# along a line (x + x' u, y + y' u), coefficients ascending, times an operator
-# on h(z) e^(i k z) held as its symbol: d_z -> sigma + i k, coefficients
-# ascending in sigma. A line without slopes is the point (x, y). The
-# coefficients are arrays over the particles or, at a face, _Jet. On a
-# fringe's envelope a symbol weighs the envelope's derivatives (_at); across a
-# unit step of h along the line it is the step rule (_across). The same terms
-# give the fringe fields, the faces' generators and spin turns, and the steps
-# of the faces' potentials.
+# Field series terms are polynomials along (x + x' u, y + y' u).
+# Factor out exp(i k z): d_z acts as sigma + i k on the envelope h(z),
+# where sigma denotes differentiation of h.
+# _at evaluates envelope derivatives; _across integrates over a unit step.
+# The same terms supply fringe fields, face generators and spin rotations.
+# Coefficients ascend in powers of u and sigma; each is an array over
+# particles, or _Jet at a face.
+# With no tangent slopes, the polynomials reduce to point values.
 
 def _polymul(a, b):
     out = [0.] * (len(a) + len(b) - 1)

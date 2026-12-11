@@ -5,19 +5,14 @@
 #ifndef XTRACK_TRACK_RF_FIELD_H
 #define XTRACK_TRACK_RF_FIELD_H
 
-// The RF field of the RF cavity models, as a potential, and what every
-// model shares: its calibration, the scalar operations of ordinary and TPSA
-// tracking, and the fields and rotation that turn the spin.
-//
-// Coordinates are q = (X, Y, T, Px, Py, E): lengths scaled by k = omega / c,
-// momenta by m c and the energy by m c^2. T and E are a conjugate pair with a
-// negative sign. Z = k z runs along the element, from -half_span to half_span.
-//
-// The field is two waves over the element, travelling forward and backward at
-// the cells' wave number k_z = carrier k: on axis, in the temporal gauge,
-//     E_z = forward cos(T - carrier Z) + backward cos(T + carrier Z + counter_phase)
-// in units of m c^2 k per unit charge, with T the phase. Or it is a sum of space
-// harmonics, E_z = Re[forward sum_m c_m e^(i (kappa_m Z - T))], kappa_m = k_m / k.
+// Scaled coordinates q = (X, Y, T, Px, Py, E), Z = k z, k = omega/c;
+// lengths in 1/k, momenta in m c and energy in m c^2. The canonical pair is (-T, E).
+// T is the RF phase; Z runs from -half_span to half_span.
+// With E_z in units of m c^2 k per unit charge,
+//   E_z = Re[P(Z) exp(-i T)],
+//   P = forward exp(i carrier Z) + backward exp(-i (carrier Z + counter_phase))
+//     or forward sum_m c_m exp(i kappa_m Z).
+// carrier = k_z/k and kappa_m = k_m/k are dimensionless wave numbers.
 #include <math.h>
 #include <stdint.h>
 #include "xtrack/headers/track.h"
@@ -25,7 +20,7 @@
 
 enum RFStatus {
     RF_MODEL_OK = 1,
-    // The state (possibly a trial iterate) cannot support forward longitudinal momentum.
+    // No forward longitudinal momentum at the state or trial iterate.
     RF_MODEL_DOMAIN = -1,
     RF_MODEL_ITERATIONS = -2,
     RF_MODEL_NONFINITE = -3,
@@ -35,7 +30,7 @@ enum RFStatus {
 };
 
 enum RFModel {
-    // A thin slice of an RF model, which has none: its particles are lost.
+    // Unsupported thin slice.
     RF_MODEL_THIN_SLICE = -10,
     RF_MODEL_PHASE_RESOLVED = 10,
     RF_MODEL_PHASE_AVERAGED = 11,
@@ -48,12 +43,10 @@ enum RFModel {
 #define RF_INTEGRATOR_YOSHIDA4 4
 #define RF_INTEGRATOR_YOSHIDA8 5
 
-// The radial series keep E_z to r^radial_order: M = radial_order / 2 terms in
-// r^2, from the profile's jets 0 to 2M.
+// E_z through r^(2M), M = radial_order/2, using profile jets through 2M.
 #define RF_MODEL_MAX_RADIAL_ORDER 8
 #define RF_MODEL_JETS (RF_MODEL_MAX_RADIAL_ORDER + 2)
-// A field table holds jets 0 to TABLE_JETS - 1: each interpolated jet takes the
-// next two as its derivatives.
+// Quintic table interpolation uses two additional derivative orders.
 #define RF_MODEL_TABLE_JETS (RF_MODEL_JETS + 2)
 #define RF_MODEL_TABLE_ROW (2 * RF_MODEL_TABLE_JETS)
 
@@ -61,27 +54,24 @@ typedef struct {
     // omega = c k is the clock's scale. Without RF, k = 1/m is only a unit.
     xt_float_or_tpsa k, omega, half_span, length;
     xt_float_or_tpsa forward, backward, carrier, counter_phase, clock_origin;
-    // Space harmonics, 0 for the two waves: wave numbers k_m [1/m] and amplitudes
-    // c_m = (re_m + i im_m) / harmonic_scale, and optionally their table, rows
-    // of the normalized jets in metres from table_z0 [m] in steps table_dz.
+    // num_harmonics = 0 for the two-wave field. Otherwise c_m =
+    // (re_m + i im_m)/harmonic_scale, with wave numbers in 1/m.
+    // The optional table contains normalized jets at metre positions.
     int64_t num_harmonics, table_points;
     GPUGLMEM const double *harmonic_wave_number, *harmonic_re, *harmonic_im, *table;
     double harmonic_scale, table_z0, table_dz;
-    // -1 for an element traversed from its exit, its calibrated profile read as
-    // P(-Z): each harmonic's wave number and the table's Z are multiplied by it.
+    // mirror = -1 reads P(-Z), including the table coordinate.
     double mirror;
     int64_t radial_order;
-    // Coordinates frozen by a Line analysis, frozen in every stage so that the
-    // implicit solves see the constrained flow.
+    // Constrain the frozen coordinates in every implicit stage.
     int freeze_energy, freeze_zeta, freeze_x, freeze_px, freeze_y, freeze_py;
     double reference_beta;
-    // Static fields: magnetic_scale = p0 / (q0 m c) turns the reference's solenoid
-    // strength ks [1/m] and integrated multipoles knl, ksl [m^-n], to `order` (-1
-    // without), into fields.
+    // magnetic_scale = p0/(q0 m c); ks [1/m], integrated knl, ksl [m^-n].
+    // order = -1 without multipoles.
     xt_float_or_tpsa magnetic_scale, ks;
     int64_t order;
     GPUGLMEM const double *knl, *ksl;
-    // 1 + delta_taper on the multipoles under radiation, as in the magnets; else 1.
+    // Multipole taper factor 1 + delta_taper under radiation; otherwise 1.
     double multipole_scale;
 } RFSource;
 
@@ -97,7 +87,6 @@ typedef struct {
     xt_float_or_tpsa d[4][3];
 } RFPotential;
 
-// Scalar operations shared by ordinary and TPSA tracking.
 GPUFUN
 double track_rf_scalar_norm(xt_float_or_tpsa_arg value) {
 #ifdef XTRACK_TPSA_TRACK
@@ -115,16 +104,14 @@ int track_rf_scalar_finite(xt_float_or_tpsa_arg value) {
 GPUFUN
 int track_rf_scalar_constant(xt_float_or_tpsa_arg value) {
 #ifdef XTRACK_TPSA_TRACK
-    // Well defined for a constant infinity too: subtracting the constant part
-    // would turn it into NaN instead of testing for a Taylor dependence.
+    // Test Taylor dependence without subtracting an infinite constant part (inf-inf).
     return mad_tpsa_isval(value.ptr());
 #else
     return 1;
 #endif
 }
 
-// The constant part keeps the scalar solver's scale; each Taylor coefficient
-// uses its own scale so a large high-order coefficient cannot mask a small one.
+// Scale each Taylor coefficient independently in the convergence test.
 GPUFUN
 double track_rf_residual(xt_float_or_tpsa_arg residual, xt_float_or_tpsa_arg reference,
                          double scale) {
@@ -143,8 +130,7 @@ double track_rf_residual(xt_float_or_tpsa_arg residual, xt_float_or_tpsa_arg ref
     return norm;
 }
 
-// TPSA has exp and log but not expm1 and log1p: their derivatives, with the
-// accurate constant part.
+// TPSA has exp/log; replace their constant parts by expm1/log1p to avoid cancellation.
 GPUFUN
 xt_float_or_tpsa track_rf_expm1(xt_float_or_tpsa_arg x) {
     xt_float_or_tpsa value = exp(x);
@@ -174,11 +160,8 @@ xt_float_or_tpsa track_rf_sinc(xt_float_or_tpsa_arg angle) {
 #endif
 }
 
-// The source of a cavity, scaled so that `voltage` is the crest energy gain at
-// the fixed speed calibration_beta, as hardware is rated: the amplitude does not
-// follow each particle's speed. `wave_number` is the cells' spatial wave number
-// [1/m]; `q0` the reference charge, whose sign sets the crest's phase so that
-// either sign gains `voltage` on crest, as in track_rf.h.
+// Calibrate at fixed calibration_beta. A constant-speed particle with
+// reference charge q0 gains |q0| voltage on crest, for either charge sign.
 GPUFUN
 int track_rf_field_prepare(
     xt_float_or_tpsa_arg frequency,
@@ -260,8 +243,7 @@ int track_rf_field_prepare(
     return RF_MODEL_OK;
 }
 
-// The source of space harmonics, calibrated as track_rf_field_prepare: the crest
-// gain phasor at calibration_beta is sum_m conj(c_m) 2H sinc((1/beta - kappa_m) H).
+// Crest phasor at calibration_beta: sum_m conj(c_m) 2H sinc((1/beta - kappa_m) H).
 GPUFUN
 int track_rf_field_prepare_harmonics(
     xt_float_or_tpsa_arg frequency,
@@ -320,10 +302,9 @@ int track_rf_field_prepare_harmonics(
                : RF_MODEL_NONFINITE;
 }
 
-// Jets 0 to orders - 1 of the harmonics' profile in Z from the table, by quintic
-// Hermite interpolation of each jet with the next two as its derivatives: each
-// row holds the real, then the imaginary, parts of jets 0 to TABLE_JETS - 1 of
-// the unit-amplitude field in metres. Returns 0 where the table does not apply.
+// Return jets d_Z^j P by quintic interpolation using the next two derivatives.
+// Table rows store real jets followed by imaginary jets, differentiated
+// with respect to physical z [m]. Return 0 when the table does not apply.
 GPUFUN
 int track_rf_field_table(
     xt_float_or_tpsa_arg z,
@@ -361,10 +342,7 @@ int track_rf_field_table(
     return 1;
 }
 
-// Jets 0 to orders - 1 of the on-axis profile in Z, as real and imaginary parts
-// of P(Z) e^{-iT}'s amplitude: forward e^{i carrier Z} + backward
-// e^{-i (carrier Z + counter_phase)}, or the harmonics' forward sum_m c_m
-// e^{i kappa_m Z}; each derivative turns a wave by i times its wave number.
+// Profile jets d_Z^j P: each derivative multiplies harmonic m by i kappa_m.
 GPUFUN
 void track_rf_field_profile_direct(
     xt_float_or_tpsa_arg z,
@@ -425,10 +403,11 @@ void track_rf_field_profile(
     track_rf_field_profile_direct(z, source, real, imag, orders);
 }
 
-// Radial polynomial coefficients of the RF potential in the temporal gauge,
-// as complex spatial amplitudes. They depend on Z but not on the stage state:
-// P_n = (1 + d_Z^2)^n P, A_z = -sum_n (-1/4)^n / n!^2 r^2n P_n and
-// A_perp = r_perp sum_n (-1/4)^n / (2 n! (n+1)!) r^2n P_n'.
+// Spatial coefficients with P_n = (1 + d_Z^2)^n P:
+// a_n = (-1/4)^n P_n/n!^2, b_n = P_n' (-1/4)^n/[2 n! (n+1)!], prime = d/dZ.
+// Let a = sum_{n<=M} a_n r^(2n), b = sum_{n<M} b_n r^(2n).
+// In the temporal gauge A_z = Im[e^(-iT) a], A_perp = -r_perp Im[e^(-iT) b].
+// The coefficients depend on Z only, so all stage iterations reuse them.
 typedef struct {
     xt_float_or_tpsa axial[2][RF_MODEL_MAX_RADIAL_ORDER / 2 + 1];
     xt_float_or_tpsa radial[2][RF_MODEL_MAX_RADIAL_ORDER / 2];
@@ -480,8 +459,7 @@ void track_rf_field_polynomials(
     }
 }
 
-// Potential and its first derivatives, from the fixed spatial coefficients.
-// Horner evaluation in r^2 returns each polynomial and its derivative.
+// Horner evaluation of each radial polynomial and its first derivative.
 GPUFUN
 void track_rf_field_potential_from_polynomials(
     const xt_float_or_tpsa* q,
@@ -529,10 +507,8 @@ void track_rf_field_potential_from_polynomials(
     potential->d[2][2] = -axial_d_time;
 }
 
-// The uniform solenoid, in the symmetric gauge A = B_z (-y, x) / 2, and multipoles,
-// as A_z, added to the potential in the scaled units. knl[1] > 0 focuses in x for
-// the reference charge; the particle's charge multiplies the whole potential in
-// the Hamiltonian.
+// Solenoid A_perp = B_z (-y, x)/2; multipoles in A_z.
+// Positive knl[1] focuses x for the reference charge.
 GPUFUN
 void track_rf_magnet_potential(
     const xt_float_or_tpsa q[6],
@@ -567,10 +543,8 @@ typedef struct {
     int ready;
 } RFReferenceReplay;
 
-// What a particle carries through the models besides its orbit: its spin, NULL
-// when it is not tracked, and its anomalous magnetic moment; its radiation
-// (track_rf_radiation.h), radiation_flag 0 when it does not radiate, and the
-// element's record of photons, NULL without.
+// Optional effects: spin == NULL disables spin, radiation_flag == 0
+// disables radiation, and record == NULL disables photon recording.
 typedef struct {
     double* spin;
     double anomaly;
@@ -664,7 +638,6 @@ void track_rf_spin_carrier(const RFEffects* effects, double strength, double nu,
 }
 
 #ifndef XTRACK_TPSA_TRACK
-// The fields that turn the spin and cause radiation, in scaled units.
 typedef struct {
     double E[3], B[3];
 } RFSpinField;
@@ -676,9 +649,9 @@ void track_rf_cross(const double a[3], const double b[3], double c[3]) {
     c[2] = a[0] * b[1] - a[1] * b[0];
 }
 
-// The fields at the stage from the same radial polynomials as the potential.
-// E_z = Re[e^(-iT) sum a_n r^(2n)], E_perp = -r_perp Re[e^(-iT) sum b_n r^(2n)],
-// c B_perp uses a_n/(2(n+1)) through n < M (the radial magnetic series).
+// Reuse the potential's spatial coefficients for the fields.
+// E_z = Re[e^(-iT) sum a_n r^(2n)], E_perp = -r_perp Re[e^(-iT) sum b_n r^(2n)].
+// c B_phi = r Im[e^(-iT) sum_{n<M} a_n r^(2n)/(2(n+1))] in scaled units.
 GPUFUN
 int track_rf_spin_fields_from_polynomials(
     const double q[6],
@@ -705,8 +678,8 @@ int track_rf_spin_fields_from_polynomials(
     field->B[0] = y * L;
     field->B[1] = -x * L;
     field->B[2] = 0.;
-    // The static fields, the curl of the orbit's static potential: the solenoid's
-    // B_z, and B_y + i B_x = c sum (kn + i sn) w^n / n! with w = (X + iY) / k.
+    // Curl of the static potential: B_z, and B_y + i B_x = c sum (kn + i sn) w^n/n!,
+    // where w = (X + iY)/k.
     field->B[2] += source->magnetic_scale * source->ks / source->k;
     if (source->order >= 0) {
         const double k = source->k, c = source->magnetic_scale / (source->length * k);

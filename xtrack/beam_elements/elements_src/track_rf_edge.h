@@ -5,37 +5,20 @@
 #ifndef XTRACK_TRACK_RF_EDGE_H
 #define XTRACK_TRACK_RF_EDGE_H
 
-// The end planes of the RF cavity models: hard and open faces.
 #include "xtrack/beam_elements/elements_src/integrator_gauss.h"
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 
-// The end planes. At a hard face the field starts or ends in a step. Its exact
-// effect exists only at first order in the field, so a hard face is defined,
-// as in the Lorentz reference, as the exact flow of that first-order
-// generator: in canonical coordinates continuous across the plane,
-//     G = -Q int A_edge . dX
-// along the orbit's tangent at the plane, A_edge = E / (i omega) the part of
-// the temporal-gauge potential that the step leaves out. A wave of amplitude
-// A_m, E_z = Re[A_m e^(i (alpha Z - T))], contributes
-// G = Re[i Q jump A_m e^(i (alpha Z0 - T)) F], with the tangent's
-// r^2(u) = rho_0 + rho_1 u + rho_2 u^2, w = E / P_z and
-//     F = sum_{n<=M} along_n L_S[Q_n] - sum_{n<M} across_n / (4 (n+1)) L_R[Q_(n+1)'],
-// Q_n = (r^2)^n in u, along_n = (-1/4)^n / n!^2, across_n = (-1/4)^n / (n! (n+1)!).
-// The step rule L[V] = sum_j i^j V_j d_w^j f[alpha, w], on the divided
-// difference of f_S = -i (1 - w^2)^n (E_z) or f_R = w (1 - w^2)^n (E_perp
-// along the tangent), is the step's line integral, its phase advancing at
-// s = i (w - alpha) along the orbit. At an open face the field continues past
-// the plane, and the kinetic momentum with it.
+// Hard face: unit Hamiltonian flow of G = -Q int A_edge . dX, where
+// A_edge is the omitted fringe potential in the temporal gauge (complex
+// amplitude E_edge/(i omega)). Integrate along the trajectory tangent,
+// to first order in the field. For r^2(u) = rho_0 + rho_1 u + rho_2 u^2,
+// w = E/P_z with mechanical P_z, use divided differences at alpha = k_m/k and w.
 #define RF_MODEL_FACE_LENGTH (RF_MODEL_MAX_RADIAL_ORDER + 4)
-// The faces' implicit solve: fixed-point sweeps and tolerance on the constant
-// part, and under TPSA the fixed sweeps after it that settle the Taylor
-// coefficients.
 #define RF_MODEL_FACE_ITERATIONS 60
 #define RF_MODEL_FACE_TOLERANCE 1e-15
 
-// An open face: inside, the canonical momentum of the temporal gauge is
-// P + Q A_perp, A_perp = r_perp sum_{n<M} (-1/4)^n / (2 n! (n+1)!) r^2n P_n';
-// `inward` adds Q A_perp, the other way subtracts it.
+// Open plane: add Q A_RF,perp on entry and subtract it on exit.
+// The static solenoid contribution to canonical momentum is unchanged.
 GPUFUN
 void track_rf_edge_open(
     xt_float_or_tpsa q[6],
@@ -64,11 +47,13 @@ void track_rf_edge_open(
     q[4] += charge * q[1] * radial;
 }
 
-// Sum the divided differences of f over the waves before evaluating them:
-// f[alpha,w] = sum_{l>=1} f_l sum_{j=0}^{l-1} w^j alpha^(l-1-j).
-// The coefficient of w^j is therefore sum_l f_l M_(l-1-j), where
-// M_r = sum_m A_m exp(i alpha_m Z0) alpha_m^r = i^(-r) P^(r)(Z0).
-// Horner's shift then gives the derivatives at w.
+// Sum divided differences for f_S = -i (1 - w^2)^n and f_R = w (1 - w^2)^n.
+// The factor -i of f_S is applied later in the edge series.
+// For f(u) = sum_l f_l u^l the divided difference is
+// f[alpha,w] = (f(w)-f(alpha))/(w-alpha)
+//            = sum_{l>=1} f_l sum_{j<l} w^j alpha^(l-1-j).
+// Sum over harmonics first: the coefficient of w^j is sum_l f_l M_(l-1-j),
+// M_r = i^(-r) P^(r)(Z0). Horner shift gives the derivatives at w.
 GPUFUN
 void track_rf_edge_divided(
     int n,
@@ -102,8 +87,8 @@ void track_rf_edge_divided(
     }
 }
 
-// The step rule sum_j i^j V_j D_(j + shift) over the `count` coefficients of
-// V, as real and imaginary parts.
+// Step integral sum_j i^j V_j D_(j + shift), with D_j the j-th derivative
+// of the divided difference in w and V_j in ascending powers of u.
 GPUFUN
 void track_rf_edge_step_rule(
     const xt_float_or_tpsa* V,
@@ -125,11 +110,10 @@ void track_rf_edge_step_rule(
     }
 }
 
-// The edge series summed over the waves, before multiplication by
-// i Q jump exp(-i T): `series` receives F and its partials along rho_0, rho_1,
-// rho_2 and w, as real and imaginary parts. With the `tangent` (X, X', Y, Y'),
-// `fields` receives the line integrals of E_x, E_y, E_z, c B_x and c B_y
-// before multiplication by jump exp(-i T), for the spin.
+// F = sum_{n<=M} along_n L_S[Q_n] - sum_{n<M} across_n L_R[Q_(n+1)']/[4(n+1)],
+// Q_n = (r^2)^n, along_n = (-1/4)^n/n!^2, across_n = (-1/4)^n/[n!(n+1)!].
+// Return F and its derivatives in rho_0, rho_1, rho_2, w before the factor
+// i Q jump exp(-i T); fields gives the field integrals for spin.
 GPUFUN
 void track_rf_edge_series(
     const xt_float_or_tpsa (*moments)[RF_MODEL_JETS],
@@ -156,9 +140,7 @@ void track_rf_edge_series(
         xt_float_or_tpsa D[2][2][L];
         track_rf_edge_divided(n, moments, w, D);
 
-        // The polynomials in u and their partials along rho: for E_z, Q_n and
-        // n Q_(n-1), n u Q_(n-1), n u^2 Q_(n-1); along the tangent's E_perp,
-        // Q_(n+1)' and (n+1) times (Q_n)', (u Q_n)', (u^2 Q_n)'.
+        // Q_n = (r^2)^n and its rho derivatives; use Q_(n+1)' for E_perp.
         const int count[2] = {2 * n + 1, 2 * n + 2};
         xt_float_or_tpsa V[2][4][L];
         for (int j = 0; j < count[1]; ++j) {
@@ -178,7 +160,6 @@ void track_rf_edge_series(
         for (int kind = 0; kind < 2; ++kind) {
             if (weight[kind] == 0.) continue;
             for (int partial = 0; partial < 5; ++partial) {
-                // The w partial takes the next derivative of the divided difference.
                 xt_float_or_tpsa sum[2];
                 track_rf_edge_step_rule(V[kind][partial == 4 ? 0 : partial], D[kind],
                                         count[kind], partial == 4, sum);
@@ -215,7 +196,6 @@ void track_rf_edge_series(
         if (n == M) break;
         along *= -.25 / ((n + 1.) * (n + 1.));
         across *= -.25 / ((n + 1.) * (n + 2.));
-        // Q_(n-1), Q_n, Q_(n+1) move up one power of r^2(u).
         for (int j = 0; j <= 2 * n + 2; ++j) {
             lower[j] = power[j];
             power[j] = upper[j];
@@ -228,10 +208,8 @@ void track_rf_edge_series(
     }
 }
 
-// The generator G of the hard face at Z0, `jump` +1 where the field starts and
-// -1 where it ends, and its gradient along q, summed over the waves to the
-// source's radial order. With `fields`, the line integrals of E and B along the
-// same tangent, for the spin.
+// Hard-face G and its canonical gradient; jump = +1 at field start, -1 at field end.
+// For spin also return field integrals along the same tangent.
 GPUFUN
 int track_rf_edge_generator(
     const xt_float_or_tpsa q[6],
@@ -253,7 +231,6 @@ int track_rf_edge_generator(
     const xt_float_or_tpsa tangent[4] = {X, Xp, Y, Yp};
     const int M = (int)(source->radial_order / 2);
 
-    // Partials of G along rho_0, rho_1, rho_2, w and T.
     xt_float_or_tpsa partial[5];
     const xt_float_or_tpsa phase_re = jump * cos(T), phase_im = -jump * sin(T);
     const xt_float_or_tpsa p_re = -Q * phase_im, p_im = Q * phase_re;
@@ -269,7 +246,7 @@ int track_rf_edge_generator(
         fields[5] = 0.;
     }
 
-    // Through rho to X, Y, X', Y', then through the slopes to Px, Py, E.
+    // Chain rule from tangent coordinates to canonical coordinates.
     const xt_float_or_tpsa G_Xp = 2. * (partial[1] * X + partial[2] * Xp);
     const xt_float_or_tpsa G_Yp = 2. * (partial[1] * Y + partial[2] * Yp);
     const xt_float_or_tpsa G_w = partial[3], cube = Pz * Pz * Pz;
@@ -284,10 +261,8 @@ int track_rf_edge_generator(
     return track_rf_vector_finite(gradient, 6) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
 }
 
-// The face's flow over unit time, `sign` -1 for its inverse: one step of the
-// three-stage Gauss-Legendre method, sixth order and symplectic, its stages'
-// Hamiltonian vectors (G_Px, G_Py, -G_E, -G_X, -G_Y, G_T) found by fixed-point
-// sweeps.
+// Unit-time flow of G by three-stage Gauss-Legendre collocation.
+// Hamiltonian vector: (G_Px, G_Py, -G_E, -G_X, -G_Y, G_T).
 GPUFUN
 int track_rf_edge_flow(
     xt_float_or_tpsa q[6],
@@ -340,11 +315,10 @@ typedef struct {
     xt_float_or_tpsa values[2][RF_MODEL_JETS];
 } RFEdgeMoments;
 
-// A hard RF face: the flow over unit time of its generator, to sixth order, as
-// at the strongest faces a second-order flow misses the exact one by 1e-8;
-// `sign` -1 applies the inverse. The spin turns with it by the Thomas-BMT
-// rotation of the end's fields integrated along the tangent, at the midpoint
-// state.
+// Integrate the hard-face generator by Gauss collocation.
+// The spin rotation uses field integrals along the midpoint tangent in
+// the Thomas-BMT equation.
+// sign = -1 for the inverse.
 GPUFUN
 int track_rf_edge_hard(
     xt_float_or_tpsa q[6],

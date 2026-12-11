@@ -5,9 +5,9 @@
 #ifndef XTRACK_TRACK_RF_RADIATION_H
 #define XTRACK_TRACK_RF_RADIATION_H
 
-// Radiation in the RF models, once per forward cell, from the static and RF fields
-// together, applied as one collinear recoil. Energies are in m c^2 and momenta in
-// m c, as in the models; fields in tesla; recorded energies in eV.
+// Coherent RF and static-field radiation, applied as one collinear recoil
+// per forward cell. Recoil energies in m c^2, equivalent magnetic fields
+// in tesla, and photon energies in eV.
 #include <math.h>
 #include "xtrack/headers/track.h"
 #include "xtrack/headers/particle_states.h"
@@ -16,7 +16,6 @@
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
 #include "xtrack/headers/synrad_spectrum.h"
 
-// Record one photon, as the magnets do.
 GPUFUN
 void track_rf_radiation_record(const RFEffects* effects, double energy, double delta) {
     if (!effects->record) return;
@@ -34,8 +33,7 @@ void track_rf_radiation_record(const RFEffects* effects, double energy, double d
     SynchrotronRadiationRecordData_set_particle_delta(effects->record, slot, delta);
 }
 
-// The static field at (x, y) in metres, from the strengths normalised to the
-// reference rigidity, as the magnets evaluate theirs.
+// Static field at (x, y) [m] from reference-rigidity multipoles.
 GPUFUN
 void track_rf_radiation_static_field(const RFSource* source, double rigidity, double x,
                                      double y, double B[3]) {
@@ -102,10 +100,11 @@ int track_rf_radiate_static(const RFEffects* effects, const RFSource* source, do
     return track_rf_radiate_photons(effects, mass, critical, delta, mean_loss, loss);
 }
 
-// The coherent Lienard losses in the particle's own m c^2, transverse and
-// longitudinal. For active RF in the photon modes also integrate the transverse
-// loss with absolute stage weights, and its field (T) and critical energy (eV)
-// moments, so the sampled spectrum uses positive averages.
+// Lienard power is proportional to gamma^2 F_perp^2 + F_parallel^2.
+// loss[0], loss[1]: signed transverse and longitudinal losses in m c^2.
+// loss[2]: transverse loss using absolute stage weights.
+// loss[3], loss[4]: sums of that positive-weight loss times the equivalent
+// perpendicular magnetic field [T] and critical energy [eV], respectively.
 GPUFUN
 int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, double Q,
                             const double q[6], double Z, const RFFieldPolynomials* polynomials,
@@ -159,9 +158,8 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
     return isfinite(loss[0]) && isfinite(loss[1]) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
 }
 
-// The reduced maps use the midpoint state but integrate the phase over the
-// reference trajectory. Resolve the highest sum frequency in the power, with
-// four Gauss nodes on each interval spanning at most pi/2 of that phase.
+// Reduced maps: integrate power along the reference phase at the midpoint state.
+// Four Gauss nodes per interval, at most pi/2 of the fastest power phase.
 GPUFUN
 int track_rf_radiation_interval(const RFEffects* effects, const RFSource* source, double Q,
                                 const double q[6], double Z, double solenoid, double length,
@@ -191,12 +189,13 @@ int track_rf_radiation_interval(const RFEffects* effects, const RFSource* source
     return RF_MODEL_OK;
 }
 
-// Radiation after a forward cell: the static-only path samples at its mean
-// position, active RF from the integrated moments. Positions are times `k`
-// (k = 1 for metres), momenta canonical in the solenoid's symmetric gauge,
-// S = Q B_z per unit m c. The first particle's mean kick is given to the
-// others under XS_FLAG_SR_KICK_SAME_AS_FIRST, and its
-// momentum's scaling under XTRACK_SYNRAD_SCALE_SAME_AS_FIRST, as by the magnets.
+// Apply the integrated loss once per forward cell. For photon sampling,
+// RF-off uses the field at the mean position, as for magnets; active RF
+// uses the integrated spectral moments.
+// q has no transverse RF vector potential contribution. Remove the
+// solenoid gauge contribution to compute kinetic momenta, then apply the
+// mechanical recoil to canonical. Positions are scaled by k.
+// Replay kicks or momentum scalings of the first particle for serial Twiss.
 GPUFUN
 int track_rf_radiate_state(
     const RFEffects* effects,
@@ -225,7 +224,7 @@ int track_rf_radiate_state(
     }
     if (first && part->ipart != 0) {
 #ifdef XTRACK_SYNRAD_SCALE_SAME_AS_FIRST
-        // first[0] is (p_after - p) / p, not the rounded ratio p_after / p.
+        // first[0] stores (p_after - p)/p, before rounding the ratio 1 + first[0].
         const double dp2 = p2 * first[0] * (2. + first[0]);
         const double scale = 1. + first[0];
         kick[0] = dp2 / (sqrt(1. + p2 * scale * scale) + energy);
@@ -256,12 +255,11 @@ int track_rf_radiate_state(
             if (status != RF_MODEL_OK) return status;
         }
         else {
-            // Longitudinal acceleration has no transverse synchrotron spectrum.
-            // Keep its coherent loss deterministically, without recording photons.
+            // The local synchrotron spectrum describes the transverse force.
+            // Apply longitudinal loss deterministically, without sampled photons.
             loss = fmax(0., mean_loss[1]);
-            // Apply the magnet cutoff to the physical cell, not the signed
-            // integration stages of a higher-order composition. Positive
-            // spectral averages cannot turn an unresolved loss into photons.
+            // Apply the magnet cutoff to the physical cell using positive spectral averages.
+            // A nonpositive integrated transverse loss emits no photons.
             if (mean_loss[0] > 0. && mean_loss[2] > 0.
                 && mean_loss[3] / mean_loss[2] >= 1e-4) {
                 const double critical = mean_loss[4] / mean_loss[2];
@@ -277,7 +275,7 @@ int track_rf_radiate_state(
             LocalParticle_set_state(part, XT_LOST_ALL_E_IN_SYNRAD);
             return RF_MODEL_LOST;
         }
-        // Rationalized (p_after - p)/p, including losses smaller than an ULP of gamma.
+        // Rationalize (p_after - p)/p to retain sub-ULP losses.
         const double after_p2 = ((energy - 1.) - loss) * ((energy + 1.) - loss);
         const double dp = loss * (loss - 2. * energy) / (p2 * (1. + sqrt(after_p2 / p2)));
         kick[0] = -loss;
@@ -303,8 +301,7 @@ int track_rf_radiate_state(
                           * (LocalParticle_get_charge_ratio(part) / LocalParticle_get_chi(part));
         LocalParticle_add_to_cumulative_radiated_energy(part, -kick[0] * mass);
     }
-    // Apply the kinetic recoil directly to the canonical state, at fixed position.
-    // Carry the unrepresented part of each kick to the next cell.
+    // Apply recoil at fixed position; carry sub-ULP residuals to the next cell.
     for (int j = 0; j < 3; ++j) {
         const int i = j == 0 ? 5 : j + 2;
         const double pending = kick[j] + effects->recoil_residual[j];

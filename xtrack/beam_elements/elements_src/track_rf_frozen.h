@@ -5,20 +5,17 @@
 #ifndef XTRACK_TRACK_RF_FROZEN_H
 #define XTRACK_TRACK_RF_FROZEN_H
 
-// The frozen cavity model: one travelling wave moving with a nominal particle,
-// the reference on axis gaining energy at a constant rate. Kicks first order in
-// the field and quadratic in the offset, with the nominal particle's
-// coefficients at each node, stand between exact drifts; the ends are impulse
-// faces. State: (x [m], y [m], d = c t - s / beta0 [m], Px / (m c), Py / (m c),
-// E / (m c^2)).
+// Synchronous wave following a nominal on-axis particle gaining energy at a constant rate.
+// The RF generator retains terms linear in field and through quadratic
+// order in transverse position, with coefficients on the nominal trajectory.
+// State: (x [m], y [m], d = c t - s/beta0 [m], Px/(m c), Py/(m c), E/(m c^2)).
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_phase_resolved.h"
 #include "xtrack/beam_elements/elements_src/track_rf_magnet.h"
 
-// Gains over the mass: `voltage` with the particle's charge, `nominal_gain`
-// (over the cavity) with the reference's. The static fields, with the particle's
-// charge Q: the exact solenoid helix (`solenoid` [1/m]), or else the split normal
-// quadrupole (`gradient` [1/m^2]), and other multipoles as thin kicks at the nodes.
+// voltage and nominal_gain are energy gains in m c^2, using the particle
+// and reference charges respectively. solenoid [1/m] and gradient [1/m^2]
+// include the particle's charge Q.
 typedef struct {
     xt_float_or_tpsa voltage, nominal_momentum, nominal_gain;
     double phase;
@@ -26,10 +23,9 @@ typedef struct {
     xt_float_or_tpsa Q, solenoid, gradient;
 } RFFrozen;
 
-// A face kicks by the edge generator (r^2/4) (E/p) e_z, E/p the nominal
-// particle's. An open plane, where the field continues, changes only the
-// energy, by q phi = q (r^2/4) d_z e: the face's energy term with the
-// opposite sign.
+// Edge generator G = (r^2/4)(E/p) e_z, with E/p on the nominal trajectory
+// and e_z evaluated at the tracked particle's phase.
+// At an open plane only the Q phi energy transformation is needed.
 GPUFUN
 int track_rf_frozen_face(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg voltage,
                          xt_float_or_tpsa_arg length, xt_float_or_tpsa_arg wave_number,
@@ -79,10 +75,8 @@ int track_rf_frozen_kick(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg weight,
                     * (voltage + radial * (state[0] * state[0] + state[1] * state[1])) * sin(psi);
     state[3] -= signed_weight * 2. * radial * state[0] * cos(psi) / wave_number;
     state[4] -= signed_weight * 2. * radial * state[1] * cos(psi) / wave_number;
-    // At the kick's mean state, so that a step and its inverse cancel; the
-    // carrier precession's sin(theta) is cos(psi) here.
+    // Midpoint spin rotation; sin(theta) = cos(psi) for the synchronous wave.
     const double d_energy = xt_float_or_tpsa_const_part(state[5]) - energy0;
-    // Kinetic momenta at the midpoint, in the solenoid's gauge.
     const double gauge_x = xt_float_or_tpsa_const_part(.5 * solenoid * state[1]);
     const double gauge_y = xt_float_or_tpsa_const_part(-.5 * solenoid * state[0]);
     track_rf_spin_carrier(effects,
@@ -98,9 +92,7 @@ int track_rf_frozen_kick(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg weight,
     return track_rf_magnet_shell(state, solenoid, &p, &ps);
 }
 
-// The nominal particle (`nominal`: d and E) drifts at its own speed, and a
-// non-NULL `state` with it. Its delay sets the wave's phase at each node, so the
-// reference on the programme keeps its phase on any mesh.
+// Advance the nominal particle's clock at its own velocity to keep the wave synchronous.
 GPUFUN
 int track_rf_frozen_advance(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                             xt_float_or_tpsa_arg h0, xt_float_or_tpsa_arg p0, int freeze_zeta,
@@ -115,9 +107,7 @@ int track_rf_frozen_advance(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distan
                                 freeze_zeta, effects);
 }
 
-// A node of weight w, a fraction of the slice, kicks with w `share` of the
-// voltage and gives the nominal particle w `gain`; its radial wave number is
-// the nominal particle's at the node's mean energy, the same both ways.
+// Evaluate the radial wave number at the node's mean nominal energy.
 GPUFUN
 int track_rf_frozen_node(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight, int inverse,
                          double share, xt_float_or_tpsa_arg gain, xt_float_or_tpsa_arg phase,
@@ -149,10 +139,8 @@ int track_rf_frozen_node(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight, i
     return status;
 }
 
-// The slice's `count` equal cells, forward or back, each composed to
-// `frozen->levels`; adjacent half drifts are merged, as exact drifts compose. A
-// NULL `state` moves the nominal particle alone. The slice starts at `entrance`
-// and spans `share`, fractions of the cavity.
+// Compose the nominal programme and orbit; merge adjacent exact half drifts.
+// A NULL state advances only the nominal particle.
 GPUFUN
 int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* source,
                          const RFFrozen* frozen, int64_t count, double entrance, double share,
@@ -192,8 +180,7 @@ int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* s
                 if (wave.forward != 0.) {
                     const double h = nominal[1] + .5 * w * gain;
                     wave.carrier = h / sqrt((h - 1.) * (h + 1.));
-                    // The local wave's phase at the node is psi + pi/2, giving
-                    // E_z proportional to -sin(psi), as in the frozen kick.
+                    // Local field phase psi + pi/2, so E_z is proportional to -sin(psi).
                     radiation_phase = source->k * (state[2] - nominal[0]) - phase + .5 * PI;
                 }
                 stage[0] = source->k * state[0];
@@ -215,7 +202,6 @@ int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* s
             previous = w;
         }
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-        // Accumulate the coherent mean loss at the nodes, and recoil once per cell.
         if (status == RF_MODEL_OK && radiating) {
             status = track_rf_radiate_state(
                 effects, state, state, state, 1., frozen->solenoid, &wave, mean_loss);
@@ -228,11 +214,8 @@ int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* s
     return status;
 }
 
-// The slice from `entrance` to `exit`, fractions of the cavity, or its inverse,
-// in `cells` cells: a frozen cavity on the cavity's programme, its nominal
-// particle entering at the programme's energy and delay. Faces stand at the
-// cavity's ends and open planes elsewhere, so slices exchange kinetic
-// coordinates; d is timed from the cavity's entrance.
+// Slice follows the parent's nominal programme on [entrance, exit].
+// The interval uses fractions of the parent length and d is timed from its entrance.
 GPUFUN
 int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source,
                              const RFFrozen* frozen, int64_t cells, int entry_face,

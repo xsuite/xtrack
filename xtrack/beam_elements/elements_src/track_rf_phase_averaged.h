@@ -5,12 +5,11 @@
 #ifndef XTRACK_TRACK_RF_PHASE_AVERAGED_H
 #define XTRACK_TRACK_RF_PHASE_AVERAGED_H
 
-// The phase-averaged (Sagan-type) cavity model. Each step is the symmetric
-// sequence half drift, ponderomotive half-kick, synchronous radial term, energy
-// kick, synchronous radial term, ponderomotive half-kick, half drift; its planes
-// add the averaging's boundary term. Coordinates are those of the phase-resolved
-// model, q = (X, Y, T, Px, Py, E), and the forward wave on axis is
-// Q forward cos(T - carrier Z).
+// Phase-averaged map: retain the forward-wave radial term and the counter-wave
+// ponderomotive term, with averaging boundary transformations.
+// The longitudinal gain retains both waves.
+// RF-only symmetric step: half drift, half ponderomotive kick, half radial term,
+// energy kick, then the radial, ponderomotive and drift halves in reverse order.
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_magnet.h"
 #include "xtrack/beam_elements/elements_src/track_rf_radiation.h"
@@ -30,9 +29,7 @@ int track_rf_phase_averaged_drift(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg le
     return RF_MODEL_OK;
 }
 
-// The static fields of a step, as in the frozen model: the exact solenoid helix
-// or else the split normal quadrupole body in metres with a clock relative to
-// the reference, and other multipoles as thin kicks at the step's centre.
+// Static body in metres with a clock relative to the reference.
 typedef struct {
     xt_float_or_tpsa solenoid, gradient, reference_momentum;
 } RFAveragedMagnet;
@@ -80,12 +77,10 @@ int track_rf_phase_averaged_ponderomotive(xt_float_or_tpsa q[6],
     return RF_MODEL_OK;
 }
 
-// Implicit midpoint (symplectic) for a generator a w(E) trig(T - phase) of
-// unit duration: kind 0 is a wave's edge impulse, a cos with w = E/p; kind 1
-// the synchronous radial term, a sin with w = nu E/p - 1; kind 2 the
-// averaging's boundary term for the backward wave, a cos with
-// w = (nu E/p + 1) / (E/p + nu). Positions are invariant and the momenta
-// change by c (X, Y).
+// Implicit midpoint for a w(E) trig(T - phase):
+// kind 0: edge, cos, w = E/p; kind 1: radial term, sin, w = nu E/p - 1;
+// kind 2: averaging boundary, cos, w = (nu E/p + 1)/(E/p + nu).
+// Positions are invariant; the transverse momenta change by c (X,Y).
 GPUFUN
 int track_rf_phase_averaged_midpoint(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg a,
                                      xt_float_or_tpsa_arg momentum_factor,
@@ -138,8 +133,7 @@ int track_rf_phase_averaged_midpoint(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg
     return RF_MODEL_OK;
 }
 
-// A wave's canonical edge impulse at a jump of its gradient, a w cos(T - phase)
-// at the plane (kind 0), or the averaging's boundary term (kind 2).
+// Wave edge impulse (kind 0) or averaging boundary (kind 2).
 GPUFUN
 int track_rf_phase_averaged_edge(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg jump,
                                  xt_float_or_tpsa_arg phase, int kind, const RFSource* source,
@@ -159,9 +153,7 @@ int track_rf_phase_averaged_edge(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg jum
     return status;
 }
 
-// The energy at an open plane of the reduced models, whose gauge has A_perp = 0
-// and phi = (r^2 / 4) d_z e: the canonical energy is the kinetic one plus
-// Q phi, which `inward` adds and the other way subtracts.
+// Open plane: E_can = E_kin + Q phi, phi = (r^2/4) d_Z e.
 GPUFUN
 void track_rf_reduced_open_energy(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z,
                                   xt_float_or_tpsa_arg Q, const RFSource* source, int inward) {
@@ -174,11 +166,11 @@ void track_rf_reduced_open_energy(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z,
     q[5] += (inward ? 1. : -1.) * Q * potential;
 }
 
-// The boundary term's next order, from the offset changing along the orbit:
-// the flow of kappa(E) (X Px + Y Py) sin(T - phase), with
-// kappa = -jump (nu E/p + 1) / (2 p (E/p + nu)^2) and the same `jump` as the
-// first-order term. X Px + Y Py is invariant, X and Y scale by exp(kappa sin)
-// and Px and Py inversely; T and E by the implicit midpoint.
+// Next boundary term: kappa(E) (X Px + Y Py) sin(T - phase),
+// kappa = -jump (nu E/p + 1)/[2 p (E/p + nu)^2].
+// X Px + Y Py is invariant. Advance T,E by implicit midpoint,
+// scale positions by exp(kappa sin(T-phase)) evaluated at that midpoint,
+// and momenta inversely.
 GPUFUN
 int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg jump,
                                     xt_float_or_tpsa_arg phase, const RFSource* source) {
@@ -223,12 +215,10 @@ int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg 
     return RF_MODEL_OK;
 }
 
-// A plane of the averaged map. Its coordinates differ from the gauge's by the
-// averaging's boundary term B, from the backward wave's radial term, which
-// averages away inside: at a hard face the gauge's coordinates jump by both
-// waves' edge impulses, at an open plane by Q phi in the energy. Inward that
-// change, then B inverted; outward the inverse, in reverse order. B differs
-// from the backward edge impulse by 1 / (p (E + nu p)), about 1 / (2 gamma^2).
+// The removed backward-wave radial term gives the averaging boundary term.
+// Apply the gauge transformation and inverse averaging boundary term on entry,
+// inverting both and their order on exit. For the backward wave,
+// w_edge - w_boundary = 1/[p (E + nu p)].
 GPUFUN
 int track_rf_phase_averaged_plane(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z, int face,
                                   xt_float_or_tpsa_arg gradient, xt_float_or_tpsa_arg counter,
@@ -255,10 +245,8 @@ int track_rf_phase_averaged_plane(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z,
     return status;
 }
 
-// A wave's energy gain over one step along the reference trajectory, as the
-// complex amplitude of int exp(i detuning Z) dZ on [z_mid - h/2, z_mid + h/2]
-// (eight-point Gauss-Legendre). The counter wave's gain does not average away
-// in a short cavity, and the shared calibration includes it.
+// Eight-point Gauss-Legendre integral of exp(i detuning Z) over the step.
+// Retain the counter-wave gain even in a phase-averaged map.
 GPUFUN
 void track_rf_phase_averaged_wave_gain(xt_float_or_tpsa_arg h, xt_float_or_tpsa_arg z_mid,
                                        xt_float_or_tpsa_arg detuning,
@@ -281,8 +269,6 @@ void track_rf_phase_averaged_wave_gain(xt_float_or_tpsa_arg h, xt_float_or_tpsa_
     out[1] *= amplitude;
 }
 
-// One symmetric step of signed length h around z_mid; a negative length
-// applies the inverse map.
 GPUFUN
 int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                  xt_float_or_tpsa_arg z_mid, xt_float_or_tpsa_arg gradient,
@@ -296,17 +282,14 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
     int status = track_rf_phase_averaged_magnet_body(q, .5 * h, source, field, effects);
     if (status == RF_MODEL_OK)
         status = track_rf_phase_averaged_ponderomotive(q, coefficient, freeze_zeta, effects);
-    // The radial kick straddles the energy kick: all of it on one side would be
-    // read at the wrong energy, a first-order error of (dE/E per step) / 2.
+    // Centre the radial kick on the energy gain to preserve symmetry.
     for (int side = 0; side < 2 && status == RF_MODEL_OK; ++side) {
         const xt_float_or_tpsa r2 = q[0] * q[0] + q[1] * q[1];
         status = track_rf_phase_averaged_midpoint(q, gradient * h * r2 / 8., gradient * h / 4.,
                                                   phase, 1, source->carrier, freeze_energy,
                                                   freeze_zeta);
-        // The energy kick, then, at its mean energy, the carrier precession in
-        // the forward wave's radial fields and the kick's longitudinal-field
-        // rotation from the kinetic momenta. The static spin rotation does
-        // not commute with the RF rotation; invert their order on a negative step.
+        // The RF and static spin rotations do not commute: reverse their order
+        // on a negative step.
         if (side == 0 && status == RF_MODEL_OK) {
             if (inverse)
                 track_rf_magnet_multipole_kick(q[0] / source->k, q[1] / source->k, &q[3], &q[4],
@@ -320,8 +303,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
             const double E0 = xt_float_or_tpsa_const_part(q[5]);
             const xt_float_or_tpsa carrier_phase = q[2] - phase;
             if (!freeze_energy) {
-                // Both waves integrated exactly over the step along the
-                // reference trajectory T(Z) = T_mid + (Z - z_mid) / beta0.
+                // Integrate both waves along T(Z) = T_mid + (Z - z_mid)/beta0.
                 const xt_float_or_tpsa slip = q[2] - z_mid / source->reference_beta;
                 xt_float_or_tpsa co_gain[2], counter_gain[2];
                 track_rf_phase_averaged_wave_gain(h, z_mid,
@@ -363,8 +345,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
     return status;
 }
 
-// The ends of cell j of `cells` equal cells across [z_left, z_right], from the
-// index, so that the inverse crosses the same cells.
+// Locate cells by index so the inverse crosses the same intervals.
 GPUFUN
 void track_rf_cell_ends(int64_t j, int64_t cells, xt_float_or_tpsa_arg z_left,
                         xt_float_or_tpsa_arg z_right, xt_float_or_tpsa* start,
@@ -374,10 +355,7 @@ void track_rf_cell_ends(int64_t j, int64_t cells, xt_float_or_tpsa_arg z_left,
     *end = z_left + (j + 1.) * h;
 }
 
-// The phase-averaged body over [z_start, z_end] (backwards when reversed), in
-// `cells` cells, each a composition of symmetric steps for yoshida-4, -6 and
-// -8. A face stands at a hard end and an open plane elsewhere, so that slices
-// compose and read the kinetic coordinates between them.
+// Compose symmetric cells; open internal planes exchange kinetic coordinates.
 GPUFUN
 int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                                  xt_float_or_tpsa_arg z_end, int64_t cells, int64_t integrator,
@@ -385,8 +363,6 @@ int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_s
                                  int last_face, xt_float_or_tpsa_arg reference_momentum,
                                  xt_float_or_tpsa_arg Q,
                                  const RFSource* source, const RFEffects* effects) {
-    // Static fields as in the frozen model: the exact solenoid helix or else
-    // the split normal quadrupole body, the other multipoles thin.
     RFAveragedMagnet field;
     field.solenoid = Q * source->magnetic_scale * source->ks;
     field.gradient = 0.;
@@ -426,7 +402,6 @@ int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_s
             position += sub;
         }
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-        // The fields radiate once per cell, going forward.
         if (status == RF_MODEL_OK && !reverse)
             status = track_rf_radiate_state(effects, q, q, start_xy, source->k, field.solenoid,
                                             source, mean);

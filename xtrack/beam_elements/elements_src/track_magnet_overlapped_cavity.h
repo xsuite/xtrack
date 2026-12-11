@@ -10,10 +10,8 @@
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/track_rf.h"
 
-// The longitudinal-kick model: a straight magnet's body, an exact drift or the
-// solenoid's map and its multipole kicks, with the RF energy kick added at each
-// kick; its spin and radiation step is the magnet body's (track_magnet.h) for a
-// straight magnet.
+// Longitudinal RF kick at each static magnet kick, with the magnet
+// body and face conventions. Only the static fields turn spin and radiate.
 GPUFUN
 void track_magnet_overlapped_cavity_body_single_particle(
     LocalParticle* part,
@@ -47,8 +45,7 @@ void track_magnet_overlapped_cavity_body_single_particle(
     #define MOC_DRIFT(part, dlength) \
         track_magnet_drift_single_particle(part, (dlength), 0., 0., ks, 0., 0., 0., drift_model)
 
-    // The two kicks change disjoint coordinates; a zero voltage gives no kick, not a
-    // recomputation of the energy's dependents at the same energy.
+    // Zero voltage bypasses the RF kick, avoiding round-off in energy updates.
     #define MOC_KICK(part, weight) \
         do { \
             track_magnet_kick_single_particle( \
@@ -107,9 +104,7 @@ void track_magnet_overlapped_cavity_body_single_particle(
     #undef MOC_STEP
 }
 
-// A face of the static fields, a Quadrupole's "full" face with a solenoid's
-// vector potential: `is_exit` the element's exit face, inverted when
-// backtracking.
+// Full quadrupole face and solenoid vector potential, with inverse on backtrack.
 GPUFUN
 void track_magnet_overlapped_cavity_face(
     LocalParticle* part0,
@@ -129,7 +124,6 @@ void track_magnet_overlapped_cavity_face(
                                 backtrack ? -1. : 1.);
 }
 
-// The weights, backtracking, tapering and faces as in track_magnet_particles.
 GPUFUN
 void track_magnet_overlapped_cavity_particles(
     const double weight,
@@ -167,7 +161,7 @@ void track_magnet_overlapped_cavity_particles(
     const int64_t radial_order,
     const double slice_offset
 ) {
-    // An RF model tracks the body; the faces are the magnet's for every model.
+    // The static-field faces are the magnet's for every body model.
     const int rf_model = model >= RF_MODEL_PHASE_RESOLVED;
 
     const int backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
@@ -193,7 +187,7 @@ void track_magnet_overlapped_cavity_particles(
         }
     #endif
 
-    // A thin slice drops an RF model or a solenoid, either set after slicing.
+    // Reject RF fields and solenoids enabled after thin slicing.
     if (model == RF_MODEL_THIN_SLICE || (body_active && model == -1 && ks != 0.)) {
         START_PER_PARTICLE_BLOCK(part0, part);
             LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);

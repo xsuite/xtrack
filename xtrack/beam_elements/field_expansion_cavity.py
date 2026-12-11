@@ -85,7 +85,6 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         name for name in Cavity._available_integrators
         if name not in ('teapot', 'yoshida-4'))
 
-    # The RF code's radiation: its random numbers and record.
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
     _radiation_diffusion_excluded = True
