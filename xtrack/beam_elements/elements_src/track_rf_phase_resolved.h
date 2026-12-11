@@ -40,6 +40,16 @@ int track_rf_composition(int first_level, int last_level,
 #define RF_PHASE_RESOLVED_GAUSS_ITERATIONS 80
 #define RF_PHASE_RESOLVED_GAUSS_TOLERANCE 2e-13
 
+// Per-call, per-thread cache of the fixed spatial nodes of a harmonic field.
+// The source owner invalidates it on recalibration; the mesh is keyed here.
+typedef struct {
+    RFFieldPolynomials* values;
+    size_t capacity, ready_steps;   // polynomials allocated, substeps filled
+    int64_t cells;
+    int stages, substeps, enabled;
+    double z, h;
+} RFGaussCache;
+
 // Hamilton's equations for H = -Q A_z - sqrt((E - Q phi)^2 - 1 - |P - Q A_perp|^2),
 // with z the independent variable.
 GPUFUN
@@ -360,7 +370,8 @@ int track_rf_phase_resolved_body(
     int64_t integrator,
     xt_float_or_tpsa_arg Q,
     const RFSource* source,
-    const RFEffects* effects
+    const RFEffects* effects,
+    RFGaussCache* cache
 ) {
     // Direct Gauss 6 uses the three-stage rule. The other choices use
     // the two-stage rule, with triple-jump compositions for Yoshida 6 and 8.
@@ -373,10 +384,39 @@ int track_rf_phase_resolved_body(
     if (integrator == RF_INTEGRATOR_YOSHIDA6) count = track_rf_composition(2, 2, substeps);
     if (integrator == RF_INTEGRATOR_YOSHIDA8) count = track_rf_composition(2, 3, substeps);
 
-    RFFieldPolynomials nodes[GAUSS_LEGENDRE_MAX_STAGES + 1];
-    track_rf_field_polynomials(*z, source, &nodes[rule->stages]);
+    const int stride = rule->stages + 1;
+    RFFieldPolynomials* cached = NULL;
+#if !defined(XTRACK_TPSA_TRACK) && (defined(XO_CONTEXT_CPU_SERIAL) || defined(XO_CONTEXT_CPU_OPENMP))
+    if (cache && cache->enabled && !source->table && source->forward != 0. && cells > 0
+            && (uint64_t)cells <= SIZE_MAX / sizeof(RFFieldPolynomials) / (stride * count)) {
+        const size_t required = (size_t)cells * stride * count;
+        if (required > cache->capacity) {
+            RFFieldPolynomials* grown = (RFFieldPolynomials*)realloc(
+                cache->values, required * sizeof(RFFieldPolynomials));
+            if (grown) {
+                cache->values = grown;
+                cache->capacity = required;
+            }
+        }
+        if (required <= cache->capacity) {
+            if (cache->cells != cells || cache->stages != rule->stages || cache->substeps != count
+                    || cache->z != *z || cache->h != h) {
+                cache->ready_steps = 0;
+                cache->cells = cells;
+                cache->stages = rule->stages;
+                cache->substeps = count;
+                cache->z = *z;
+                cache->h = h;
+            }
+            cached = cache->values;
+        }
+    }
+#endif
+    RFFieldPolynomials local_nodes[GAUSS_LEGENDRE_MAX_STAGES + 1];
+    const RFFieldPolynomials* nodes = local_nodes;
+    track_rf_field_polynomials(*z, source, &local_nodes[rule->stages]);
     xt_float_or_tpsa endpoint_flow[6];
-    int status = track_rf_phase_resolved_flow(q, &nodes[rule->stages], Q, source, endpoint_flow);
+    int status = track_rf_phase_resolved_flow(q, &local_nodes[rule->stages], Q, source, endpoint_flow);
     for (int64_t cell = 0; status == RF_MODEL_OK && cell < cells; ++cell) {
         double* mean = NULL;
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
@@ -386,9 +426,15 @@ int track_rf_phase_resolved_body(
 #endif
         for (int sub = 0; status == RF_MODEL_OK && sub < count; ++sub) {
             const xt_float_or_tpsa step = h * substeps[sub];
-            for (int i = 0; i < rule->stages; ++i)
-                track_rf_field_polynomials(*z + rule->c[i] * step, source, &nodes[i]);
-            track_rf_field_polynomials(*z + step, source, &nodes[rule->stages]);
+            const size_t index = (size_t)cell * count + sub;
+            RFFieldPolynomials* prepared = cached ? cached + stride * index : local_nodes;
+            if (!cached || index >= cache->ready_steps) {
+                for (int i = 0; i < rule->stages; ++i)
+                    track_rf_field_polynomials(*z + rule->c[i] * step, source, &prepared[i]);
+                track_rf_field_polynomials(*z + step, source, &prepared[rule->stages]);
+                if (cached) cache->ready_steps = index + 1;
+            }
+            nodes = prepared;
             xt_float_or_tpsa next[6];
             status = track_rf_phase_resolved_cell(q, *z, step, Q, source, effects, nodes,
                                                   rule, endpoint_flow, next, mean);

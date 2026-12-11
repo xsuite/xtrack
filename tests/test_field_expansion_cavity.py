@@ -140,15 +140,16 @@ def test_fields_follow_the_lorentz_force(test_context, field, reversed, integrat
         < turn * change('spin_x')
 
 
-
 @pytest.mark.parametrize('points', [0, 600], ids=['summed', 'table'])
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
 @for_all_test_contexts
 @allow_kernel_compilation
-def test_field_expansion_bunch_with_different_reference_frequencies(test_context, points):
+def test_field_expansion_bunch_with_different_reference_frequencies(test_context, points, integrator):
     # A harmonic-locked field is calibrated separately at each reference speed.
     # Particles sharing the same speed can still carry different charge/mass ratios.
     rf = xt.FieldExpansionCavity(**HARMONICS, length=.7, voltage=4e6, harmonic=300,
-                                 phase=.4, calibration_beta=.6, field_table_points=points)
+                                 phase=.4, calibration_beta=.6, field_table_points=points,
+                                 integrator=integrator)
     line = xt.Line(elements=[rf, xt.Drift(length=99.3)])
     line.particle_ref = xt.Particles('proton', p0c=1e9)
     line.build_tracker(_context=test_context)
@@ -170,6 +171,57 @@ def test_field_expansion_bunch_with_different_reference_frequencies(test_context
         reference.append([getattr(particle, name)[0] for name in COORDS + SPIN])
     np.testing.assert_array_equal(
         np.array([getattr(bunch, name) for name in COORDS + SPIN]).T, reference)
+
+
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+@for_all_test_contexts
+@allow_kernel_compilation
+def test_field_expansion_bunch_with_different_reference_meshes(test_context, integrator):
+    """The seen phase advance selects a reference-dependent mesh even at fixed frequency."""
+    rf = xt.FieldExpansionCavity(length=.4, frequency=1e9, voltage=1e4, phase=.4,
+                                 wave_numbers=[0., 5., -3.], amplitudes=[1., .2j, .1],
+                                 calibration_beta=.7, integrator=integrator,
+                                 field_table_points=0)
+    # The slower protons need more cells to resolve the RF oscillations in
+    # their flight time, but the calibrated spatial field is the same.
+    p0c = np.array([.03, .03, 1., .08, 1., 1., .03, .08]) * 1e9
+    settings = dict(x=1e-3, px=1e-4, y=-2e-3, py=-3e-4, zeta=1e-3, delta=2e-3,
+                    spin_x=.6, spin_z=.8, _context=test_context)
+    bunch = xt.Particles('proton', p0c=p0c, **settings)
+    rf.move(_context=test_context)
+    rf.track(bunch)
+    bunch.move(_context=xo.ContextCpu())
+    assert np.all(bunch.state == 1)
+    reference = []
+    for momentum in p0c:
+        particle = xt.Particles('proton', p0c=momentum, **settings)
+        rf.track(particle)
+        particle.move(_context=xo.ContextCpu())
+        assert particle.state[0] == 1
+        reference.append([getattr(particle, name)[0] for name in COORDS + SPIN])
+    np.testing.assert_array_equal(
+        np.array([getattr(bunch, name) for name in COORDS + SPIN]).T, reference)
+
+
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+@allow_kernel_compilation
+def test_field_expansion_lost_particle_does_not_change_other_particles(integrator):
+    """A particle stopped by the RF field cannot affect another particle's map."""
+    rf = xt.FieldExpansionCavity(length=.5, voltage=5e6, frequency=1e5,
+                                 phase=-np.pi / 2, wave_numbers=[0.], amplitudes=[1.],
+                                 num_kicks=64, integrator=integrator,
+                                 field_table_points=0)
+    start = dict(kinetic_energy0=1e6, x=1e-3)
+    bunch = xt.Particles('proton', delta=[0., 10.], **start)
+    survivor = xt.Particles('proton', delta=10., **start)
+    rf.track(bunch)
+    rf.track(survivor)
+    assert np.count_nonzero(bunch.state == 1) == 1 and survivor.state[0] == 1
+    alive = bunch.state == 1
+    assert bunch.particle_id[alive][0] == 1
+    for name in COORDS:
+        np.testing.assert_array_equal(getattr(bunch, name)[alive], getattr(survivor, name))
+
 
 def test_samples_of_a_fourier_series_give_its_field():
     """The same field from two sets of harmonics, summed: equal to round-off."""

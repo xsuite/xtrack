@@ -62,6 +62,7 @@ typedef struct {
     double frequency, mass0, q0;
     RFSource source;
     RFEdgeMoments face[2];
+    RFGaussCache gauss;
 } RFSourceCache;
 
 // Cells of an RF model without `num_kicks`, per half wavelength of the RF
@@ -221,6 +222,7 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
             source_cache->mass0 = mass0;
             source_cache->q0 = q0;
             source_cache->face[0].valid = source_cache->face[1].valid = 0;
+            source_cache->gauss.ready_steps = 0;
             source_cache->valid = 1;
         }
     }
@@ -467,8 +469,8 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
             track_rf_edge_open(q, &source, Q, z, 1);
         if (status == RF_MODEL_OK)
             status = track_rf_phase_resolved_body(q, &z, (z_end - z_start) / cells, cells,
-                                                  el->integrator, Q, &source,
-                                                  turn);
+                                                  el->integrator, Q, &source, turn,
+                                                  source_cache ? &source_cache->gauss : NULL);
         // The last plane at the interval's end, not at the summed steps, which
         // can stop a few ulps short.
         if (status == RF_MODEL_OK) {
@@ -783,13 +785,20 @@ void track_rf_settings_particles(LocalParticle* part0, const RFSettings* rf) {
     track_rf_magnus_cache_init(&cache);
     RFSourceCache* source_cache = NULL;
 #if !defined(XTRACK_TPSA_TRACK) && (defined(XO_CONTEXT_CPU_SERIAL) || defined(XO_CONTEXT_CPU_OPENMP))
-    RFSourceCache prepared;
-    prepared.valid = 0;
+    RFSourceCache prepared = {0};
+#if defined(XO_CONTEXT_CPU_SERIAL)
+    prepared.gauss.enabled = LocalParticle_get__num_active_particles(part0) > 1;
+#else
+    prepared.gauss.enabled = part0->endpart - part0->ipart > 1;
+#endif
     if (rf->num_harmonics > 0) source_cache = &prepared;
 #endif
     START_PER_PARTICLE_BLOCK(part0, part);
         track_rf_model_single_particle(rf, part, &cache, &replay, source_cache);
     END_PER_PARTICLE_BLOCK;
+#if !defined(XTRACK_TPSA_TRACK) && (defined(XO_CONTEXT_CPU_SERIAL) || defined(XO_CONTEXT_CPU_OPENMP))
+    if (source_cache) free(source_cache->gauss.values);
+#endif
 #if defined(XO_CONTEXT_CPU_SERIAL) && !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     free(replay.kicks);
 #endif

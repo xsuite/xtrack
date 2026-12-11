@@ -66,9 +66,9 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         sum_m |c_m| |k_m|**j, not relative to the possibly cancelling sum.
         Increase the point count for higher accuracy. None (default) takes
         at least 20 intervals per shortest harmonic wavelength and at least 64
-        points; 0 sums the harmonics at every evaluation instead. The
-        table follows `amplitudes`, `length` and `wave_numbers` at its number
-        of points, fixed at construction. If that grid has fewer than 20
+        points; 0 evaluates the harmonic sum directly. On CPU, spatial nodes
+        of a fixed mesh can be reused within a tracking call. The table follows
+        `amplitudes`, `length` and `wave_numbers` at its fixed number of points. If that grid has fewer than 20
         intervals per shortest harmonic wavelength, the table is not rebuilt
         and tracking sums the harmonics directly. After an edit of `wave_numbers`,
         `amplitudes_re` or `amplitudes_im` in place, the harmonics are summed
@@ -76,10 +76,9 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
 
     Mean radiation uses the coherent Lienard power of the summed harmonics.
     Quantum radiation uses Cavity's local synchrotron spectrum of the total
-    transverse force, with deterministic longitudinal loss. The hard faces sum each
-    harmonic's face, so their cost grows with
-    the number of harmonics. Each thick slice tracks its interval of the field, as
-    for Cavity; thin slicing raises an error.
+    transverse force, with deterministic longitudinal loss. Hard faces use
+    exact harmonic moments, independently of the body table. Each thick slice
+    tracks its interval of the field, as for Cavity; thin slicing raises an error.
     '''
 
     _available_integrators = tuple(
