@@ -82,6 +82,10 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
     for Cavity; thin slicing raises an error.
     '''
 
+    _available_integrators = tuple(
+        name for name in Cavity._available_integrators
+        if name not in ('teapot', 'yoshida-4'))
+
     # The RF code's radiation: its random numbers and record.
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
@@ -280,6 +284,8 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
     def integrator(self, value):
         if value == 'teapot':
             raise ValueError('_phase-resolved has symmetric cells: "teapot" does not apply')
+        if value == 'yoshida-4':
+            raise ValueError('Use "_gauss-4" for "_phase-resolved"')
         _HasIntegrator.integrator.fset(self, value)
 
     @property

@@ -189,9 +189,11 @@ def test_a_reversed_line_follows_the_lorentz_force_through_the_static_fields():
     xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=5e-8 * rf.voltage)
 
 
-@pytest.mark.parametrize('element', ['_phase-resolved', '_phase-averaged',
-                                     '_phase-resolved-paraxial', 'FieldExpansionCavity'])
-def test_reversed_thick_slices_track_as_the_whole(element):
+@pytest.mark.parametrize('element, integrator', [
+    *[(element, 'adaptive') for element in ('_phase-resolved', '_phase-averaged',
+                                            '_phase-resolved-paraxial', 'FieldExpansionCavity')],
+    ('_phase-resolved', '_gauss-6'), ('FieldExpansionCavity', '_gauss-6')])
+def test_reversed_thick_slices_track_as_the_whole(element, integrator):
     """Each slice's interval is taken from the reversed entry: on the same cells the
     slices move the particles as the whole reversed cavity."""
     out = []
@@ -201,6 +203,7 @@ def test_reversed_thick_slices_track_as_the_whole(element):
               if element == 'FieldExpansionCavity'
               else xt.Cavity(model=element, counter_wave_amplitude=.4, counter_wave_phase=.7,
                              num_kicks=180, _rf_reversed=1, **RF))
+        rf.integrator = integrator
         line = xt.Line(elements={'rf': rf})
         if slices:
             line.slice_thick_elements([xt.Strategy(xt.Uniform(slices, mode='thick'))])

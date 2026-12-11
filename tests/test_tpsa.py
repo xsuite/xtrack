@@ -321,6 +321,16 @@ TPSA_RF_CASES += [
                       calibration_beta=.6, _rf_reversed=1),
                  id='FieldExpansionCavity-reversed')]
 
+# The three-stage collocation uses the same models, with more stages in the map.
+TPSA_RF_CASES += [
+    pytest.param(*case.values[:2], dict(**case.values[2], integrator='_gauss-6'),
+                 id=case.id + '-gauss6')
+    for case in TPSA_RF_CASES
+    if case.id in ('Cavity-_phase-resolved-standing-hard',
+                   'Cavity-_phase-resolved-reversed',
+                   'MagnetOverlappedCavity-_phase-resolved-ks0.5',
+                   'FieldExpansionCavity-table', 'FieldExpansionCavity-summed')]
+
 
 @pytest.mark.parametrize('slices', [0, 3], ids=['whole', 'thick slices'])
 @pytest.mark.parametrize('element_class, gamma, settings', TPSA_RF_CASES)
@@ -364,10 +374,11 @@ def test_tpsa_rf_matches_scalar_tracking(element_class, gamma, settings, slices)
 
 
 @pytest.mark.parametrize('order', [1, 3])
-def test_tpsa_rf_on_axis_convergence(order):
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+def test_tpsa_rf_on_axis_convergence(order, integrator):
     rf = xt.MagnetOverlappedCavity(
         model='_phase-resolved', length=1., frequency=1.3e9, voltage=0.,
-        knl=[0., 1.], num_kicks=1)
+        knl=[0., 1.], num_kicks=1, integrator=integrator)
     ref = dict(mass0=MASS0, p0c=1e9)
     m = xtpsa.ParticlesTpsa(order=order, **ref)
     rf.track(m)

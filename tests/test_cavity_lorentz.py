@@ -228,19 +228,21 @@ def test_cavity_rf_model_other_species(model, mass_ratio, charge_ratio):
     xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=energy * 10e6 * length)
 
 
-@pytest.mark.parametrize('model, amplitude, reversed', [
-    *((model, amplitude, reversed) for model in MODELS for amplitude in (0., 1.)
+@pytest.mark.parametrize('model, integrator, amplitude, reversed', [
+    *((model, 'adaptive', amplitude, reversed) for model in MODELS for amplitude in (0., 1.)
       for reversed in (0, 1)),
-    ('_phase-resolved-frozen', 0., 0)])
+    ('_phase-resolved-frozen', 'adaptive', 0., 0),
+    *(('_phase-resolved', '_gauss-6', amplitude, reversed)
+      for amplitude in (0., 1.) for reversed in (0, 1))])
 @allow_kernel_compilation
-def test_cavity_rf_model_spin(model, amplitude, reversed):
+def test_cavity_rf_model_spin(model, integrator, amplitude, reversed):
     """Electrons at gamma 200 with their own anomaly, the spin against the
     reference's Thomas-BMT spin as a fraction of its turn; reversed, through the
     field read from the exit."""
     length = 15 * HALF_WAVE
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(200.**2 - 1)
     spin = dict(spin_x=[.6, 0., .8], spin_y=[0., .6, 0.], spin_z=[.8, .8, .6])
-    cavity = xt.Cavity(model=model, length=length, voltage=20e6 * length, frequency=FREQUENCY,
+    cavity = xt.Cavity(model=model, integrator=integrator, length=length, voltage=20e6 * length, frequency=FREQUENCY,
                        phase=1.2, counter_wave_amplitude=amplitude, _rf_reversed=reversed,
                        num_kicks=960 if model == '_phase-resolved' else 0)
     line = xt.Line(elements={'rf': cavity})
@@ -262,6 +264,38 @@ def test_cavity_rf_model_spin(model, amplitude, reversed):
     xo.assert_allclose(particles.spin_x, truth.spin_x, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_y, truth.spin_y, rtol=0, atol=tolerance)
     xo.assert_allclose(particles.spin_z, truth.spin_z, rtol=0, atol=tolerance)
+
+
+@pytest.mark.parametrize('integrator, order', [('_gauss-4', 4), ('_gauss-6', 6)])
+@allow_kernel_compilation
+def test_gauss_orbit_and_spin_convergence(integrator, order):
+    """The conservative orbit and Thomas-BMT spin converge at the selected order."""
+    gamma = 10.
+    beta = np.sqrt(1 - 1 / gamma**2)
+    p0c = xt.ELECTRON_MASS_EV * np.sqrt(gamma**2 - 1)
+    spin = dict(spin_x=[.6, 0., .8], spin_y=[0., .6, 0.], spin_z=[.8, .8, .6])
+    cavity = xt.Cavity(model='_phase-resolved', integrator=integrator,
+                       length=5 * beta * HALF_WAVE, voltage=1e6, frequency=FREQUENCY,
+                       phase=1.2, n_cells=5, counter_wave_amplitude=.5,
+                       _rf_edge_entry_active=0, _rf_edge_exit_active=0)
+    truth = reference(cavity, 'electron', p0c, spin=True, **spin)
+    errors = []
+    for cells in (16, 32, 64):
+        cavity.num_kicks = cells
+        p = xt.Particles('electron', p0c=p0c, **LAUNCHES, **spin)
+        cavity.track(p)
+        assert np.all(p.state == 1)
+        kick_error = max(np.max(abs(getattr(p, name) - getattr(truth, name)))
+                         for name in ('px', 'py'))
+        spin_error = max(np.max(abs(getattr(p, name) - getattr(truth, name)))
+                         for name in spin)
+        errors.append([kick_error, spin_error])
+        xo.assert_allclose(p.spin_x**2 + p.spin_y**2 + p.spin_z**2, 1.,
+                           rtol=0, atol=1e-13)
+    # Halving the step reduces an order-p error by 2**p, up to
+    # higher-order terms and the reference's finite precision.
+    errors = np.array(errors)
+    assert np.all(errors[:-1] / errors[1:] > 2.**(order - 1))
 
 
 @pytest.mark.parametrize('model', MODELS)

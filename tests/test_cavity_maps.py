@@ -323,11 +323,12 @@ def test_cavity_phase_resolved_fixed_mesh_backtracking():
         xo.assert_allclose(p.zeta, start.zeta, rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in MODELS], ('_phase-resolved', '_gauss-6')])
 @pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
 @pytest.mark.parametrize('counter_wave_amplitude', [0., 1.], ids=['travelling', 'standing'])
-def test_cavity_rf_model_backtracking(counter_wave_amplitude, faces, model):
-    cavity = xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
+def test_cavity_rf_model_backtracking(counter_wave_amplitude, faces, model, integrator):
+    cavity = xt.Cavity(model=model, integrator=integrator, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
                        phase=1.2, n_cells=5, counter_wave_amplitude=counter_wave_amplitude,
                        _rf_edge_entry_active=faces, _rf_edge_exit_active=faces)
     line = xt.Line(elements={'rf': cavity})
@@ -345,12 +346,13 @@ def test_cavity_rf_model_backtracking(counter_wave_amplitude, faces, model):
         xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-14)
 
 
-@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in MODELS], ('_phase-resolved', '_gauss-6')])
 @pytest.mark.parametrize('counter_wave_amplitude', [0., 1.], ids=['travelling', 'standing'])
-def test_cavity_rf_model_symplectic(counter_wave_amplitude, model):
+def test_cavity_rf_model_symplectic(counter_wave_amplitude, model, integrator):
     """Electrons at gamma 20 off axis: the Jacobian M of the map in the canonical
     coordinates, by central differences, keeps the symplectic form, M^T S M = S."""
-    cavity = xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
+    cavity = xt.Cavity(model=model, integrator=integrator, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
                        phase=1.2, n_cells=5, counter_wave_amplitude=counter_wave_amplitude)
     line = xt.Line(elements={'rf': cavity})
     line.particle_ref = xt.Particles('electron', gamma0=20.)

@@ -530,10 +530,11 @@ def rf_loss(element, radiation, x, n=1):
     return line.record_last_track.cumulative_radiated_energy[:, -1].copy()
 
 
-@pytest.mark.parametrize('model', ['_phase-resolved', '_phase-averaged',
-                                   '_phase-resolved-paraxial'])
+@pytest.mark.parametrize('model, integrator', [
+    ('_phase-resolved', 'adaptive'), ('_phase-resolved', '_gauss-6'),
+    ('_phase-averaged', 'adaptive'), ('_phase-resolved-paraxial', 'adaptive')])
 @allow_kernel_compilation
-def test_rf_field_radiates_the_lienard_power_of_the_orbit(model):
+def test_rf_field_radiates_the_lienard_power_of_the_orbit(model, integrator):
     """Against (2/3) r_e gamma^2 [(E + v x B)^2 - (beta.E)^2] / (m c^2) along the
     Lorentz orbit through the exact field, whose hard faces do not radiate."""
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(GAMMA**2 - 1)
@@ -546,7 +547,7 @@ def test_rf_field_radiates_the_lienard_power_of_the_orbit(model):
     reference = LorentzIntegrator(CELLS, rf=waves, order=None, faces=True, radiation=True,
                                   rtol=1e-12, backend='c')
     reference.track(truth)
-    cavity = xt.Cavity(model=model, counter_wave_amplitude=1., **STANDING)
+    cavity = xt.Cavity(model=model, integrator=integrator, counter_wave_amplitude=1., **STANDING)
     np.testing.assert_allclose(rf_loss(cavity, 'mean', 1e-3)[0],
                                reference.radiated_energy[0], rtol=1e-3)
 
@@ -703,9 +704,10 @@ def test_two_harmonics_radiate_as_the_equivalent_cavity():
 
 
 @pytest.mark.parametrize('radiation', ['mean', 'quantum', 'quantum-kick'])
-def test_coherent_radiation_is_invariant_under_harmonic_splitting(radiation):
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+def test_coherent_radiation_is_invariant_under_harmonic_splitting(radiation, integrator):
     settings = dict(length=.2, voltage=10e6, frequency=FREQUENCY, phase=0.,
-                    num_kicks=100, field_table_points=0)
+                    num_kicks=100, field_table_points=0, integrator=integrator)
     single = xt.FieldExpansionCavity(wave_numbers=[-K], amplitudes=[1.], **settings)
     split = xt.FieldExpansionCavity(wave_numbers=[-K, -K], amplitudes=[.5, .5], **settings)
     n = 1 if radiation == 'mean' else 2048
@@ -713,8 +715,9 @@ def test_coherent_radiation_is_invariant_under_harmonic_splitting(radiation):
                                rf_loss(single, radiation, 1e-3, n), rtol=1e-6, atol=0.)
 
 
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
 @allow_kernel_compilation
-def test_coherent_mean_radiation_includes_static_cross_term():
+def test_coherent_mean_radiation_includes_static_cross_term(integrator):
     length, voltage, x, k1 = .9 / K, 1e6, .01, .08
     p0c = xt.ELECTRON_MASS_EV * np.sqrt(GAMMA**2 - 1)
     truth = xt.Particles(p0c=p0c, mass0=xt.ELECTRON_MASS_EV, x=x, y=-x / 2)
@@ -728,6 +731,7 @@ def test_coherent_mean_radiation_includes_static_cross_term():
                                   radiation=True, rtol=1e-12, backend='c')
     reference.track(truth)
     cavity = xt.MagnetOverlappedCavity(model='_phase-resolved', length=length,
+        integrator=integrator,
         voltage=voltage, frequency=FREQUENCY, phase=0., counter_wave_amplitude=1.,
         knl=[0., k1 * length], num_kicks=100, edge_entry_active=0, edge_exit_active=0,
         _rf_edge_entry_active=0, _rf_edge_exit_active=0)
@@ -801,7 +805,8 @@ def test_rf_photons_follow_the_local_curvature(radiation):
 
 
 @pytest.mark.parametrize('radiation', ['quantum', 'quantum-kick'])
-def test_combined_fields_radiate_the_local_curvature(radiation):
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+def test_combined_fields_radiate_the_local_curvature(radiation, integrator):
     from scipy.integrate import solve_ivp
 
     # A strong quadrupole overlapping a standing wave: within the local
@@ -843,6 +848,7 @@ def test_combined_fields_radiate_the_local_curvature(radiation):
     assert solution.success
     u_perp, u_parallel, variance = solution.y[-3:, -1]
     cavity = xt.MagnetOverlappedCavity(model='_phase-resolved', length=CELLS,
+        integrator=integrator,
         voltage=voltage, frequency=FREQUENCY, phase=np.pi/2, counter_wave_amplitude=1.,
         knl=[0., k1*CELLS], num_kicks=64, edge_entry_active=False, edge_exit_active=False,
         _rf_edge_entry_active=False, _rf_edge_exit_active=False)
@@ -868,10 +874,34 @@ def test_combined_fields_radiate_the_local_curvature(radiation):
     assert abs(loss.var() - variance) < 5 * error
 
 
+@pytest.mark.parametrize('radiation', [1, 2, 3], ids=['mean', 'quantum', 'quantum-kick'])
+def test_gauss6_spin_and_radiation(radiation):
+    """Without spin-dependent forces, tracking the spin does not change the orbit or radiation."""
+    rf = xt.MagnetOverlappedCavity(model='_phase-resolved', integrator='_gauss-6',
+                                  voltage=1e6, **QUADRUPOLE)
+    rf.radiation_flag = radiation
+    start = xt.Particles('electron', p0c=P0C, x=np.full(64, X), y=Y)
+    start._init_random_number_generator(seeds=np.arange(64) + 7)
+    orbit = start.copy()
+    spin = start.copy()
+    spin.spin_x[:], spin.spin_z[:] = .6, .8
+    rf.track(orbit)
+    rf.track(spin)
+    assert np.all(orbit.state == 1) and np.all(spin.state == 1)
+    assert orbit.cumulative_radiated_energy.sum() > 0.
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 'cumulative_radiated_energy',
+                 '_rng_s1', '_rng_s2', '_rng_s3', '_rng_s4'):
+        np.testing.assert_array_equal(getattr(spin, name), getattr(orbit, name))
+    xo.assert_allclose(spin.spin_x**2 + spin.spin_y**2 + spin.spin_z**2, 1.,
+                       rtol=0, atol=1e-13)
+
+
+
 @pytest.mark.parametrize('radiation', ['mean', 'quantum', 'quantum-kick'])
-@pytest.mark.parametrize('model', MODELS[1:])
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in MODELS[1:]], ('_phase-resolved', '_gauss-6')])
 @for_all_test_contexts
-def test_rf_radiated_energy_accumulation(test_context, model, radiation):
+def test_rf_radiated_energy_accumulation(test_context, model, integrator, radiation):
     """At high gamma the longitudinal loss is negligible, so the photon sum
     in quantum mode also measures the energy loss."""
     n = 2000
@@ -881,7 +911,8 @@ def test_rf_radiated_energy_accumulation(test_context, model, radiation):
         counter = 0. if model == '_phase-resolved-frozen' else 1.
         voltage = 1e6
         line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(
-            model=model, voltage=voltage, **{**QUADRUPOLE, 'counter_wave_amplitude': counter})})
+            model=model, integrator=integrator, voltage=voltage,
+            **{**QUADRUPOLE, 'counter_wave_amplitude': counter})})
         line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
         line.build_tracker(_context=test_context)
         line.configure_radiation(model=setting)
@@ -927,13 +958,15 @@ def test_scale_as_first_particle_scales_every_particle_as_the_first(model):
         np.testing.assert_allclose(deltas[model][0], deltas['longitudinal-kick'][0], rtol=1e-3)
 
 
-@pytest.mark.parametrize('model', ['longitudinal-kick', '_phase-resolved'])
-def test_radiation_analysis_counts_the_rf_models_radiation(model):
+@pytest.mark.parametrize('model, integrator', [
+    ('longitudinal-kick', 'adaptive'), ('_phase-resolved', 'adaptive'),
+    ('_phase-resolved', '_gauss-6')])
+def test_radiation_analysis_counts_the_rf_models_radiation(model, integrator):
     """U0 from cumulative radiated energy is the energy the closed orbit loses in every element
     but the ring's cavities, the static field's radiation in the RF models included."""
     line = xt.load(TEST_DATA / 'clic_dr/line_for_taper.json')
     line.append('moc', xt.MagnetOverlappedCavity(length=.5, knl=[3e-3], ksl=[0.], model=model,
-                                                 frequency=1e8))
+                                                 frequency=1e8, integrator=integrator))
     line.append('back', xt.Multipole(knl=[-3e-3]))
     line.build_tracker()
     line.configure_radiation(model='mean')

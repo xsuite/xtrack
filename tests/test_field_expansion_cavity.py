@@ -100,13 +100,15 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
 
 @pytest.mark.parametrize('reversed', [0, 1], ids=['forward', 'reversed'])
 @pytest.mark.parametrize('field', FIELDS)
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
 @for_all_test_contexts
 @allow_kernel_compilation
-def test_fields_follow_the_lorentz_force(test_context, field, reversed):
+def test_fields_follow_the_lorentz_force(test_context, field, reversed, integrator):
     """Through the hard faces, each harmonic's, with the spin; reversed, through the
     field read from the exit, the harmonics' wave numbers negated."""
     make, species, gamma, (position, kick, gain, turn) = FIELDS[field]
     rf = make()
+    rf.integrator = integrator
     rf._rf_reversed = reversed
     p0c = xt.Particles(species).mass0 * np.sqrt(gamma**2 - 1)
     line = xt.Line(elements={'rf': rf})

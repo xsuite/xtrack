@@ -54,8 +54,10 @@ def test_cavity_rf_model_absolute_time_clock(model):
 
 
 @for_all_test_contexts
-def test_cavity_rf_model_absolute_phase_precision(test_context):
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+def test_cavity_rf_model_absolute_phase_precision(test_context, integrator):
     cavity = xt.Cavity(_context=test_context, model='_phase-resolved',
+                       integrator=integrator,
                        length=1., frequency=400780313.0016023, voltage=1e6,
                        absolute_time=True, counter_wave_amplitude=0., num_kicks=16)
     reference = xt.Particles(_context=test_context, p0c=1e9, x=1e-3,

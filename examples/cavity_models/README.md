@@ -68,8 +68,13 @@ estimate for the non-frozen models assumes 95% of the reference momentum at
 entrance and the absolute nominal crest deceleration, with a lower bound of
 25% of the reference momentum. Set `num_kicks` explicitly for large transverse
 slopes, trajectories far from the reference, or close to stopping.
-The phase-resolved Gauss map is symmetric on a converged fixed mesh; a
-nonconverged cell is not silently subdivided to rescue the track. A mesh may
+The phase-resolved model uses two-stage Gauss--Legendre collocation
+(`integrator='_gauss-4'`, also `'adaptive'` and `'uniform'`).
+The three-stage `'_gauss-6'` rule is sixth order; `'yoshida-6'` and
+`'yoshida-8'` compose the fourth-order rule. The sixth-order Gauss rule can
+reach a given accuracy with fewer cells; both direct rules use the same
+automatic mesh estimate. The Gauss maps are symmetric on a converged fixed
+mesh; a nonconverged cell is not silently subdivided to rescue the track. A mesh may
 converge in only one direction, so check both tracking directions when
 backtracking and refine `num_kicks` if necessary.
 An RF-model failure with state -61 (`XT_RF_MODEL_NOT_SUPPORTED`) indicates

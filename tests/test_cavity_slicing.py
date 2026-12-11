@@ -45,18 +45,19 @@ def test_cavity_rf_model_thin_slice_remains_invalid_after_optimization():
     assert all(particles.state == -61)  # XT_RF_MODEL_NOT_SUPPORTED
 
 
-@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in MODELS], ('_phase-resolved', '_gauss-6')])
 @pytest.mark.parametrize('num_slices', [2, 5])
 @pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
 @for_all_test_contexts
-def test_cavity_rf_model_thick_slices(test_context, num_slices, faces, model):
+def test_cavity_rf_model_thick_slices(test_context, num_slices, faces, model, integrator):
     """Each slice tracks its interval of the cavity's field, with the cavity's
     faces at the first and last slices and open planes between them: on the
     same cells the slices move the particles as the whole cavity, forward and
     back."""
     lines = []
     for sliced in (False, True):
-        cavity = xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6,
+        cavity = xt.Cavity(model=model, integrator=integrator, length=5 * HALF_WAVE, voltage=5e6,
                            frequency=FREQUENCY, phase=1.2, n_cells=5,
                            counter_wave_amplitude=.5, num_kicks=600,
                            _rf_edge_entry_active=faces, _rf_edge_exit_active=faces)

@@ -180,19 +180,25 @@ def test_optimize_for_tracking_preserves_the_overlapped_fields(static_fields):
     np.testing.assert_array_equal(end['optimized'], end['sliced'])
 
 
-def test_rf_map_automatic_tapering():
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+def test_rf_map_automatic_tapering(integrator):
     """Automatic tapering at a given delta has the same map as an explicit taper."""
     rf = xt.MagnetOverlappedCavity(length=LENGTH, model='_phase-resolved',
-                                  num_kicks=NUM_KICKS, delta_taper=LAUNCH['delta'],
+                                  integrator=integrator,
+                                  num_kicks=NUM_KICKS,
                                   **STATIC, **RF)
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles(**REFERENCE)
     line.build_tracker()
     line.configure_radiation(model='mean')
+    start = line.build_particles(**LAUNCH)
+    # The taper uses the stored delta, which can differ by round-off from
+    # the value passed to build_particles.
+    rf.delta_taper = start.delta[0]
     ends = []
     for flag in (False, True):
         line.tracker.track_flags.XS_FLAG_SR_TAPER = flag
-        particles = line.build_particles(**LAUNCH)
+        particles = start.copy()
         line.track(particles)
         assert particles.state[0] == 1
         ends.append(np.array([getattr(particles, name)[0] for name in COORDS]))
@@ -258,13 +264,14 @@ RF_LAUNCH = dict(x=[1e-3, -2e-3, 5e-4], px=[1e-4, -2e-4, 0.], y=[-1.5e-3, 1e-3, 
                  py=[5e-5, 1e-4, 0.], zeta=[1e-3, -2e-3, 0.], delta=[1e-3, -1e-3, 0.])
 
 
-@pytest.mark.parametrize('model', RF_MODELS)
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in RF_MODELS], ('_phase-resolved', '_gauss-6')])
 @pytest.mark.parametrize('ks', [0., .5])
 @pytest.mark.parametrize('gradient', [20e6, 0.])
 @pytest.mark.parametrize('species', ['electron', 'proton'])
 @for_all_test_contexts
 @allow_kernel_compilation
-def test_rf_models_track_the_static_fields(test_context, species, gradient, ks, model):
+def test_rf_models_track_the_static_fields(test_context, species, gradient, ks, model, integrator):
     """At gamma 400 against the Lorentz force and Thomas-BMT spin through the RF, the
     solenoid, B_z = Brho ks, and the uniform multipoles,
     B_y + i B_x = Brho (knl + i ksl)_n w^n / (n! L), with every face off: the
@@ -282,6 +289,7 @@ def test_rf_models_track_the_static_fields(test_context, species, gradient, ks, 
                                    num_kicks=160 if model == '_phase-resolved' else 32,
                                    ks=ks, **STATIC)
     rf.model = model
+    rf.integrator = integrator
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles(species, p0c=p0c)
     line.build_tracker(_context=test_context)
@@ -396,14 +404,16 @@ def test_rf_faces_inside_a_solenoid_with_large_canonical_momenta(voltage):
         xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-11)
 
 
-@pytest.mark.parametrize('model', RF_MODELS)
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in RF_MODELS], ('_phase-resolved', '_gauss-6')])
 @pytest.mark.parametrize('ks', [0., .5])
-def test_rf_models_backtrack_with_the_static_fields(ks, model):
+def test_rf_models_backtrack_with_the_static_fields(ks, model, integrator):
     """Forward and back through the whole element, the static faces included."""
     rf = xt.MagnetOverlappedCavity(length=RF_LENGTH, voltage=20e6 * RF_LENGTH,
                                    frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
                                    num_kicks=32, ks=ks, **STATIC)
     rf.model = model
+    rf.integrator = integrator
     line = xt.Line(elements={'rf': rf})
     line.particle_ref = xt.Particles('electron', p0c=200e6)
     start = line.build_particles(**RF_LAUNCH)
@@ -415,15 +425,16 @@ def test_rf_models_backtrack_with_the_static_fields(ks, model):
         xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-14)
 
 
-@pytest.mark.parametrize('model', RF_MODELS)
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in RF_MODELS], ('_phase-resolved', '_gauss-6')])
 @pytest.mark.parametrize('static', [False, True])
 @pytest.mark.parametrize('faces', [False, True])
-def test_rf_models_backtrack_spin(model, static, faces):
+def test_rf_models_backtrack_spin(model, integrator, static, faces):
     # The inverse of the discrete spin map must undo its rotations even when
     # RF and static spin rotations do not commute.
     rf = xt.MagnetOverlappedCavity(
         length=.6, frequency=1e9, voltage=3e6, phase=.7,
-        model=model, counter_wave_amplitude=0., num_kicks=24,
+        model=model, integrator=integrator, counter_wave_amplitude=0., num_kicks=24,
         ks=.1 if static else 0., knl=[.02, .03, .1] if static else [0.],
         ksl=[.01, .02, .08] if static else [0.],
         edge_entry_active=faces, edge_exit_active=faces,
@@ -437,15 +448,18 @@ def test_rf_models_backtrack_spin(model, static, faces):
     line.track(p)
     assert p.state[0] == 1
     assert abs(p.spin_y[0]) > 1e-6
+    xo.assert_allclose(p.spin_x**2 + p.spin_y**2 + p.spin_z**2, 1.,
+                       rtol=0, atol=1e-13)
     line.track(p, backtrack=True)
     assert p.state[0] == 1
     for name in COORDS + SPIN:
         xo.assert_allclose(getattr(p, name), getattr(start, name), rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize('model', RF_MODELS)
+@pytest.mark.parametrize('model, integrator', [
+    *[(model, 'adaptive') for model in RF_MODELS], ('_phase-resolved', '_gauss-6')])
 @pytest.mark.parametrize('ks', [0., .5])
-def test_rf_models_slice_with_the_static_fields(ks, model):
+def test_rf_models_slice_with_the_static_fields(ks, model, integrator):
     """Two thick slices compose to the whole element, the faces at its ends."""
     end = {}
     for key, slicing in (('whole', None), ('thick 2', xt.Teapot(2, mode='thick'))):
@@ -453,6 +467,7 @@ def test_rf_models_slice_with_the_static_fields(ks, model):
                                        frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
                                        num_kicks=32, ks=ks, **STATIC)
         rf.model = model
+        rf.integrator = integrator
         line = xt.Line(elements={'rf': rf, 'end': xt.Marker()})
         if slicing is not None:
             line.slice_thick_elements([xt.Strategy(slicing)])

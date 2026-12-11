@@ -60,6 +60,44 @@ def test_cavity_rf_model_setters():
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
 
 
+@pytest.mark.parametrize('cavity_class', [xt.Cavity, xt.MagnetOverlappedCavity,
+                                          xt.FieldExpansionCavity])
+@pytest.mark.parametrize('integrator', ['_gauss-4', '_gauss-6'])
+def test_gauss_rf_integrator_selection(cavity_class, integrator):
+    settings = dict(length=.3, voltage=1e6, frequency=FREQUENCY,
+                    model='_phase-resolved', integrator=integrator)
+    if cavity_class is xt.FieldExpansionCavity:
+        settings.update(wave_numbers=[20., -20.], amplitudes=[1., .3j])
+    else:
+        settings['counter_wave_amplitude'] = 0.
+    cavity = cavity_class(**settings)
+    assert integrator in cavity_class.get_available_integrators()
+    assert cavity.integrator == integrator
+    assert cavity_class.from_dict(cavity.to_dict()).integrator == integrator
+    with pytest.raises(ValueError, match='Use "_gauss-4"'):
+        cavity.integrator = 'yoshida-4'
+    with pytest.raises(ValueError, match='Use "_gauss-4"'):
+        cavity_class(**{**settings, 'integrator': 'yoshida-4'})
+    assert cavity.integrator == integrator
+    if cavity_class is not xt.FieldExpansionCavity:
+        for model in cavity.get_available_models():
+            if model == '_phase-resolved':
+                continue
+            with pytest.raises(ValueError, match='applies to "_phase-resolved" only'):
+                cavity.model = model
+            with pytest.raises(ValueError, match='applies to "_phase-resolved" only'):
+                cavity_class(**{**settings, 'model': model})
+        assert cavity.model == '_phase-resolved'
+        legacy = cavity_class(**{**settings, 'model': 'adaptive', 'integrator': 'yoshida-4'})
+        with pytest.raises(ValueError, match='Use "_gauss-4"'):
+            legacy.model = '_phase-resolved'
+        assert legacy.model == 'adaptive'
+        assert legacy.integrator == 'yoshida-4'
+    assert integrator not in xt.Quadrupole.get_available_integrators()
+    with pytest.raises(ValueError, match='Invalid integrator'):
+        xt.Quadrupole(length=.3, integrator=integrator)
+
+
 @pytest.mark.parametrize('cavity_class', [xt.Cavity, xt.MagnetOverlappedCavity])
 def test_rf_model_nonfinite_length_refused(cavity_class):
     settings = dict(voltage=1e6, frequency=FREQUENCY)

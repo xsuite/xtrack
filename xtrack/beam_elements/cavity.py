@@ -34,6 +34,7 @@ _CAVITY_MODELS = {**_INDEX_TO_MODEL_RF, _PHASE_RESOLVED: '_phase-resolved',
 _CAVITY_MODEL_IDS = {name: index for index, name in _CAVITY_MODELS.items()}
 _RADIAL_ORDER = 6
 _RADIAL_ORDERS = (2, 4, 6, 8)
+_GAUSS_INTEGRATORS = ('_gauss-4', '_gauss-6')
 
 
 def _thin_slice_class(element, cls):
@@ -43,6 +44,8 @@ def _thin_slice_class(element, cls):
     return cls
 
 class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
+
+    _available_integrators = _HasIntegrator._available_integrators + _GAUSS_INTEGRATORS
 
     _docstring_start = \
     '''RF cavity element.
@@ -93,9 +96,13 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
     integrator : str
         Integrator used for the element. Available integrators are: "adaptive",
         "teapot", "yoshida-4", "yoshida-6", "yoshida-8", "uniform". Default is
-        "adaptive". For the RF models "teapot" does not apply, and "yoshida-4",
-        "yoshida-6" and "yoshida-8" compose their step to fourth, sixth and eighth
-        order.
+        "adaptive". For the RF models "teapot" does not apply.
+        The phase-resolved model uses Gauss--Legendre collocation:
+        "_gauss-4" (also "adaptive" and "uniform") or "_gauss-6" for the
+        two- and three-stage rules, respectively. "yoshida-6" and "yoshida-8"
+        compose the two-stage rule; "yoshida-4" does not apply to this model.
+        For the reduced RF models, "yoshida-4", "yoshida-6" and "yoshida-8"
+        compose their symmetric step to fourth, sixth and eighth order.
     num_kicks : int
         Number of kicks, or of cells for the RF models. Default is ``0``: one kick
         for the longitudinal models, and for the RF models cells set from the RF
@@ -319,6 +326,10 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         if value not in _CAVITY_MODEL_IDS:
             raise ValueError(f'Invalid RF model: {value}')
         index = _CAVITY_MODEL_IDS[value]
+        if index != _PHASE_RESOLVED and self.integrator in _GAUSS_INTEGRATORS:
+            raise ValueError(f'"{self.integrator}" applies to "_phase-resolved" only')
+        if index == _PHASE_RESOLVED and self.integrator == 'yoshida-4':
+            raise ValueError('Use "_gauss-4" for "_phase-resolved"')
         if index != _PHASE_RESOLVED and self.radial_order != _RADIAL_ORDER:
             raise ValueError('radial_order applies to "_phase-resolved" only: the other models '
                              'keep their own radial order')
@@ -332,6 +343,10 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
 
     @_HasIntegrator.integrator.setter
     def integrator(self, value):
+        if value in _GAUSS_INTEGRATORS and self._model != _PHASE_RESOLVED:
+            raise ValueError(f'"{value}" applies to "_phase-resolved" only')
+        if value == 'yoshida-4' and self._model == _PHASE_RESOLVED:
+            raise ValueError('Use "_gauss-4" for "_phase-resolved"')
         if value == 'teapot' and self._model in _RF_FIELD_MODELS:
             raise ValueError(f'{self.model} has symmetric cells: "teapot" does not apply')
         _HasIntegrator.integrator.fset(self, value)

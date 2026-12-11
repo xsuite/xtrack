@@ -6,6 +6,7 @@
 #define XTRACK_TRACK_RF_EDGE_H
 
 // The end planes of the RF cavity models: hard and open faces.
+#include "xtrack/beam_elements/elements_src/integrator_gauss.h"
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 
 // The end planes. At a hard face the field starts or ends in a step. Its exact
@@ -296,11 +297,8 @@ int track_rf_edge_flow(
     double jump,
     double sign
 ) {
-    const double r = sqrt(15.);
-    const double A[3][3] = {{5. / 36., 2. / 9. - r / 15., 5. / 36. - r / 30.},
-                            {5. / 36. + r / 24., 2. / 9., 5. / 36. - r / 24.},
-                            {5. / 36. + r / 30., 2. / 9. + r / 15., 5. / 36.}};
-    const double B[3] = {5. / 18., 4. / 9., 5. / 18.};
+    const double A[3][3] = GAUSS_LEGENDRE6_A;
+    const double B[3] = GAUSS_LEGENDRE6_B;
     const int frozen[6] = {source->freeze_x, source->freeze_y, source->freeze_zeta,
                            source->freeze_px, source->freeze_py, source->freeze_energy};
     xt_float_or_tpsa K[3][6];
