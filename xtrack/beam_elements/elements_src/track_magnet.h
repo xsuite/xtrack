@@ -808,8 +808,7 @@ void track_magnet_particles(LocalParticle* part0, const MagnetPlan* plan) {
         const uint8_t correct_s = plan->correct_s;
         const double ds_curved = plan->ds_curved;
         double dp_record_exit, dpx_record_exit, dpy_record_exit;
-        START_PER_PARTICLE_BLOCK(part0, part)
-            ;
+        START_PER_PARTICLE_BLOCK(part0, part);
             const double taper = magnet_taper_factor(part, plan);
             if (first_active) MagnetFace_enter_single_particle(part, &plan->first_face, taper);
             track_magnet_body_single_particle(
@@ -824,8 +823,7 @@ void track_magnet_particles(LocalParticle* part0, const MagnetPlan* plan) {
     }
     else {
         // Faces only (edge slices)
-        START_PER_PARTICLE_BLOCK(part0, part)
-            ;
+        START_PER_PARTICLE_BLOCK(part0, part);
             const double taper = magnet_taper_factor(part, plan);
             if (first_active) MagnetFace_enter_single_particle(part, &plan->first_face, taper);
             if (second_active) MagnetFace_leave_single_particle(part, &plan->second_face, taper);
