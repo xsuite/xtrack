@@ -17,29 +17,12 @@
 #include "xtrack/beam_elements/elements_src/fringe_convergence.h"
 
 
-// A magnet face is tracked as a fixed sequence of independent sub-maps, each
-// selected by the fringe mask of the face (edge_flags.h), following MAD-NG
-// (strex_fringe). Going from the drift into the field the order is
-//
-//     patch -> vector potential -> y-rotation -> bend fringe -> mult fringe
-//         -> Lee-Whiting fringe -> quad wedge -> wedge
-//
-// and going from the field into the drift it is the reverse. Every sub-map
-// is written as the forward map of its face, in the element frame, and
-// applies its exact inverse when backtracking, so that backtracking crosses
-// the faces in the reverse order and undoes them one by one.
-//
-// EDGE_LINEAR replaces the dipole and multipole fringes and the face geometry
-// (y-rotation, wedges) with the r21/r43 linear edge; the Lee-Whiting fringe,
-// which has no linear version, is not affected. A face without EDGE_ACTIVE is
-// skipped altogether.
-// MagnetFace_prepare turns the mask and the parameters into one do_* switch
-// per sub-map (off for zero parameters), and every sub-map returns at once
-// when its switch is off.
+// Face maps follow MAD-NG strex_fringe; exit maps run in reverse order.
+// EDGE_LINEAR replaces hard-edge fringes and geometry, but keeps Lee-Whiting.
+// MagnetFace_prepare selects the sub-maps and sets backtracking signs.
 
 
-// Vector potential: picked up when entering the field region, dropped when
-// leaving it (we assume a drift outside the magnet).
+// Set the solenoid vector potential on entry; clear it on exit to a drift.
 GPUFUN
 void MagnetEdge_vector_potential_single_particle(
     LocalParticle* part,
@@ -64,23 +47,10 @@ void MagnetEdge_vector_potential_single_particle(
 }
 
 
-// Lee-Whiting soft quadrupole fringe. Sources:
-//   - the map: E. Forest, ch. 13.2.3, eq. 13.33;
-//   - its use in production: SAD, subroutine tqlfre (bz = 0 branch):
-//     https://github.com/KatsOide/SAD/blob/d082c7c5161ea111132e12c0cf9288fb892c23ba/src/tqlfre.f#L18
-//   - the implementation followed here, MAD-NG qsad_fringe ([FRINGE2QUAD],
-//     marked "unchecked" there):
-//     https://github.com/MethodicalAcceleratorDesign/MAD/blob/d3cabd9cdebde62ebedb51bab61ac033b9159489/src/madl_dynmap.mad#L1928
-//     with the sign conventions (lw, sdir) of strex_fringe (#L1594).
-// MAD-NG evaluates it in the frame rotated by -atan2(k1s, k1)/2, which is
-// singular at k1 = k1s = 0. Here the rotation is absorbed into the matrix
-// K = [[k1, -k1s], [-k1s, -k1]] (= b2 times the reflection in that frame,
-// K^2 = b2^2), so that the exponentials become
-// cosh(f) + sinh(f)/f f K/b2, with f = c1 b2, functions of f^2 = c1^2 (k1^2 +
-// k1s^2). The map is then regular at zero strength, with TPSA derivatives.
-// g1 carries MAD-NG's lw (+1 on the face crossed first, -1 on the other) and g2
-// the direction sdir, so that each backtracking call inverts the forward one
-// (as in MAD-NG's strex_fringe).
+// Lee-Whiting soft quadrupole fringe, adapted from MAD-NG qsad_fringe for
+// regularity at zero strength, including TPSA derivatives. Based on SAD tqlfre
+// and E. Forest, ch. 13.2.3, eq. 13.33.
+// g1 and g2 include the face and tracking-direction signs (MAD-NG strex_fringe).
 GPUFUN XT_NOINLINE
 void MagnetEdge_quad_lw_fringe_single_particle(
     LocalParticle* part,
@@ -109,13 +79,12 @@ void MagnetEdge_quad_lw_fringe_single_particle(
     xt_float_or_tpsa cosh_f = 1., sinhc_f = 1.;
     sincoshq(POW2(c1) * kk, &sinhc_f, &cosh_f);
 
-    // K q and K p
     const xt_float_or_tpsa kq_x = k1 * x - k1s * y;
     const xt_float_or_tpsa kq_y = -k1s * x - k1 * y;
     const xt_float_or_tpsa kp_x = k1 * px - k1s * py;
     const xt_float_or_tpsa kp_y = -k1s * px - k1 * py;
 
-    // Time of flight: q.K p, p.K p, p.p
+    // Time-of-flight correction
     const xt_float_or_tpsa a_s = cosh_f - POW2(c1) * kk / 2 * sinhc_f;
     const xt_float_or_tpsa sum =
         c1 * (x * kp_x + y * kp_y) + a_s * inv_pz * c2 * (px * kp_x + py * kp_y)
@@ -131,27 +100,9 @@ void MagnetEdge_quad_lw_fringe_single_particle(
 
 
 
-// The Lee-Whiting fringe at a face inside a solenoid field bz: the map acts on
-// the kinetic momenta. Ported from SAD, subroutine tqlfre, bz != 0 branch:
-//     https://github.com/KatsOide/SAD/blob/d082c7c5161ea111132e12c0cf9288fb892c23ba/src/tqlfre.f#L83
-// SAD solves the implicit relation of the map on the kinetic momenta in closed
-// form (the factor f below), so that it stays symplectic in the canonical
-// variables; at bz = 0 it is MagnetEdge_quad_lw_fringe_single_particle. Its
-// inverse (backtracking) is the same map with g1 and g2 flipped, as there.
-// Adapted to xtrack:
-//   - SAD's frame is that of an upright quadrupole: a skew gradient rotates
-//     the coordinates by theta = atan2(k1s, k1) / 2 (cos and sin from the half
-//     angle) to the frame where the gradient is b2 = (k1^2 + k1s^2)^(1/2), and
-//     back. An upright quadrupole (k1s = 0) is not rotated, and keeps the sign
-//     of k1: regular at k1 = 0, also for TPSA. The vector potential bz/2 (-y, x)
-//     does not change under the rotation.
-//   - The momenta are canonical in the symmetric gauge of the solenoid faces,
-//     centred on the solenoid axis (x0, y0): shifting p by the constant
-//     bz/2 (-y0, x0) (canonical) centres it on the magnet axis, as in SAD.
-//   - SAD's z is zeta * rvv (conjugate to delta): zeta changes by dz / rvv.
-//   - SAD's ak/al f1 |f1| / 24 and ak/al f2 are chi b2 g1 and chi b2 g2, with
-//     g1, g2 as for MagnetEdge_quad_lw_fringe_single_particle (signed for the
-//     face and the direction of travel).
+// Lee-Whiting fringe in a solenoid, adapted from SAD tqlfre (bz != 0 branch).
+// Uses canonical momenta in the symmetric gauge about the solenoid axis (x0, y0).
+// g1 and g2 use the same signs as the zero-solenoid map above.
 GPUFUN XT_NOINLINE
 void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     LocalParticle* part,
@@ -171,7 +122,7 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     const xt_float_or_tpsa px_in = LocalParticle_get_px(part) - bz / 2 * y0;
     const xt_float_or_tpsa py_in = LocalParticle_get_py(part) + bz / 2 * x0;
 
-    // Frame of the quadrupole: rotation by theta
+    // Rotate skew quadrupoles to their upright frame; keep signed k1 when k1s = 0.
     xt_float_or_tpsa b2 = k1, c = 1., s = 0.;
     if (!xt_float_or_tpsa_is_zero(k1s)) {
         b2 = sqrt(POW2(k1) + POW2(k1s));
@@ -183,7 +134,7 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     const xt_float_or_tpsa px = c * px_in - s * py_in;
     const xt_float_or_tpsa py = s * px_in + c * py_in;
 
-    // SAD tqlfre
+    // SAD tqlfre map in the upright frame
     const xt_float_or_tpsa a = chi * b2 * g1 / p;
     const xt_float_or_tpsa bp = chi * b2 * g2 / POW2(p);
     const xt_float_or_tpsa ea = exp(a);
@@ -205,6 +156,7 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     LocalParticle_set_y(part, -s * xf + c * yf);
     LocalParticle_set_px(part, c * px_out + s * py_out + bz / 2 * y0);
     LocalParticle_set_py(part, -s * px_out + c * py_out - bz / 2 * x0);
+    // SAD uses z = zeta * rvv.
     LocalParticle_add_to_zeta(part, dz / rvv);
 }
 
@@ -267,9 +219,7 @@ MagnetFace MagnetFace_empty(const uint8_t is_exit_face) {
 }
 
 
-// Whether a face is active with a sub-map that uses the derived field
-// (MagnetField_prepare): the linear edge and the fringes. The patch and the
-// vector potential do not.
+// Whether this face needs the strengths computed by MagnetField_prepare.
 GPUFUN XT_INLINE
 uint8_t MagnetFace_uses_field(const MagnetFace* face) {
     return (face->flags & EDGE_ACTIVE)
@@ -277,8 +227,7 @@ uint8_t MagnetFace_uses_field(const MagnetFace* face) {
 }
 
 
-// Solenoid strength of the vector potential at a face: its own, or the one
-// of the field
+// Use the face's solenoid strength when specified, otherwise the field's.
 GPUFUN XT_INLINE
 xt_float_or_tpsa MagnetFace_ks(const MagnetFace* face, const MagnetField* field) {
     if (face->has_ks) return face->ks;
@@ -286,11 +235,8 @@ xt_float_or_tpsa MagnetFace_ks(const MagnetFace* face, const MagnetField* field)
 }
 
 
-// Whether crossing a face applies anything: the face is active and has a
-// sub-map (a model other than "suppressed"), a patch or a solenoid field. An
-// active face without them is treated like an inactive one. Needs field->ks.
-// A face with its own ks always sets the vector potential, also to zero: the
-// other face of the element can have a different one.
+// Whether an active face has a map, patch or vector-potential update.
+// Explicit face ks requires an update even when zero: the other face may differ.
 GPUFUN XT_INLINE
 uint8_t MagnetFace_needs_work(const MagnetFace* face, const MagnetField* field) {
     if (!(face->flags & EDGE_ACTIVE)) return 0;
@@ -300,8 +246,8 @@ uint8_t MagnetFace_needs_work(const MagnetFace* face, const MagnetField* field) 
 }
 
 
-// Derive the sub-maps of a face for the direction of travel. The field must
-// have been prepared (MagnetField_prepare) if MagnetFace_uses_field.
+// Prepare face maps and backtracking signs. Call MagnetField_prepare first
+// if MagnetFace_uses_field is true.
 GPUFUN XT_INLINE
 void MagnetFace_prepare(MagnetFace* face, MagnetField* field, const uint8_t backtrack) {
     const int64_t flags = face->flags;
@@ -354,16 +300,14 @@ void MagnetFace_prepare(MagnetFace* face, MagnetField* field, const uint8_t back
     // Magnet fringes; no geometric sub-map without a fringe map
     const uint8_t fringe =
         !(flags & EDGE_LINEAR) && (flags & (EDGE_BEND | EDGE_MULT | EDGE_QUAD_LW));
-    // A fringe of a vanishing field is the identity: skipped (the dipole
-    // fringe uses the threshold of DipoleFringe_track_single_particle)
+    // Use the same dipole cutoff as DipoleFringe_track_single_particle.
     face->do_bend = fringe && (flags & EDGE_BEND)
                     && !xt_float_or_tpsa_is_negligible(field->k0, EDGE_K0_EPS);
     face->do_mult = fringe && (flags & EDGE_MULT) && field->has_mult;
     face->do_rotate = fringe && fabs(face->angle) > EDGE_ANGLE_EPS;
     face->do_wedge = face->do_rotate && (field->k_order >= 0);
     face->do_quad_wedge = face->do_mult && face->do_rotate && (field->k_order >= 1);
-    // Soft quadrupole fringe (Lee-Whiting), with or without the hard-edge one,
-    // and with the linear edge too
+    // Lee-Whiting can accompany either linear or full edges.
     face->do_quad_lw =
         (flags & EDGE_QUAD_LW) && (face->f1 != 0 || face->f2 != 0)
         && !(xt_float_or_tpsa_is_zero(field->k1) && xt_float_or_tpsa_is_zero(field->k1s));
@@ -386,10 +330,7 @@ void MagnetFace_prepare(MagnetFace* face, MagnetField* field, const uint8_t back
 }
 
 
-// The sub-maps of a face, each the forward map of the face or, when
-// backtracking, its inverse (the signs are set in MagnetFace_prepare).
-// Inlined: they take the face by pointer; the fringe maps they call take
-// scalars and are not inlined (XT_INLINE, XT_NOINLINE: headers/track.h).
+// Face sub-maps use the signs set by MagnetFace_prepare.
 
 GPUFUN XT_INLINE
 void MagnetFace_patch_single_particle(
@@ -415,8 +356,7 @@ void MagnetFace_vector_potential_single_particle(
     const uint8_t entering
 ) {
     if (!f->do_vector_potential) return;
-    // A face with its own ks (VariableSolenoid) is not the end of the field:
-    // the vector potential of its ks is set when leaving too
+    // VariableSolenoid sets the face's vector potential on exit too.
     MagnetEdge_vector_potential_single_particle(
         part,
         /*is_leaving_magnet*/ !entering && !f->has_ks,
@@ -461,8 +401,7 @@ void MagnetFace_bend_fringe_single_particle(
     double taper
 ) {
     if (!f->do_bend) return;
-    // The fringe kick changes sign between the two faces, a property of the
-    // face itself
+    // Entry and exit fringe kicks have opposite signs.
     if (f->is_exit_face) {
         DipoleFringe_track_single_particle(
             part, f->fint, f->hgap, -taper * f->field->k0, f->backtrack
@@ -540,8 +479,7 @@ void MagnetFace_wedge_single_particle(LocalParticle* part, const MagnetFace* f, 
 }
 
 
-// Cross a face from the drift into the field (the order at the top of this
-// file)
+// Cross from the drift into the field.
 GPUFUN XT_INLINE
 void MagnetFace_enter_single_particle(
     LocalParticle* part,
@@ -579,9 +517,7 @@ void MagnetFace_leave_single_particle(
 }
 
 
-// Cross a face, entering or leaving the field as follows from the face and the
-// direction of travel: forward tracking enters at the entry face,
-// backtracking at the exit one
+// Backtracking enters the field at the exit face.
 GPUFUN
 void MagnetFace_track_single_particle(LocalParticle* part, const MagnetFace* f) {
     if (f->is_exit_face == f->backtrack)

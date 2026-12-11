@@ -20,8 +20,6 @@
 #include "xtrack/beam_elements/elements_src/track_magnet_radiation.h"
 #endif
 
-// Order of knl + rel_ref_strength * knl_rel: the order of knl, or the highest
-// nonzero relative component above it
 GPUFUN
 int64_t magnet_multipole_order(
     const int64_t order,
