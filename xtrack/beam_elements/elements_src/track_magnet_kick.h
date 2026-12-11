@@ -6,18 +6,7 @@
 #define XTRACK_TRACK_MAGNET_KICK_H
 
 #include "xtrack/headers/track.h"
-
-#ifdef XTRACK_TPSA_TRACK
-#define XT_KICK_SIMPLE(pt, ord, invf, KN, KS, fac, kw) do { \
-        xt_tpsa_lifted_array _kn((KN), (ord)+1); \
-        xt_tpsa_lifted_array _ks((KS), (ord)+1); \
-        kick_simple_single_particle((pt),(ord),(invf),_kn.ptr(),_ks.ptr(),(fac),(kw)); \
-    } while(0)
-#else
-#define XT_KICK_SIMPLE(pt, ord, invf, KN, KS, fac, kw) \
-        kick_simple_single_particle((pt),(ord),(invf),(KN),(KS),(fac),(kw))
-#endif
-
+#include "xtrack/beam_elements/elements_src/track_magnet_structs.h"
 
 GPUFUN
 void kick_simple_single_particle(
@@ -52,44 +41,23 @@ void track_magnet_kick_path_correction_single_particle_h0(
 }
 
 
-GPUFUN
+
+// The kick, called through MagnetKick_apply with the prepared MagnetKick.
+GPUFUN XT_NOINLINE
 void track_magnet_kick_single_particle(
     LocalParticle* part,
-    double length,
-    int64_t order,
-    double inv_factorial_order,
-    GPUGLMEM const double* knl,
-    GPUGLMEM const double* ksl,
-    int64_t order_rel,
-    double inv_factorial_order_rel,
-    GPUGLMEM const double* knl_rel,
-    GPUGLMEM const double* ksl_rel,
-    xt_float_or_tpsa_arg rel_ref_strength,
-    double const factor_knl_ksl,
+    const MagnetKick* kick,
     double kick_weight,
-    xt_float_or_tpsa_arg k0,
-    xt_float_or_tpsa_arg k1,
-    xt_float_or_tpsa_arg k2,
-    xt_float_or_tpsa_arg k3,
-    xt_float_or_tpsa_arg k0s,
-    xt_float_or_tpsa_arg k1s,
-    xt_float_or_tpsa_arg k2s,
-    xt_float_or_tpsa_arg k3s,
-    double h,
-    double hxl,
-    xt_float_or_tpsa_arg k0_h_correction,
-    xt_float_or_tpsa_arg k1_h_correction,
-    uint8_t rot_frame,
-    uint8_t do_drift_correction,
-    uint8_t kick_is_empty
-){
+    double taper
+) {
+    double const length_of_this_kick = kick->length * kick_weight;
+    // Tapers the field terms only
+    double const field_weight = taper * kick_weight;
 
-    double const length_of_this_kick = length * kick_weight;
-
-    if (kick_is_empty) {
+    if (kick->is_empty) {
         // Nothing to apply: skip the kick. For mat-kick-mat-exact the two
         // half path corrections depend only on the momenta, so they merge.
-        if (do_drift_correction) {
+        if (kick->do_drift_correction) {
             track_magnet_kick_path_correction_single_particle_h0(
                 part, length_of_this_kick);
         }
@@ -100,110 +68,77 @@ void track_magnet_kick_single_particle(
     xt_float_or_tpsa const x = LocalParticle_get_x(part);
     xt_float_or_tpsa const y = LocalParticle_get_y(part);
 
-    if (do_drift_correction) {
+    if (kick->do_drift_correction) {
         track_magnet_kick_path_correction_single_particle_h0(
             part, 0.5 * length_of_this_kick);
     }
-
-    // Staging arrays scaled by length; brace-init avoids default-constructing
-    // the non-default-constructible xt_float_or_tpsa (tpsa) elements.
-    xt_float_or_tpsa knl_main[4] = {k0 * length, k1 * length, k2 * length, k3 * length};
-    xt_float_or_tpsa ksl_main[4] = {k0s * length, k1s * length, k2s * length, k3s * length};
-
-    // multipolar kick (element knl/ksl are doubles; lifted to const tpsa in TPSA tracking)
-    XT_KICK_SIMPLE(
-        part,
-        order,
-        inv_factorial_order,
-        knl,
-        ksl,
-        factor_knl_ksl,
-        kick_weight
-    );
 
     // multipolar kick
-    XT_KICK_SIMPLE(
-        part,
-        order_rel,
-        inv_factorial_order_rel,
-        knl_rel,
-        ksl_rel,
-        factor_knl_ksl * rel_ref_strength,
-        kick_weight
-    );
-
-    // main kick: knl_main/ksl_main are already xt_float_or_tpsa (tpsa in TPSA tracking)
     kick_simple_single_particle(
-        part,
-        /* order */ 3,
-        /* inv_factorial_order */ 1. / (3 * 2),
-        knl_main,
-        ksl_main,
-        /* factor_knl_ksl */ 1.0,
-        kick_weight
+        part, kick->order, kick->inv_factorial_order, kick->knl, kick->ksl,
+        kick->factor_knl_ksl, field_weight
     );
 
-    // Correct for the curvature
-    xt_float_or_tpsa dpx = 0.0;
-    xt_float_or_tpsa dpy = 0.0;
-    xt_float_or_tpsa dzeta = 0.0;
-
-    if (rot_frame) {
-        double const hl = h * length * kick_weight + hxl * kick_weight;
-        dpx += hl * (1. + LocalParticle_get_delta(part));
-        xt_float_or_tpsa const rv0v = 1./LocalParticle_get_rvv(part);
-        dzeta += -rv0v * hl * x;
+    // main kick
+    if (kick->has_main) {
+        kick_simple_single_particle(
+            part,
+            /* order */ 3,
+            /* inv_factorial_order */ 1. / (3 * 2),
+            kick->knl_main,
+            kick->ksl_main,
+            /* factor_knl_ksl */ 1.0,
+            field_weight
+        );
     }
 
-    double htot = h;
-    if (length != 0) {
-        htot += hxl / length;
+    if (kick->has_curvature) {
+        // Correct for the curvature
+        xt_float_or_tpsa dpx = 0.0;
+        xt_float_or_tpsa dpy = 0.0;
+        xt_float_or_tpsa dzeta = 0.0;
+
+        if (kick->rot_frame) {
+            double const hl = kick->h * kick->length * kick_weight + kick->hxl * kick_weight;
+            dpx += hl * (1. + LocalParticle_get_delta(part));
+            xt_float_or_tpsa const rv0v = 1./LocalParticle_get_rvv(part);
+            dzeta += -rv0v * hl * x;
+        }
+
+        dpx += -chi * kick->k0_h_coeff * field_weight * kick->htot * x;
+        dpx += kick->htot * chi * kick->k1_h_coeff * field_weight * (-x * x + 0.5 * y * y);
+        dpy += kick->htot * chi * kick->k1_h_coeff * field_weight * x * y;
+
+        LocalParticle_add_to_px(part, dpx);
+        LocalParticle_add_to_py(part, dpy);
+        LocalParticle_add_to_zeta(part, dzeta);
     }
 
-    // Correct for the curvature
-    // k0h correction can be computed from this term in the hamiltonian
-    // H = 1/2 h k0 x^2
-    // (see MAD 8 physics manual, eq. 5.15, and apply Hamilton's eq. dp/ds = -dH/dx)
-    xt_float_or_tpsa k0l_mult = 0.0;
-    if (order >= 0) {
-        k0l_mult = knl[0] * factor_knl_ksl;
-    }
-    if (order_rel >= 0 && knl_rel != NULL) {
-        k0l_mult += knl_rel[0] * factor_knl_ksl * rel_ref_strength;
-    }
-    dpx += -chi * (k0_h_correction * length + k0l_mult) * kick_weight * htot * x;
-
-    // k1h correction can be computed from this term in the hamiltonian
-    // H = 1/3 hk1 x^3 - 1/2 hk1 xy^2
-    // (see MAD 8 physics manual, eq. 5.15, and apply Hamilton's eq. dp/ds = -dH/dx)
-    xt_float_or_tpsa k1l_mult = 0.0;
-    if (order >= 1) {
-        k1l_mult = knl[1] * factor_knl_ksl;
-    }
-    if (order_rel >= 1 && knl_rel != NULL) {
-        k1l_mult += knl_rel[1] * factor_knl_ksl * rel_ref_strength;
-    }
-    dpx += htot * chi * (k1_h_correction * length + k1l_mult) * kick_weight * (-x * x + 0.5 * y * y);
-    dpy += htot * chi * (k1_h_correction * length  + k1l_mult) * kick_weight * x * y;
-
-    LocalParticle_add_to_px(part, dpx);
-    LocalParticle_add_to_py(part, dpy);
-    LocalParticle_add_to_zeta(part, dzeta);
-
-    if (do_drift_correction) {
+    if (kick->do_drift_correction) {
         track_magnet_kick_path_correction_single_particle_h0(
             part, 0.5 * length_of_this_kick);
     }
-
 }
 
+
+// Apply a prepared kick, with kick_weight the fraction of the body it covers
+// and taper the factor of the strengths (tapering, 1 otherwise)
+GPUFUN XT_INLINE
+void MagnetKick_apply(
+    LocalParticle* part,
+    const MagnetKick* kick,
+    double kick_weight,
+    double taper
+) {
+    track_magnet_kick_single_particle(part, kick, kick_weight, taper);
+}
 
 
 GPUFUN
 uint8_t kick_is_inactive(
     int64_t order,
-    GPUGLMEM const double* knl,
-    GPUGLMEM const double* ksl,
+    const xt_float_or_tpsa* knl,
+    const xt_float_or_tpsa* ksl,
     xt_float_or_tpsa_arg k0,
     xt_float_or_tpsa_arg k1,
     xt_float_or_tpsa_arg k2,
@@ -213,7 +148,7 @@ uint8_t kick_is_inactive(
     xt_float_or_tpsa_arg k2s,
     xt_float_or_tpsa_arg k3s,
     double h
-){
+) {
     if (h != 0) return 0;
     if (!xt_float_or_tpsa_is_zero(k0)) return 0;
     if (!xt_float_or_tpsa_is_zero(k1)) return 0;
@@ -225,12 +160,11 @@ uint8_t kick_is_inactive(
     if (!xt_float_or_tpsa_is_zero(k3s)) return 0;
 
     for (int index = order; index >= 0; index--) {
-        if (knl[index] != 0) return 0;
-        if (ksl[index] != 0) return 0;
+        if (!xt_float_or_tpsa_is_zero(knl[index])) return 0;
+        if (!xt_float_or_tpsa_is_zero(ksl[index])) return 0;
     }
 
     return 1;
-
 }
 
 GPUFUN
@@ -329,13 +263,8 @@ void evaluate_field_from_strengths(
     double length,
     int64_t order,
     double inv_factorial_order,
-    GPUGLMEM const double* knl,
-    GPUGLMEM const double* ksl,
-    int64_t order_rel,
-    double inv_factorial_order_rel,
-    GPUGLMEM const double* knl_rel,
-    GPUGLMEM const double* ksl_rel,
-    xt_float_or_tpsa_arg rel_ref_strength,
+    const xt_float_or_tpsa* knl,  // knl + rel_ref_strength * knl_rel
+    const xt_float_or_tpsa* ksl,
     double const factor_knl_ksl,
     double k0,
     double k1,
@@ -349,10 +278,10 @@ void evaluate_field_from_strengths(
     double dks_ds,
     double x0_solenoid,
     double y0_solenoid,
-    double *Bx_T,
-    double *By_T,
-    double *Bz_T
-){
+    double* Bx_T,
+    double* By_T,
+    double* Bz_T
+) {
     if (length == 0.0) {
         *Bx_T = 0.0;
         *By_T = 0.0;
@@ -384,22 +313,6 @@ void evaluate_field_from_strengths(
         &dpx_mul,
         &dpy_mul);
 
-    // multipolar kick relevant for the field evaluation
-    double dpx_mul_rel = 0.;
-    double dpy_mul_rel = 0.;
-    kick_simple_single_coordinates(
-        x,
-        y,
-        1., // chi
-        order_rel,
-        inv_factorial_order_rel,
-        knl_rel,
-        ksl_rel,
-        factor_knl_ksl * rel_ref_strength,
-        1., // kick_weight
-        &dpx_mul_rel,
-        &dpy_mul_rel);
-
 
     // main kick
     double dpx_main=0.;
@@ -417,15 +330,14 @@ void evaluate_field_from_strengths(
         &dpx_main,
         &dpy_main);
 
-    double const dpx = dpx_mul + dpx_main + dpx_mul_rel;
-    double const dpy = dpy_mul + dpy_main + dpy_mul_rel;
+    double const dpx = dpx_mul + dpx_main;
+    double const dpy = dpy_mul + dpy_main;
 
     double const brho_0 = p0c / C_LIGHT / q0; // [T m]
 
     *Bx_T = dpy * brho_0 / length - 0.5 * dks_ds * brho_0 * (x - x0_solenoid); // [T]
     *By_T = -dpx * brho_0 / length - 0.5 * dks_ds * brho_0 * (y - y0_solenoid); // [T]
     *Bz_T = ks * brho_0; // [T]
-
 }
 #endif // XTRACK_TPSA_TRACK (evaluate_field_from_strengths)
 

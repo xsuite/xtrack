@@ -7,13 +7,14 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-
 import xobjects as xo
-import xtrack as xt
 from madng_tpsa import Tpsa, ffi
 from xobjects.context import Source
 from xobjects.general import Print
 from xobjects.hybrid_class import _build_xofields_dict
+
+import xtrack as xt
+
 from .general import _pkg_root
 from .internal_record import RecordIdentifier, RecordIndex, generate_get_record
 from .particles import Particles
@@ -256,6 +257,7 @@ def _generate_track_local_particle_with_transformations(
     isthick,
     xofields,
     is_thin_slice,
+    magnet_plan,
 ):
     options = {
         'ELEMENT_NAME': element_name,
@@ -288,9 +290,11 @@ def _generate_track_local_particle_with_transformations(
         preamble_lines.append(f'#define {flag} {value}')
         epilogue_lines.append(f'#undef {flag}')
 
+    template = ('track_magnet_element.h' if magnet_plan
+                else 'track_local_particle_with_transformations.h')
     source_lines = [
         *preamble_lines,
-        '#include "xtrack/headers/track_local_particle_with_transformations.h"',
+        f'#include "xtrack/headers/{template}"',
         *epilogue_lines,
     ]
     return '\n'.join(source_lines)
@@ -493,6 +497,9 @@ class MetaBeamElement(xo.MetaHybridClass):
                     xofields=xofields,
                     is_thin_slice=(
                         '_ThinSliceElementBase' in (base.__name__ for base in bases)),
+                    # Magnets: a class with `_magnet_plan = True` is tracked
+                    # through a MagnetPlan (magnet_plans.py)
+                    magnet_plan=data.get('_magnet_plan', False),
                 )
             )
 
@@ -662,6 +669,7 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
 
     def compile_tpsa_kernels(self, only_if_needed=True):
         from madng_tpsa.paths import core_library
+
         from xtrack.tpsa.particles import TpsaParticleData
 
         context = self._buffer.context

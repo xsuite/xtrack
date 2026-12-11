@@ -18,6 +18,7 @@ from .solenoid import Solenoid
 from .splineboris import SplineBoris
 from .uniform_solenoid import UniformSolenoid
 
+
 class _ThickSliceElementBase(_SliceBase):
 
     # The element metaclass reads this from direct bases only
@@ -130,6 +131,7 @@ class ThickSliceSplineBoris(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceBend(_ThickSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Bend), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -138,6 +140,7 @@ class ThickSliceBend(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceRBend(_ThickSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(RBend), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -162,6 +165,7 @@ class ThickSliceRBend(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceQuadrupole(_ThickSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Quadrupole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -171,6 +175,7 @@ class ThickSliceQuadrupole(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceSextupole(_ThickSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Sextupole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -179,6 +184,7 @@ class ThickSliceSextupole(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceOctupole(_ThickSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Octupole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -203,6 +209,7 @@ class ThickSliceCrabCavity(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceMultipole(_ThickSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -211,6 +218,7 @@ class ThickSliceMultipole(_ThickSliceElementBase, BeamElement):
 
 class ThickSliceUniformSolenoid(_ThickSliceElementBase, BeamElement):
 
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(UniformSolenoid), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [

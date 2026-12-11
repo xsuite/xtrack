@@ -50,6 +50,10 @@ namespace xt_tpsa {
     struct tpsa : public mad::tpsa {
         inline static thread_local tpsa_t* default_proto = nullptr;
 
+        // Default to zero using the active tracking descriptor, as for scalar promotion.
+        // Allow structs with TPSA fields to use = {0}: omitted fields are default-constructed.
+        tpsa() : tpsa(0.) {}
+
         // Promote scalar constants using the active descriptor at first order only.
         tpsa(double value)
             : mad::tpsa(mad::tpsa_ref(default_proto)) {
@@ -127,6 +131,12 @@ static inline double xt_float_or_tpsa_const_part(xt_float_or_tpsa_arg value) {
 // Test whether a FloatOrTpsa value has no non-zero TPSA coefficients.
 static inline int xt_float_or_tpsa_is_zero(xt_float_or_tpsa_arg value) {
     return value.isnul();
+}
+
+// Test whether a map driven by this value can be skipped: it is below tol and
+// carries no TPSA part (a zero-valued parameter still has a derivative).
+static inline int xt_float_or_tpsa_is_negligible(xt_float_or_tpsa_arg value, double tol) {
+    return fabs(value[0]) < tol && mad_tpsa_isval(value.ptr());
 }
 
 // Decode a scalar FloatOrTpsa slot stored as raw uint64_t bits.
