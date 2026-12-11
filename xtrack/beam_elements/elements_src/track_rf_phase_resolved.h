@@ -48,14 +48,14 @@ int track_rf_composition(int first_level, int last_level,
 GPUFUN
 int track_rf_phase_resolved_flow(
     const xt_float_or_tpsa q[6],
-    xt_float_or_tpsa_arg z,
+    const RFFieldPolynomials* polynomials,
     xt_float_or_tpsa_arg Q,
     const RFSource* source,
     xt_float_or_tpsa flow[6]
 ) {
     if (!track_rf_vector_finite(q, 6)) return RF_MODEL_NONFINITE;
     RFPotential potential;
-    track_rf_field_potential(q, z, source, &potential);
+    track_rf_field_potential_from_polynomials(q, source, polynomials, &potential);
     track_rf_magnet_potential(q, source, &potential);
     if (!track_rf_vector_finite(potential.a, 4)) return RF_MODEL_NONFINITE;
 
@@ -89,7 +89,8 @@ int track_rf_phase_resolved_flow(
 // solved as increments about q, so the residual does not subtract the large
 // energy and clock; under TPSA every Taylor coefficient must converge.
 // `stages_out`, if given, receives the accepted stage states for the spin.
-// Outputs are written only on success.
+// The orbit and stage outputs are written only on success. The checked flow
+// at the endpoint supplies the next cell's initial predictor.
 GPUFUN
 int track_rf_phase_resolved_gauss(
     const xt_float_or_tpsa q[6],
@@ -97,21 +98,23 @@ int track_rf_phase_resolved_gauss(
     xt_float_or_tpsa_arg h,
     xt_float_or_tpsa_arg Q,
     const RFSource* source,
+    RFFieldPolynomials* endpoint,
+    const RFFieldPolynomials nodes[2],
+    xt_float_or_tpsa endpoint_flow[6],
     xt_float_or_tpsa output[6],
     xt_float_or_tpsa* stages_out
 ) {
     const double C[2] = RF_GAUSS_C;
     const double A[2][2] = RF_GAUSS_A;
     xt_float_or_tpsa state[6], stages[2][6], values[2][6], proposed[2][6];
-    int status = track_rf_phase_resolved_flow(q, z, Q, source, state);
-    if (status != RF_MODEL_OK) return status;
+    int status;
     for (int i = 0; i < 2; ++i)
-        for (int j = 0; j < 6; ++j) stages[i][j] = C[i] * h * state[j];
+        for (int j = 0; j < 6; ++j) stages[i][j] = C[i] * h * endpoint_flow[j];
 
     for (int iteration = 0; iteration < RF_PHASE_RESOLVED_GAUSS_ITERATIONS; ++iteration) {
         for (int i = 0; i < 2; ++i) {
             for (int j = 0; j < 6; ++j) state[j] = q[j] + stages[i][j];
-            status = track_rf_phase_resolved_flow(state, z + C[i] * h, Q, source, values[i]);
+            status = track_rf_phase_resolved_flow(state, &nodes[i], Q, source, values[i]);
             if (status != RF_MODEL_OK) return status;
         }
         double change = 0.;
@@ -127,7 +130,7 @@ int track_rf_phase_resolved_gauss(
         // Converged: check the residual at the final stages.
         for (int i = 0; i < 2; ++i) {
             for (int j = 0; j < 6; ++j) state[j] = q[j] + stages[i][j];
-            status = track_rf_phase_resolved_flow(state, z + C[i] * h, Q, source, values[i]);
+            status = track_rf_phase_resolved_flow(state, &nodes[i], Q, source, values[i]);
             if (status != RF_MODEL_OK) return status;
         }
         double residual = 0.;
@@ -139,9 +142,10 @@ int track_rf_phase_resolved_gauss(
         if (residual >= RF_PHASE_RESOLVED_GAUSS_TOLERANCE) continue;
 
         // The cell ends where the particle can still move along Z.
-        xt_float_or_tpsa result[6], check[6];
+        xt_float_or_tpsa result[6];
         for (int j = 0; j < 6; ++j) result[j] = q[j] + h * (values[0][j] + values[1][j]) * .5;
-        status = track_rf_phase_resolved_flow(result, z + h, Q, source, check);
+        track_rf_field_polynomials(z + h, source, endpoint);
+        status = track_rf_phase_resolved_flow(result, endpoint, Q, source, endpoint_flow);
         if (status != RF_MODEL_OK) return status;
         if (stages_out)
             for (int i = 0; i < 2; ++i)
@@ -157,19 +161,19 @@ int track_rf_phase_resolved_gauss(
 GPUFUN
 int track_rf_phase_resolved_spin_generator(
     const double q[6],
-    double z,
+    const RFFieldPolynomials* polynomials,
     double Q,
     const RFSource* source,
     double anomaly,
     double G[9]
 ) {
     RFSpinField field;
-    int status = track_rf_spin_fields(q, z, source, &field);
+    int status = track_rf_spin_fields_from_polynomials(q, source, polynomials, &field);
     if (status != RF_MODEL_OK) return status;
 
     // Kinetic momenta: the potential's transverse part taken from the canonical.
     RFPotential potential;
-    track_rf_field_potential(q, z, source, &potential);
+    track_rf_field_potential_from_polynomials(q, source, polynomials, &potential);
     track_rf_magnet_potential(q, source, &potential);
     const double gamma = q[5] - Q * potential.a[3];
     double u[3] = {q[3] - Q * potential.a[0], q[4] - Q * potential.a[1], 0.};
@@ -195,19 +199,18 @@ int track_rf_phase_resolved_spin_generator(
 GPUFUN
 int track_rf_phase_resolved_spin_rotation(
     const double stages[12],
-    double z,
+    const RFFieldPolynomials nodes[2],
     double h,
     double Q,
     const RFSource* source,
     double anomaly,
     double out[9]
 ) {
-    const double C[2] = RF_GAUSS_C;
     const double A[2][2] = RF_GAUSS_A;
     double G[2][9], matrix[6][9], solution[6][3];
     for (int i = 0; i < 2; ++i) {
         const int status = track_rf_phase_resolved_spin_generator(
-            stages + 6 * i, z + C[i] * h, Q, source, anomaly, G[i]);
+            stages + 6 * i, &nodes[i], Q, source, anomaly, G[i]);
         if (status != RF_MODEL_OK) return status;
     }
 
@@ -287,13 +290,17 @@ int track_rf_phase_resolved_spin_cell(
     double Q,
     const RFSource* source,
     double anomaly,
+    RFFieldPolynomials* polynomials,
+    const RFFieldPolynomials nodes[2],
+    double endpoint_flow[6],
     double out[6],
     double stages[12]
 ) {
     double endpoint[6], rotation[9];
-    int status = track_rf_phase_resolved_gauss(q, z, h, Q, source, endpoint, stages);
+    int status = track_rf_phase_resolved_gauss(q, z, h, Q, source, polynomials, nodes,
+                                               endpoint_flow, endpoint, stages);
     if (status == RF_MODEL_OK)
-        status = track_rf_phase_resolved_spin_rotation(stages, z, h, Q, source, anomaly,
+        status = track_rf_phase_resolved_spin_rotation(stages, nodes, h, Q, source, anomaly,
                                                        rotation);
     if (status == RF_MODEL_OK) {
         double next[3];
@@ -319,34 +326,40 @@ int track_rf_phase_resolved_cell(
     xt_float_or_tpsa_arg Q,
     const RFSource* source,
     const RFEffects* effects,
+    RFFieldPolynomials* endpoint,
+    xt_float_or_tpsa endpoint_flow[6],
     xt_float_or_tpsa out[6],
     double mean_loss[5]
 ) {
+    const double C[2] = RF_GAUSS_C;
+    RFFieldPolynomials nodes[2];
+    for (int i = 0; i < 2; ++i)
+        track_rf_field_polynomials(z + C[i] * h, source, &nodes[i]);
     int status;
 #ifndef XTRACK_TPSA_TRACK
     double stages[12];
     if (effects && effects->spin)
         status = track_rf_phase_resolved_spin_cell(q, effects->spin, z, h, Q,
-                                                   source, effects->anomaly, out, stages);
+                                                   source, effects->anomaly, endpoint, nodes,
+                                                   endpoint_flow, out, stages);
     else
-        status = track_rf_phase_resolved_gauss(q, z, h, Q, source, out,
-                                              mean_loss ? stages : NULL);
+        status = track_rf_phase_resolved_gauss(q, z, h, Q, source, endpoint, nodes,
+                                              endpoint_flow, out, mean_loss ? stages : NULL);
 #else
-    status = track_rf_phase_resolved_gauss(q, z, h, Q, source, out, NULL);
+    status = track_rf_phase_resolved_gauss(q, z, h, Q, source, endpoint, nodes,
+                                          endpoint_flow, out, NULL);
 #endif
     if (status != RF_MODEL_OK) return status;
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     if (mean_loss) {
-        const double C[2] = RF_GAUSS_C;
         for (int i = 0; i < 2; ++i) {
-            const double Z = z + C[i] * h;
             double* stage = stages + 6 * i;
             RFPotential potential;
-            track_rf_field_potential(stage, Z, source, &potential);
+            track_rf_field_potential_from_polynomials(stage, source, &nodes[i], &potential);
             track_rf_magnet_potential(stage, source, &potential);
             double u[6] = {stage[0], stage[1], stage[2], stage[3] - Q * potential.a[0],
                            stage[4] - Q * potential.a[1], stage[5] - Q * potential.a[3]};
-            status = track_rf_radiation_mean(effects, source, Q, u, Z, 0.,
+            status = track_rf_radiation_mean(effects, source, Q, u, z + C[i] * h, &nodes[i], 0.,
                                              .5 * h / source->k, mean_loss);
             if (status != RF_MODEL_OK) return status;
         }
@@ -377,7 +390,10 @@ int track_rf_phase_resolved_body(
     if (integrator == RF_INTEGRATOR_YOSHIDA6) count = track_rf_composition(2, 2, substeps);
     if (integrator == RF_INTEGRATOR_YOSHIDA8) count = track_rf_composition(2, 3, substeps);
 
-    int status = RF_MODEL_OK;
+    RFFieldPolynomials endpoint;
+    track_rf_field_polynomials(*z, source, &endpoint);
+    xt_float_or_tpsa endpoint_flow[6];
+    int status = track_rf_phase_resolved_flow(q, &endpoint, Q, source, endpoint_flow);
     for (int64_t cell = 0; status == RF_MODEL_OK && cell < cells; ++cell) {
         double* mean = NULL;
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
@@ -388,7 +404,8 @@ int track_rf_phase_resolved_body(
         for (int sub = 0; status == RF_MODEL_OK && sub < count; ++sub) {
             const xt_float_or_tpsa step = h * substeps[sub];
             xt_float_or_tpsa next[6];
-            status = track_rf_phase_resolved_cell(q, *z, step, Q, source, effects, next, mean);
+            status = track_rf_phase_resolved_cell(q, *z, step, Q, source, effects, &endpoint,
+                                                  endpoint_flow, next, mean);
             if (status == RF_MODEL_OK) {
                 for (int j = 0; j < 6; ++j) q[j] = next[j];
                 *z += step;
@@ -399,12 +416,15 @@ int track_rf_phase_resolved_body(
         // the energy outside the potential.
         if (status == RF_MODEL_OK && effects && effects->radiation_flag > 0) {
             RFPotential potential;
-            track_rf_field_potential(q, *z, source, &potential);
+            track_rf_field_potential_from_polynomials(q, source, &endpoint, &potential);
             track_rf_magnet_potential(q, source, &potential);
             double u[6] = {q[0], q[1], q[2], q[3] - Q * potential.a[0],
                            q[4] - Q * potential.a[1], q[5] - Q * potential.a[3]};
             status = track_rf_radiate_state(effects, u, q, start_xy, source->k, 0.,
                                             source, mean);
+            // Radiation changes the state at the endpoint used by the next cell.
+            if (status == RF_MODEL_OK && cell + 1 < cells)
+                status = track_rf_phase_resolved_flow(q, &endpoint, Q, source, endpoint_flow);
         }
 #endif
     }

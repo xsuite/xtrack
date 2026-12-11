@@ -410,6 +410,29 @@ def test_cavity_phase_resolved_radial_orders(radial_order):
     xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=1e-10 * 3e6 * length)
 
 
+
+@pytest.mark.parametrize('amplitude', [0., 1.], ids=['travelling', 'standing'])
+@allow_kernel_compilation
+def test_luminal_wave_body_is_independent_of_radial_order(amplitude):
+    # For k_z = omega/c, (1 + d_Z^2) P = 0. The radial expansion
+    # terminates at its leading term; the hard faces are not part of this limit.
+    settings = dict(model='_phase-resolved', length=5 * HALF_WAVE, voltage=3e6,
+                    frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=amplitude,
+                    num_kicks=128, _rf_edge_entry_active=False, _rf_edge_exit_active=False)
+    ends = []
+    for order in (2, 4, 6, 8):
+        cavity = xt.Cavity(radial_order=order, **settings)
+        particles = xt.Particles('electron', gamma0=10.,
+                                 **{**LAUNCHES, 'x': [1e-2, -8e-3, 5e-3]},
+                                 spin_x=.6, spin_z=.8)
+        cavity.track(particles)
+        assert np.all(particles.state == 1)
+        ends.append(np.array([getattr(particles, name) for name in
+                             ('x', 'px', 'y', 'py', 'zeta', 'delta', 'spin_x', 'spin_y', 'spin_z')]))
+    for end in ends[1:]:
+        np.testing.assert_array_equal(end, ends[0])
+
+
 @pytest.mark.parametrize('radial_order', [2, 4, 6, 8])
 @pytest.mark.parametrize('amplitude', [0., 1.], ids=['travelling', 'standing'])
 @pytest.mark.parametrize('species, gamma, gradient', [('proton', 1.3, 3e6),

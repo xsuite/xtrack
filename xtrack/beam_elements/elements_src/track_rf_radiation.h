@@ -108,8 +108,8 @@ int track_rf_radiate_static(const RFEffects* effects, const RFSource* source, do
 // moments, so the sampled spectrum uses positive averages.
 GPUFUN
 int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, double Q,
-                            const double q[6], double Z, double solenoid, double length,
-                            double loss[5]) {
+                            const double q[6], double Z, const RFFieldPolynomials* polynomials,
+                            double solenoid, double length, double loss[5]) {
     LocalParticle* part = effects->part;
     if (effects->reference_replay && part->ipart != 0) return RF_MODEL_OK;
     const double charge_ratio = LocalParticle_get_charge_ratio(part);
@@ -127,7 +127,9 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
     const double n[3] = {px / p, py / p, pz / p};
     const double beta[3] = {px / gamma, py / gamma, pz / gamma};
     RFSpinField field;
-    const int status = track_rf_spin_fields(q, Z, source, &field);
+    const int status = polynomials
+        ? track_rf_spin_fields_from_polynomials(q, source, polynomials, &field)
+        : track_rf_spin_fields(q, Z, source, &field);
     if (status != RF_MODEL_OK) return status;
     double force[3], along = 0., across2 = 0.;
     track_rf_cross(beta, field.B, force);
@@ -166,7 +168,7 @@ int track_rf_radiation_interval(const RFEffects* effects, const RFSource* source
                                 double loss[5]) {
     if (effects->reference_replay && effects->part->ipart != 0) return RF_MODEL_OK;
     if (source->forward == 0. && source->backward == 0.)
-        return track_rf_radiation_mean(effects, source, Q, q, Z, solenoid, length, loss);
+        return track_rf_radiation_mean(effects, source, Q, q, Z, NULL, solenoid, length, loss);
     const double phase_span = 2. * fabs(length * source->k)
                               * (1. / source->reference_beta + fabs(source->carrier));
     if (!(phase_span / (.5 * PI) < (double)INT64_MAX)) return RF_MODEL_ARGUMENT;
@@ -181,7 +183,7 @@ int track_rf_radiation_interval(const RFEffects* effects, const RFSource* source
             const double offset = width * (j + .5 + .5 * nodes[i] - .5 * cells);
             double stage[6] = {q[0], q[1], q[2] + offset / source->reference_beta,
                                q[3], q[4], q[5]};
-            const int status = track_rf_radiation_mean(effects, source, Q, stage, Z + offset,
+            const int status = track_rf_radiation_mean(effects, source, Q, stage, Z + offset, NULL,
                 solenoid, .5 * weights[i] * length / cells, loss);
             if (status != RF_MODEL_OK) return status;
         }

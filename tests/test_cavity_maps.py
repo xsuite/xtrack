@@ -34,6 +34,25 @@ def test_cavity_zero_voltage_and_frequency_with_cells(model, overlapped):
         xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-14)
 
 
+@pytest.mark.parametrize('radial_order', [2, 4, 6, 8])
+def test_disabled_phase_resolved_cavity_drifts(radial_order):
+    """The field-free limit is independent of the wave number and radial order."""
+    start = xt.Particles('proton', p0c=1e9, x=1e-3, px=1e-4,
+                         y=1e-3, py=-2e-4, zeta=1e-3)
+    reference = start.copy()
+    xt.DriftExact(length=.5).track(reference)
+    for frequency in (0., FREQUENCY, 1e-50):
+        cavity = xt.Cavity(model='_phase-resolved', length=.5, voltage=0.,
+                           frequency=frequency, phase=np.pi/2, n_cells=1,
+                           radial_order=radial_order, num_kicks=2)
+        particles = start.copy()
+        cavity.track(particles)
+        assert particles.state[0] == 1
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+            xo.assert_allclose(getattr(particles, name), getattr(reference, name),
+                               rtol=0, atol=1e-14)
+
+
 @pytest.mark.parametrize('model', MODELS)
 def test_cavity_neutral_reference_drifts(model):
     start = xt.Particles(q0=0., mass0=939.565e6, p0c=1e9, x=.001, px=.01,

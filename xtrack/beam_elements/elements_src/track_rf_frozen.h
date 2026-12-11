@@ -208,7 +208,7 @@ int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* s
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
             if (status == RF_MODEL_OK && radiating) {
                 for (int j = 3; j < 6; ++j) stage[j] = .5 * (stage[j] + state[j]);
-                status = track_rf_radiation_mean(effects, &wave, frozen->Q, stage, 0.,
+                status = track_rf_radiation_mean(effects, &wave, frozen->Q, stage, 0., NULL,
                                                  frozen->solenoid, w * length, mean_loss);
             }
 #endif

@@ -49,7 +49,7 @@ enum RFModel {
 #define RF_INTEGRATOR_YOSHIDA8 5
 
 // The radial series keep E_z to r^radial_order: M = radial_order / 2 terms in
-// r^2, from the profile's jets 0 to 2M, and 2M + 1 for the fields.
+// r^2, from the profile's jets 0 to 2M.
 #define RF_MODEL_MAX_RADIAL_ORDER 8
 #define RF_MODEL_JETS (RF_MODEL_MAX_RADIAL_ORDER + 2)
 // A field table holds jets 0 to TABLE_JETS - 1: each interpolated jet takes the
@@ -398,6 +398,7 @@ void track_rf_field_profile_direct(
     const xt_float_or_tpsa strengths[2] = {source->forward, source->backward};
     for (int j = 0; j < orders; ++j) real[j] = imag[j] = 0.;
     for (int wave = 0; wave < 2; ++wave) {
+        if (xt_float_or_tpsa_is_zero(strengths[wave])) continue;
         const xt_float_or_tpsa nu = (wave ? -1. : 1.) * source->carrier;
         xt_float_or_tpsa term_re = strengths[wave] * cos(phases[wave]);
         xt_float_or_tpsa term_im = strengths[wave] * sin(phases[wave]);
@@ -424,53 +425,91 @@ void track_rf_field_profile(
     track_rf_field_profile_direct(z, source, real, imag, orders);
 }
 
-// The RF potential in the temporal gauge, to radial_order / 2 terms in r^2, and
-// its first derivatives. From Maxwell's equations, with P_n = (1 + d_Z^2)^n of
-// the on-axis profile: A_z = -sum_{n<=M} (-1/4)^n / n!^2 r^2n P_n and
-// A_perp = r_perp sum_{n<M} (-1/4)^n / (2 n! (n+1)!) r^2n P_n'.
+// Radial polynomial coefficients of the RF potential in the temporal gauge,
+// as complex spatial amplitudes. They depend on Z but not on the stage state:
+// P_n = (1 + d_Z^2)^n P, A_z = -sum_n (-1/4)^n / n!^2 r^2n P_n and
+// A_perp = r_perp sum_n (-1/4)^n / (2 n! (n+1)!) r^2n P_n'.
+typedef struct {
+    xt_float_or_tpsa axial[2][RF_MODEL_MAX_RADIAL_ORDER / 2 + 1];
+    xt_float_or_tpsa radial[2][RF_MODEL_MAX_RADIAL_ORDER / 2];
+} RFFieldPolynomials;
+
 GPUFUN
-void track_rf_field_potential(
-    const xt_float_or_tpsa q[6],
+void track_rf_field_polynomials(
     xt_float_or_tpsa_arg z,
     const RFSource* source,
+    RFFieldPolynomials* polynomials
+) {
+    const int M = (int)(source->radial_order / 2), jets = 2 * M + 1;
+    if (xt_float_or_tpsa_is_zero(source->forward) && xt_float_or_tpsa_is_zero(source->backward)) {
+        for (int part = 0; part < 2; ++part) {
+            for (int n = 0; n <= M; ++n) polynomials->axial[part][n] = 0.;
+            for (int n = 0; n < M; ++n) polynomials->radial[part][n] = 0.;
+        }
+        return;
+    }
+    if (source->num_harmonics == 0) {
+        // Both waves are eigenfunctions of 1 + d_Z^2, with the same eigenvalue.
+        // Form it directly to avoid cancellation of the higher jets at synchronism.
+        xt_float_or_tpsa profile[2][2];
+        track_rf_field_profile_direct(z, source, profile[0], profile[1], 2);
+        const xt_float_or_tpsa eigenvalue = (1. - source->carrier) * (1. + source->carrier);
+        for (int part = 0; part < 2; ++part) {
+            xt_float_or_tpsa axial = profile[part][0], radial = .5 * profile[part][1];
+            for (int n = 0; n <= M; ++n) {
+                polynomials->axial[part][n] = axial;
+                if (n < M) polynomials->radial[part][n] = radial;
+                axial *= -.25 * eigenvalue / ((n + 1.) * (n + 1.));
+                radial *= -.25 * eigenvalue / ((n + 1.) * (n + 2.));
+            }
+        }
+        return;
+    }
+    xt_float_or_tpsa profile[2][RF_MODEL_JETS];
+    track_rf_field_profile(z, source, profile[0], profile[1], jets);
+    double axial = 1., radial = .5;
+    for (int n = 0; n <= M; ++n) {
+        for (int part = 0; part < 2; ++part) {
+            polynomials->axial[part][n] = axial * profile[part][0];
+            if (n < M) polynomials->radial[part][n] = radial * profile[part][1];
+            for (int j = 0; j + 2 < jets - 2 * n; ++j)
+                profile[part][j] += profile[part][j + 2];
+        }
+        axial *= -.25 / ((n + 1.) * (n + 1.));
+        radial *= -.25 / ((n + 1.) * (n + 2.));
+    }
+}
+
+// Potential and its first derivatives, from the fixed spatial coefficients.
+// Horner evaluation in r^2 returns each polynomial and its derivative.
+GPUFUN
+void track_rf_field_potential_from_polynomials(
+    const xt_float_or_tpsa* q,
+    const RFSource* source,
+    const RFFieldPolynomials* polynomials,
     RFPotential* potential
 ) {
-    const int num_terms = (int)(source->radial_order / 2);
-    const int num_jets = 2 * num_terms + 1;
-    xt_float_or_tpsa real[RF_MODEL_JETS], imag[RF_MODEL_JETS];
-    xt_float_or_tpsa profile_sin[RF_MODEL_JETS], profile_cos[RF_MODEL_JETS];
-    track_rf_field_profile(z, source, real, imag, num_jets);
-    const xt_float_or_tpsa sine = sin(q[2]), cosine = cos(q[2]);
-    for (int j = 0; j < num_jets; ++j) {
-        profile_sin[j] = real[j] * sine - imag[j] * cosine;
-        profile_cos[j] = real[j] * cosine + imag[j] * sine;
-    }
-
+    const int M = (int)(source->radial_order / 2);
     const xt_float_or_tpsa x = q[0], y = q[1], r2 = x * x + y * y;
-    xt_float_or_tpsa axial = 0., axial_d_time = 0., axial_d_r2 = 0.;
-    xt_float_or_tpsa radial = 0., radial_d_time = 0., radial_d_r2 = 0.;
-    xt_float_or_tpsa r2_power = 1., r2_power_d_r2 = 0.;   // r2^n and n r2^(n-1)
-    double axial_coefficient = 1.;                       // (-1/4)^n / n!^2
-    double radial_coefficient = .5;                      // (-1/4)^n / (2 n! (n+1)!)
-    for (int n = 0; n <= num_terms; ++n) {
-        axial += axial_coefficient * r2_power * profile_sin[0];
-        axial_d_time += axial_coefficient * r2_power * profile_cos[0];
-        axial_d_r2 += axial_coefficient * r2_power_d_r2 * profile_sin[0];
-        if (n < num_terms) {
-            radial += radial_coefficient * r2_power * profile_sin[1];
-            radial_d_time += radial_coefficient * r2_power * profile_cos[1];
-            radial_d_r2 += radial_coefficient * r2_power_d_r2 * profile_sin[1];
+    const xt_float_or_tpsa sine = sin(q[2]), cosine = cos(q[2]);
+    xt_float_or_tpsa a[2], da[2], b[2], db[2];
+    for (int part = 0; part < 2; ++part) {
+        a[part] = polynomials->axial[part][M];
+        da[part] = 0.;
+        b[part] = db[part] = 0.;
+        for (int n = M - 1; n >= 0; --n) {
+            da[part] = da[part] * r2 + a[part];
+            a[part] = a[part] * r2 + polynomials->axial[part][n];
+            db[part] = db[part] * r2 + b[part];
+            b[part] = b[part] * r2 + polynomials->radial[part][n];
         }
-        // The jets become those of P_(n+1), in place.
-        for (int j = 0; j + 2 < num_jets - 2 * n; ++j) {
-            profile_sin[j] += profile_sin[j + 2];
-            profile_cos[j] += profile_cos[j + 2];
-        }
-        r2_power_d_r2 = (double)(n + 1) * r2_power;
-        r2_power = r2_power * r2;
-        axial_coefficient *= -.25 / ((n + 1.) * (n + 1.));
-        radial_coefficient *= -.25 / ((n + 1.) * (n + 2.));
     }
+    const xt_float_or_tpsa axial = a[0] * sine - a[1] * cosine;
+    const xt_float_or_tpsa axial_d_time = a[0] * cosine + a[1] * sine;
+    const xt_float_or_tpsa axial_d_r2 = da[0] * sine - da[1] * cosine;
+    const xt_float_or_tpsa radial = b[0] * sine - b[1] * cosine;
+    const xt_float_or_tpsa radial_d_time = b[0] * cosine + b[1] * sine;
+    const xt_float_or_tpsa radial_d_r2 = db[0] * sine - db[1] * cosine;
 
     for (int i = 0; i < 4; ++i) {
         potential->a[i] = 0.;
@@ -500,6 +539,7 @@ void track_rf_magnet_potential(
     const RFSource* source,
     RFPotential* potential
 ) {
+    if (source->order < 0 && xt_float_or_tpsa_is_zero(source->ks)) return;
     const xt_float_or_tpsa x = q[0] / source->k, y = q[1] / source->k;
     const xt_float_or_tpsa solenoid = .5 * source->magnetic_scale * source->ks;
     potential->a[0] -= solenoid * y;
@@ -624,10 +664,9 @@ void track_rf_spin_carrier(const RFEffects* effects, double strength, double nu,
 }
 
 #ifndef XTRACK_TPSA_TRACK
-// The fields that turn the spin, per unit charge in the scaled units, with their
-// derivatives along T, X, Y and Z (rows).
+// The fields that turn the spin and cause radiation, in scaled units.
 typedef struct {
-    double E[3], B[3], dE[4][3], dB[4][3];
+    double E[3], B[3];
 } RFSpinField;
 
 GPUFUN
@@ -637,85 +676,59 @@ void track_rf_cross(const double a[3], const double b[3], double c[3]) {
     c[2] = a[0] * b[1] - a[1] * b[0];
 }
 
-// Jets of the on-axis field e^{iT} conj(P^(n)) as C + i S.
-// The field continues past the faces as the orbit's profile does: a
-// composition's substeps reach beyond them, and the faces act at the planes.
+// The fields at the stage from the same radial polynomials as the potential.
+// E_z = Re[e^(-iT) sum a_n r^(2n)], E_perp = -r_perp Re[e^(-iT) sum b_n r^(2n)],
+// c B_perp uses a_n/(2(n+1)) through n < M (the radial magnetic series).
 GPUFUN
-int track_rf_spin_profile(
-    double T,
-    double z,
+int track_rf_spin_fields_from_polynomials(
+    const double q[6],
     const RFSource* source,
-    int jets,
-    double S[],
-    double C[]
+    const RFFieldPolynomials* polynomials,
+    RFSpinField* field
 ) {
-    if (source->num_harmonics > 0) {
-        double re[RF_MODEL_JETS], im[RF_MODEL_JETS];
-        track_rf_field_profile(z, source, re, im, jets);
-        for (int n = 0; n < jets; ++n) {
-            C[n] = cos(T) * re[n] + sin(T) * im[n];
-            S[n] = sin(T) * re[n] - cos(T) * im[n];
-            if (!isfinite(S[n]) || !isfinite(C[n])) return RF_MODEL_NONFINITE;
+    const int M = (int)(source->radial_order / 2);
+    const double x = q[0], y = q[1], r2 = x * x + y * y;
+    const double sine = sin(q[2]), cosine = cos(q[2]);
+    double Ez = 0., K = 0., L = 0.;
+    for (int n = M; n >= 0; --n) {
+        const double re = polynomials->axial[0][n], im = polynomials->axial[1][n];
+        Ez = Ez * r2 + re * cosine + im * sine;
+        if (n < M) {
+            K = K * r2 + polynomials->radial[0][n] * cosine
+                       + polynomials->radial[1][n] * sine;
+            L = L * r2 + (re * sine - im * cosine) / (2. * (n + 1.));
         }
-        return RF_MODEL_OK;
     }
-    const double nu = xt_float_or_tpsa_const_part(source->carrier);
-    const double amplitude[2] = {xt_float_or_tpsa_const_part(source->forward),
-                                 xt_float_or_tpsa_const_part(source->backward)};
-    const double counter_phase = xt_float_or_tpsa_const_part(source->counter_phase);
-    double sine[2], cosine[2];
-    for (int wave = 0; wave < 2; ++wave) {
-        const double w = wave ? nu : -nu, spatial = w * z + (wave ? counter_phase : 0.);
-        sine[wave] = sin(T + spatial);
-        cosine[wave] = cos(T + spatial);
-    }
-    for (int n = 0; n < jets; ++n) {
-        S[n] = C[n] = 0.;
-        // d^n/dZ^n of each wave turns it by (i w)^n: a power and a quarter turn.
-        for (int wave = 0; wave < 2; ++wave) {
-            const double w = wave ? nu : -nu, factor = amplitude[wave] * pow(w, n);
-            const int quadrant = n % 4;
-            const double s = quadrant == 0 ? sine[wave] : quadrant == 1 ? cosine[wave]
-                           : quadrant == 2 ? -sine[wave] : -cosine[wave];
-            const double c = quadrant == 0 ? cosine[wave] : quadrant == 1 ? -sine[wave]
-                           : quadrant == 2 ? -cosine[wave] : sine[wave];
-            S[n] += factor * s;
-            C[n] += factor * c;
+    field->E[0] = -x * K;
+    field->E[1] = -y * K;
+    field->E[2] = Ez;
+    field->B[0] = y * L;
+    field->B[1] = -x * L;
+    field->B[2] = 0.;
+    // The static fields, the curl of the orbit's static potential: the solenoid's
+    // B_z, and B_y + i B_x = c sum (kn + i sn) w^n / n! with w = (X + iY) / k.
+    field->B[2] += source->magnetic_scale * source->ks / source->k;
+    if (source->order >= 0) {
+        const double k = source->k, c = source->magnetic_scale / (source->length * k);
+        const double wx = x / k, wy = y / k;
+        double re = 1., im = 0., by = 0., bx = 0.;
+        for (int64_t n = 0; n <= source->order; ++n) {
+            const double kn = track_rf_magnet_coefficient(source, n, 0);
+            const double sn = track_rf_magnet_coefficient(source, n, 1);
+            by += c * (kn * re - sn * im);
+            bx += c * (kn * im + sn * re);
+            const double next = (re * wx - im * wy) / (n + 1.);
+            im = (re * wy + im * wx) / (n + 1.);
+            re = next;
         }
-        if (!isfinite(S[n]) || !isfinite(C[n])) return RF_MODEL_NONFINITE;
+        field->B[0] += bx;
+        field->B[1] += by;
     }
+    for (int j = 0; j < 3; ++j)
+        if (!isfinite(field->E[j]) || !isfinite(field->B[j])) return RF_MODEL_NONFINITE;
     return RF_MODEL_OK;
 }
 
-// The radial sums of the fields from jets 0 to 2M of a profile F, with
-// P_n = (1 + d_Z^2)^n F: E_z's sum_{n<=M} (-1/4)^n / n!^2 r^2n P_n, then
-// sum_{n<M} (-1/4)^n / (2 n! (n+1)!) r^2n of P_n and of P_n', each followed by
-// its derivative along r^2.
-GPUFUN
-void track_rf_spin_series(const double F[], int M, double r2, double sums[6]) {
-    double P[RF_MODEL_JETS];
-    for (int j = 0; j <= 2 * M; ++j) P[j] = F[j];
-    for (int i = 0; i < 6; ++i) sums[i] = 0.;
-    double r2_power = 1., r2_power_d_r2 = 0.;
-    double axial_coefficient = 1., radial_coefficient = .5;
-    for (int n = 0; n <= M; ++n) {
-        sums[0] += axial_coefficient * r2_power * P[0];
-        sums[1] += axial_coefficient * r2_power_d_r2 * P[0];
-        if (n < M) {
-            sums[2] += radial_coefficient * r2_power * P[0];
-            sums[3] += radial_coefficient * r2_power_d_r2 * P[0];
-            sums[4] += radial_coefficient * r2_power * P[1];
-            sums[5] += radial_coefficient * r2_power_d_r2 * P[1];
-        }
-        for (int j = 0; j + 2 <= 2 * (M - n); ++j) P[j] += P[j + 2];
-        r2_power_d_r2 = (double)(n + 1) * r2_power;
-        r2_power *= r2;
-        axial_coefficient *= -.25 / ((n + 1.) * (n + 1.));
-        radial_coefficient *= -.25 / ((n + 1.) * (n + 2.));
-    }
-}
-
-// The RF fields and their derivatives at q, to the source's radial order.
 GPUFUN
 int track_rf_spin_fields(
     const double q[6],
@@ -723,82 +736,9 @@ int track_rf_spin_fields(
     const RFSource* source,
     RFSpinField* field
 ) {
-    const int M = (int)(source->radial_order / 2);
-    double S[RF_MODEL_JETS], C[RF_MODEL_JETS];
-    const int status = track_rf_spin_profile(q[2], z, source, 2 * M + 2, S, C);
-    if (status != RF_MODEL_OK) return status;
-    const double x = q[0], y = q[1], r2 = x * x + y * y;
-    double sine[6], cosine[6];
-    track_rf_spin_series(S, M, r2, sine);
-    track_rf_spin_series(C, M, r2, cosine);
-    const double K = cosine[4], L = sine[2];
-    field->E[0] = -x * K;
-    field->E[1] = -y * K;
-    field->E[2] = cosine[0];
-    field->B[0] = y * L;
-    field->B[1] = -x * L;
-    field->B[2] = 0.;
-    for (int axis = 0; axis < 4; ++axis) {
-        const double dx = axis == 1, dy = axis == 2, dr = 2. * (x * dx + y * dy);
-        double ds[RF_MODEL_JETS] = {0.}, dc[RF_MODEL_JETS] = {0.};
-        for (int j = 0; j <= 2 * M; ++j) {
-            if (axis == 0) {   // along T
-                ds[j] = C[j];
-                dc[j] = -S[j];
-            }
-            if (axis == 3) {   // along Z
-                ds[j] = S[j + 1];
-                dc[j] = C[j + 1];
-            }
-        }
-        double dsine[6], dcosine[6];
-        track_rf_spin_series(ds, M, r2, dsine);
-        track_rf_spin_series(dc, M, r2, dcosine);
-        const double dK = dr * cosine[5] + dcosine[4], dL = dr * sine[3] + dsine[2];
-        field->dE[axis][0] = -dx * K - x * dK;
-        field->dE[axis][1] = -dy * K - y * dK;
-        field->dE[axis][2] = dr * cosine[1] + dcosine[0];
-        field->dB[axis][0] = dy * L + y * dL;
-        field->dB[axis][1] = -dx * L - x * dL;
-        field->dB[axis][2] = 0.;
-    }
-    // The static fields, the curl of the orbit's static potential: the solenoid's
-    // B_z, and B_y + i B_x = c sum (kn + i sn) w^n / n! with w = (X + iY) / k, whose X
-    // and Y derivatives are F'/k and i F'/k.
-    field->B[2] += source->magnetic_scale * source->ks / source->k;
-    if (source->order >= 0) {
-        const double k = source->k, c = source->magnetic_scale / (source->length * k);
-        const double wx = x / k, wy = y / k;
-        double re = 1., im = 0., by = 0., bx = 0., dby = 0., dbx = 0.;
-        for (int64_t n = 0; n <= source->order; ++n) {
-            const double kn = track_rf_magnet_coefficient(source, n, 0);
-            const double sn = track_rf_magnet_coefficient(source, n, 1);
-            by += c * (kn * re - sn * im);
-            bx += c * (kn * im + sn * re);
-            if (n < source->order) {
-                const double kn1 = track_rf_magnet_coefficient(source, n + 1, 0);
-                const double sn1 = track_rf_magnet_coefficient(source, n + 1, 1);
-                dby += c * (kn1 * re - sn1 * im) / k;
-                dbx += c * (kn1 * im + sn1 * re) / k;
-            }
-            const double next = (re * wx - im * wy) / (n + 1.);
-            im = (re * wy + im * wx) / (n + 1.);
-            re = next;
-        }
-        field->B[0] += bx;
-        field->B[1] += by;
-        field->dB[1][0] += dbx;
-        field->dB[1][1] += dby;
-        field->dB[2][0] += dby;
-        field->dB[2][1] -= dbx;
-    }
-    for (int j = 0; j < 3; ++j) {
-        if (!isfinite(field->E[j]) || !isfinite(field->B[j])) return RF_MODEL_NONFINITE;
-        for (int axis = 0; axis < 4; ++axis)
-            if (!isfinite(field->dE[axis][j]) || !isfinite(field->dB[axis][j]))
-                return RF_MODEL_NONFINITE;
-    }
-    return RF_MODEL_OK;
+    RFFieldPolynomials polynomials;
+    track_rf_field_polynomials(z, source, &polynomials);
+    return track_rf_spin_fields_from_polynomials(q, source, &polynomials, field);
 }
 
 // Thomas-BMT precession rate at kinetic momentum u, per unit time in the scaled
