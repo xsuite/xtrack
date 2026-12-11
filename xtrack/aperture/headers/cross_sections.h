@@ -459,9 +459,16 @@ void cross_sections_at_s(
     #endif
 
     int64_t bound_idx = -1;
-    IF_OMP_PRAGMA("omp parallel for firstprivate(bound_idx)")
+    float_type previous_s = -INFINITY;
+    IF_OMP_PRAGMA("omp parallel for firstprivate(bound_idx, previous_s)")
     for (uint32_t i = 0; i < num_cross_sections; i++)
     {
+        const float_type target_s = SurveyData_get_s(survey_at_s, i);
+        // The active-bound search can only advance from its previous position.
+        if (!(target_s >= previous_s)) {
+            bound_idx = -1;
+        }
+        previous_s = target_s;
         float_type* cross_section = cross_sections ? cross_sections + i * len_points * 2 : NULL;
 
         bound_idx = cross_section_at_s(
