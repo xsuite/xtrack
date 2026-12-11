@@ -24,8 +24,9 @@ void ThinSliceRBend_prepare_magnet(
         LocalParticle* part0
 ) {
 
-    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
-    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, backtrack);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, backtrack);
 
     // clang-format off
     MagnetSettings magnet;

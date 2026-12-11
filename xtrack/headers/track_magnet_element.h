@@ -34,7 +34,6 @@
 #endif
 
 
-
 /* The plan of a magnet: the magnet (ELEMENT_NAME_prepare_magnet) and its
    misalignment, applied by track_magnet_particles. Not inlined: the classes
    prepared in one switch (prepare_magnet_plan) would add up their frames.

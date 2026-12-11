@@ -61,32 +61,31 @@ from .general import _pkg_root
 
 _PLANS_HEADER = _pkg_root.joinpath("headers/track_magnet_plans.h")
 
-# The plan, as xobjects structs (the C code reads them with the getters of
-# xobjects). A field marked FT holds a strength: a double, or in TPSA builds
-# the TPSA held in place (XT_FT, track_magnet_edge.h). Arrays the plan refers
-# to (multipoles, radiation record) are held by address.
-_FT = xo.Float64
+# Plan representation: Xobjects structs, accessed in C through magnet_plan.h.
+# _FLOAT_OR_TPSA marks scalar/TPSA storage (XT_FLOAT_OR_TPSA_REF in common.h).
+# Multipole arrays and radiation records are stored by address.
+_FLOAT_OR_TPSA = xo.Float64
 _ADDR = xo.Int64
 
 
 class MagnetField(xo.Struct):
-    knorm = _FT[4]  # MAGNET_K_ORDER + 1
-    kskew = _FT[4]
+    knorm = _FLOAT_OR_TPSA[4]  # MAGNET_K_ORDER + 1
+    kskew = _FLOAT_OR_TPSA[4]
     k_order = xo.Int64
     knl = _ADDR
     ksl = _ADDR
     kl_order = xo.Int64
     knl_scale = xo.Float64
     length = xo.Float64
-    ks = _FT
+    ks = _FLOAT_OR_TPSA
     x0_solenoid = xo.Float64
     y0_solenoid = xo.Float64
     # Derived when a face is active (MagnetField_prepare, MagnetFace_prepare)
-    k0 = _FT
-    k1 = _FT
-    k1s = _FT
-    r21 = _FT[2]  # linear edge, [is_exit_face]
-    r43 = _FT[2]
+    k0 = _FLOAT_OR_TPSA
+    k1 = _FLOAT_OR_TPSA
+    k1s = _FLOAT_OR_TPSA
+    r21 = _FLOAT_OR_TPSA[2]  # linear edge, [is_exit_face]
+    r43 = _FLOAT_OR_TPSA[2]
     has_mult = xo.UInt8
 
 
@@ -127,11 +126,12 @@ class MagnetFace(xo.Struct):
     quad_lw_g1 = xo.Float64
     quad_lw_g2 = xo.Float64
 
+
 class MagnetDrift(xo.Struct):
     model = xo.Int8
-    k0 = _FT
-    k1 = _FT
-    ks = _FT
+    k0 = _FLOAT_OR_TPSA
+    k1 = _FLOAT_OR_TPSA
+    ks = _FLOAT_OR_TPSA
     h = xo.Float64
     x0_solenoid = xo.Float64
     y0_solenoid = xo.Float64
@@ -142,13 +142,13 @@ class MagnetKick(xo.Struct):
     order = xo.Int64
     inv_factorial_order = xo.Float64
     factor_knl_ksl = xo.Float64
-    knl_main = _FT[4]
-    ksl_main = _FT[4]
+    knl_main = _FLOAT_OR_TPSA[4]
+    ksl_main = _FLOAT_OR_TPSA[4]
     h = xo.Float64
     hxl = xo.Float64
     htot = xo.Float64
-    k0_h_coeff = _FT
-    k1_h_coeff = _FT
+    k0_h_coeff = _FLOAT_OR_TPSA
+    k1_h_coeff = _FLOAT_OR_TPSA
     rot_frame = xo.UInt8
     do_drift_correction = xo.UInt8
     is_empty = xo.UInt8
@@ -203,8 +203,8 @@ class MagnetPlan(xo.Struct):
     taper_from_delta = xo.UInt8
     taper = xo.Float64
     transform = MagnetTransform
-    knl_tot = _FT[21]  # MAGNET_MAX_MULTIPOLE_ORDER + 1
-    ksl_tot = _FT[21]
+    knl_tot = _FLOAT_OR_TPSA[21]  # MAGNET_MAX_MULTIPOLE_ORDER + 1
+    ksl_tot = _FLOAT_OR_TPSA[21]
 
 
 # The size of a plan, for the TPSA plans made in C (MagnetPlanTpsaStorage)
@@ -282,7 +282,7 @@ def track_line_cases(magnet_ids):
 {case_labels}
                         {{
 #ifdef XTRACK_TPSA_TRACK
-                            // The plan holds TPSA values: it is prepared here, in the plan of the call
+                            // Prepare the TPSA plan of this magnet.
                             const MagnetPlan plan = magnet_plan_tpsa.plan();
                             prepare_magnet_plan(el, elem_type, plan, &lpart);
 #else
@@ -403,7 +403,7 @@ class MagnetPlans:
             track_flags=track_flags,
         )
 
-    def read(self, context, element_index):
+    def read(self, element_index):
         """Return the plan of the element ``element_index`` of the line, as it
         is in its slot (a ``MagnetPlan``)."""
         slot = np.searchsorted(self.element_of_slot, element_index)

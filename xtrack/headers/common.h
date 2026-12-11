@@ -8,6 +8,15 @@
 
 #include "xtrack/headers/track.h"
 
+// Access scalar/TPSA objects held in storage declared as doubles.
+// TPSA objects must already be constructed in that storage.
+#ifdef XTRACK_TPSA_TRACK
+    #define XT_FLOAT_OR_TPSA_REF(ptr) (*reinterpret_cast<xt_float_or_tpsa*>(ptr))
+#else
+    #define XT_FLOAT_OR_TPSA_REF(ptr) (*(ptr))
+#endif
+#define XT_FLOAT_OR_TPSA_PTR(ptr) (&XT_FLOAT_OR_TPSA_REF(ptr))
+
 // asin(z)/z, regular at z = 0 (series on the constant part, like MAD-NG asinc)
 GPUFUN
 xt_float_or_tpsa asinc(xt_float_or_tpsa_arg z) {

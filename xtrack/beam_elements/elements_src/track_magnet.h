@@ -5,7 +5,8 @@
 #ifndef XTRACK_TRACK_MAGNET_H
 #define XTRACK_TRACK_MAGNET_H
 
-#include "xtrack/headers/track.h"
+#include "xtrack/headers/common.h"
+#include "xtrack/beam_elements/elements_src/magnet_plan.h"
 #include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_structs.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_drift.h"
@@ -76,15 +77,6 @@ void magnet_total_multipoles(
 
 #include "xtrack/beam_elements/elements_src/track_magnet_kick.h"
 
-// The radiation record of a body (held by address in the plan)
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-GPUFUN XT_INLINE
-SynchrotronRadiationRecordData MagnetBody_radiation_record(const MagnetBody body) {
-    return (SynchrotronRadiationRecordData)(size_t)MagnetBody_get_radiation_record(body);
-}
-#endif
-
-
 // Apply the drift of a body over dlength, with taper the factor of the
 // strengths (tapering, 1 otherwise)
 GPUFUN XT_INLINE
@@ -97,9 +89,9 @@ void MagnetDrift_apply(
     track_magnet_drift_single_particle(
         part,
         length,
-        taper * XT_FT(MagnetDrift_getp_k0(drift)),
-        taper * XT_FT(MagnetDrift_getp_k1(drift)),
-        XT_FT(MagnetDrift_getp_ks(drift)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_k0(drift)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_k1(drift)),
+        XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_ks(drift)),
         MagnetDrift_get_h(drift),
         MagnetDrift_get_x0_solenoid(drift),
         MagnetDrift_get_y0_solenoid(drift),
@@ -153,8 +145,8 @@ void track_magnet_kick_single_particle(
             part,
             /* order */ 3,
             /* inv_factorial_order */ 1. / (3 * 2),
-            XT_FT_PTR(MagnetKick_getp1_knl_main(kick, 0)),
-            XT_FT_PTR(MagnetKick_getp1_ksl_main(kick, 0)),
+            XT_FLOAT_OR_TPSA_PTR(MagnetKick_getp1_knl_main(kick, 0)),
+            XT_FLOAT_OR_TPSA_PTR(MagnetKick_getp1_ksl_main(kick, 0)),
             /* factor_knl_ksl */ 1.0,
             field_weight
         );
@@ -174,11 +166,13 @@ void track_magnet_kick_single_particle(
             dzeta += -rv0v * hl * x;
         }
 
-        dpx += -chi * XT_FT(MagnetKick_getp_k0_h_coeff(kick)) * field_weight
+        dpx += -chi * XT_FLOAT_OR_TPSA_REF(MagnetKick_getp_k0_h_coeff(kick)) * field_weight
                * MagnetKick_get_htot(kick) * x;
-        dpx += MagnetKick_get_htot(kick) * chi * XT_FT(MagnetKick_getp_k1_h_coeff(kick))
+        dpx += MagnetKick_get_htot(kick) * chi
+               * XT_FLOAT_OR_TPSA_REF(MagnetKick_getp_k1_h_coeff(kick))
                * field_weight * (-x * x + 0.5 * y * y);
-        dpy += MagnetKick_get_htot(kick) * chi * XT_FT(MagnetKick_getp_k1_h_coeff(kick))
+        dpy += MagnetKick_get_htot(kick) * chi
+               * XT_FLOAT_OR_TPSA_REF(MagnetKick_getp_k1_h_coeff(kick))
                * field_weight * x * y;
 
         LocalParticle_add_to_px(part, dpx);
@@ -244,15 +238,15 @@ void magnet_body_spin_radiation(
         MagnetField_knl(field),
         MagnetField_ksl(field),
         taper * MagnetBody_get_factor_knl_ksl(body),
-        taper * XT_FT(MagnetField_getp1_knorm(field, 0)),
-        taper * XT_FT(MagnetField_getp1_knorm(field, 1)),
-        taper * XT_FT(MagnetField_getp1_knorm(field, 2)),
-        taper * XT_FT(MagnetField_getp1_knorm(field, 3)),
-        taper * XT_FT(MagnetField_getp1_kskew(field, 0)),
-        taper * XT_FT(MagnetField_getp1_kskew(field, 1)),
-        taper * XT_FT(MagnetField_getp1_kskew(field, 2)),
-        taper * XT_FT(MagnetField_getp1_kskew(field, 3)),
-        XT_FT(MagnetDrift_getp_ks(drift)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 0)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 1)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 2)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 3)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 0)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 1)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 2)),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 3)),
+        XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_ks(drift)),
         MagnetBody_get_dks_ds(body),
         MagnetDrift_get_x0_solenoid(drift),
         MagnetDrift_get_y0_solenoid(drift),
@@ -289,15 +283,14 @@ void track_magnet_body_single_particle(
 ) {
     const double length = MagnetBody_get_length(body);
 
-// The maps for RUN_INTEGRATOR
-#define MAGNET_KICK(part, weight)                                              \
-    do {                                                                       \
-        if (!MagnetBody_get_kick_is_noop(body))                                \
-            MagnetKick_apply(part, MagnetBody_getp_kick(body), field, (weight), taper); \
-    } while (0)
-#define MAGNET_DRIFT(part, dlength) \
-    MagnetDrift_apply(part, MagnetBody_getp_drift(body), (dlength), taper)
-
+    // The maps for RUN_INTEGRATOR
+    #define MAGNET_KICK(part, weight) \
+        do { \
+            if (!MagnetBody_get_kick_is_noop(body)) \
+                MagnetKick_apply(part, MagnetBody_getp_kick(body), field, (weight), taper); \
+        } while (0)
+    #define MAGNET_DRIFT(part, dlength) \
+        MagnetDrift_apply(part, MagnetBody_getp_drift(body), (dlength), taper)
 
     #if defined(XTRACK_TPSA_TRACK) || defined(XTRACK_MULTIPOLE_NO_SYNRAD)
         #define WITH_RADIATION(step_length, code) \
@@ -429,12 +422,15 @@ void MagnetKick_prepare(
     MagnetKick_set_factor_knl_ksl(kick, factor_knl_ksl);
     // The kick part of k0, k1 (configure_tracking_model) and the other
     // strengths, times the length
-    XT_FT(MagnetKick_getp1_knl_main(kick, 0)) = split->k0_kick * length;
-    XT_FT(MagnetKick_getp1_knl_main(kick, 1)) = split->k1_kick * length;
-    XT_FT(MagnetKick_getp1_knl_main(kick, 2)) = XT_FT(MagnetField_getp1_knorm(field, 2)) * length;
-    XT_FT(MagnetKick_getp1_knl_main(kick, 3)) = XT_FT(MagnetField_getp1_knorm(field, 3)) * length;
+    XT_FLOAT_OR_TPSA_REF(MagnetKick_getp1_knl_main(kick, 0)) = split->k0_kick * length;
+    XT_FLOAT_OR_TPSA_REF(MagnetKick_getp1_knl_main(kick, 1)) = split->k1_kick * length;
+    XT_FLOAT_OR_TPSA_REF(MagnetKick_getp1_knl_main(kick, 2)) =
+        XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 2)) * length;
+    XT_FLOAT_OR_TPSA_REF(MagnetKick_getp1_knl_main(kick, 3)) =
+        XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 3)) * length;
     for (int ii = 0; ii <= 3; ii++) {
-        XT_FT(MagnetKick_getp1_ksl_main(kick, ii)) = XT_FT(MagnetField_getp1_kskew(field, ii)) * length;
+        XT_FLOAT_OR_TPSA_REF(MagnetKick_getp1_ksl_main(kick, ii)) =
+            XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, ii)) * length;
     }
     const double h = split->h_kick;
     double htot = h;
@@ -451,7 +447,8 @@ void MagnetKick_prepare(
     if (order >= 0) {
         k0l_mult = knl[0] * factor_knl_ksl;
     }
-    XT_FT(MagnetKick_getp_k0_h_coeff(kick)) = split->k0_h_correction * length + k0l_mult;
+    XT_FLOAT_OR_TPSA_REF(MagnetKick_getp_k0_h_coeff(kick)) =
+        split->k0_h_correction * length + k0l_mult;
     // k1h correction can be computed from this term in the hamiltonian
     // H = 1/3 hk1 x^3 - 1/2 hk1 xy^2
     // (see MAD 8 physics manual, eq. 5.15, and apply Hamilton's eq. dp/ds = -dH/dx)
@@ -459,14 +456,18 @@ void MagnetKick_prepare(
     if (order >= 1) {
         k1l_mult = knl[1] * factor_knl_ksl;
     }
-    XT_FT(MagnetKick_getp_k1_h_coeff(kick)) = split->k1_h_correction * length + k1l_mult;
+    XT_FLOAT_OR_TPSA_REF(MagnetKick_getp_k1_h_coeff(kick)) =
+        split->k1_h_correction * length + k1l_mult;
     MagnetKick_set_rot_frame(kick, split->kick_rot_frame);
     MagnetKick_set_do_drift_correction(kick, split->do_drift_correction);
     MagnetKick_set_is_empty(kick, is_empty);
     uint8_t has_main = 0;
     for (int ii = 0; ii <= 3; ii++) {
-        has_main |= !xt_float_or_tpsa_is_zero(XT_FT(MagnetKick_getp1_knl_main(kick, ii)))
-                    || !xt_float_or_tpsa_is_zero(XT_FT(MagnetKick_getp1_ksl_main(kick, ii)));
+        has_main |=
+            !xt_float_or_tpsa_is_zero(
+                XT_FLOAT_OR_TPSA_REF(MagnetKick_getp1_knl_main(kick, ii)))
+            || !xt_float_or_tpsa_is_zero(
+                XT_FLOAT_OR_TPSA_REF(MagnetKick_getp1_ksl_main(kick, ii)));
     }
     MagnetKick_set_has_main(kick, has_main);
     MagnetKick_set_has_curvature(kick, h != 0 || hxl != 0);
@@ -491,15 +492,15 @@ void MagnetBody_prepare(
     const int64_t order = MagnetField_get_kl_order(field);
     const xt_float_or_tpsa* knl = MagnetField_knl(field);
     const xt_float_or_tpsa* ksl = MagnetField_ksl(field);
-    xt_float_or_tpsa_arg k0 = XT_FT(MagnetField_getp1_knorm(field, 0));
-    xt_float_or_tpsa_arg k1 = XT_FT(MagnetField_getp1_knorm(field, 1));
-    xt_float_or_tpsa_arg k2 = XT_FT(MagnetField_getp1_knorm(field, 2));
-    xt_float_or_tpsa_arg k3 = XT_FT(MagnetField_getp1_knorm(field, 3));
-    xt_float_or_tpsa_arg k0s = XT_FT(MagnetField_getp1_kskew(field, 0));
-    xt_float_or_tpsa_arg k1s = XT_FT(MagnetField_getp1_kskew(field, 1));
-    xt_float_or_tpsa_arg k2s = XT_FT(MagnetField_getp1_kskew(field, 2));
-    xt_float_or_tpsa_arg k3s = XT_FT(MagnetField_getp1_kskew(field, 3));
-    xt_float_or_tpsa_arg ks = XT_FT(MagnetField_getp_ks(field));
+    xt_float_or_tpsa_arg k0 = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 0));
+    xt_float_or_tpsa_arg k1 = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 1));
+    xt_float_or_tpsa_arg k2 = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 2));
+    xt_float_or_tpsa_arg k3 = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 3));
+    xt_float_or_tpsa_arg k0s = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 0));
+    xt_float_or_tpsa_arg k1s = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 1));
+    xt_float_or_tpsa_arg k2s = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 2));
+    xt_float_or_tpsa_arg k3s = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 3));
+    xt_float_or_tpsa_arg ks = XT_FLOAT_OR_TPSA_REF(MagnetField_getp_ks(field));
 
     if (model == MODEL_KICK_ONLY) {
         integrator = INTEGRATOR_UNIFORM;
@@ -514,9 +515,9 @@ void MagnetBody_prepare(
     const MagnetSplit split = configure_tracking_model(model, k0, k1, h, ks);
     const MagnetDrift drift = MagnetBody_getp_drift(body);
     MagnetDrift_set_model(drift, split.drift_model);
-    XT_FT(MagnetDrift_getp_k0(drift)) = split.drift_k0;
-    XT_FT(MagnetDrift_getp_k1(drift)) = split.drift_k1;
-    XT_FT(MagnetDrift_getp_ks(drift)) = split.drift_ks;
+    XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_k0(drift)) = split.drift_k0;
+    XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_k1(drift)) = split.drift_k1;
+    XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_ks(drift)) = split.drift_ks;
     MagnetDrift_set_h(drift, split.drift_h);
     MagnetDrift_set_x0_solenoid(drift, MagnetField_get_x0_solenoid(field));
     MagnetDrift_set_y0_solenoid(drift, MagnetField_get_y0_solenoid(field));
@@ -611,7 +612,6 @@ int64_t magnet_radiation_flag(int64_t flag, int64_t parent_flag) {
 }
 
 
-
 // Settings of a magnet that has nothing beyond a straight body: no field,
 // no multipoles, default model and integrator, no radiation, not an RBend.
 // Fills the given struct in place (no copy: copying a TPSA allocates; the
@@ -661,30 +661,11 @@ void MagnetSettings_init_default(MagnetSettings* s) {
 }
 
 
-// A face of the element (is_exit_face) in the plan: the entry face is crossed
-// first when tracking forward, last when backtracking
-GPUFUN XT_INLINE
-MagnetFace MagnetPlan_face(MagnetPlan plan, const uint8_t is_exit_face, const uint8_t backtrack) {
-    return (is_exit_face == backtrack) ? MagnetPlan_getp_first_face(plan)
-                                       : MagnetPlan_getp_second_face(plan);
-}
-
-// A face of the element, reset, for the element to set before MagnetPlan_prepare
-GPUFUN XT_INLINE
-MagnetFace MagnetPlan_new_face(MagnetPlan plan, const uint8_t is_exit_face, LocalParticle* part0) {
-    const MagnetFace face = MagnetPlan_face(
-        plan, is_exit_face, LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK)
-    );
-    MagnetFace_reset(face, is_exit_face);
-    return face;
-}
-
-
 // Prepare a magnet, or a slice of it (weight: its fraction of the length),
 // for track_magnet_particles: its first face, its body and its second face, in
 // the order of the direction of travel. The settings of the faces, in the
-// element frame, are already in the plan (MagnetPlan_new_face). The misalignment is set by the caller
-// (X_prepare_plan). Reads only the track flags of part0.
+// element frame, are already in the plan (MagnetPlan_new_face). The caller
+// adds the misalignment (X_prepare_plan). Reads only the track flags of part0.
 // Runs once per element (prepare_magnet_plans), not per particle: not
 // inlined, so the kernel holds one copy, not one per magnet class.
 GPUFUN XT_NOINLINE
@@ -709,16 +690,16 @@ void MagnetPlan_prepare(
 
     // Field of the body and the faces (the multipoles are added below)
     const MagnetField field = MagnetPlan_getp_field(plan);
-    XT_FT(MagnetField_getp1_knorm(field, 0)) = settings->k0;
-    XT_FT(MagnetField_getp1_knorm(field, 1)) = settings->k1;
-    XT_FT(MagnetField_getp1_knorm(field, 2)) = settings->k2;
-    XT_FT(MagnetField_getp1_knorm(field, 3)) = settings->k3;
-    XT_FT(MagnetField_getp1_kskew(field, 0)) = settings->k0s;
-    XT_FT(MagnetField_getp1_kskew(field, 1)) = settings->k1s;
-    XT_FT(MagnetField_getp1_kskew(field, 2)) = settings->k2s;
-    XT_FT(MagnetField_getp1_kskew(field, 3)) = settings->k3s;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 0)) = settings->k0;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 1)) = settings->k1;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 2)) = settings->k2;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 3)) = settings->k3;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 0)) = settings->k0s;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 1)) = settings->k1s;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 2)) = settings->k2s;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 3)) = settings->k3s;
     MagnetField_set_k_order(field, settings->k_order);
-    XT_FT(MagnetField_getp_ks(field)) = settings->ks;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp_ks(field)) = settings->ks;
     MagnetField_set_x0_solenoid(field, settings->x0_solenoid);
     MagnetField_set_y0_solenoid(field, settings->y0_solenoid);
 
@@ -792,8 +773,10 @@ void MagnetPlan_prepare(
 #endif
     if (taper_const != 1.) {
         for (int ii = 0; ii <= MAGNET_K_ORDER; ii++) {
-            XT_FT(MagnetField_getp1_knorm(field, ii)) = taper_const * XT_FT(MagnetField_getp1_knorm(field, ii));
-            XT_FT(MagnetField_getp1_kskew(field, ii)) = taper_const * XT_FT(MagnetField_getp1_kskew(field, ii));
+            XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, ii)) =
+                taper_const * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, ii));
+            XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, ii)) =
+                taper_const * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, ii));
         }
         knl_scale_body *= taper_const;
     }
@@ -817,11 +800,13 @@ void MagnetPlan_prepare(
         settings->ksl_rel,
         settings->rel_ref_strength,
         order_tot,
-        XT_FT_PTR(MagnetPlan_getp1_knl_tot(plan, 0)),
-        XT_FT_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))
+        XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_knl_tot(plan, 0)),
+        XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))
     );
-    MagnetField_set_knl(field, MAGNET_PLAN_ADDR(XT_FT_PTR(MagnetPlan_getp1_knl_tot(plan, 0))));
-    MagnetField_set_ksl(field, MAGNET_PLAN_ADDR(XT_FT_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))));
+    MagnetField_set_knl(field,
+        MAGNET_PLAN_ADDR(XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_knl_tot(plan, 0))));
+    MagnetField_set_ksl(field,
+        MAGNET_PLAN_ADDR(XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))));
 #else
     // Without a relative component the element's own arrays are used
     MagnetField_set_knl(field, MAGNET_PLAN_ADDR(settings->knl));
@@ -836,11 +821,13 @@ void MagnetPlan_prepare(
             settings->ksl_rel,
             settings->rel_ref_strength,
             order_tot,
-            XT_FT_PTR(MagnetPlan_getp1_knl_tot(plan, 0)),
-            XT_FT_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))
+            XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_knl_tot(plan, 0)),
+            XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))
         );
-        MagnetField_set_knl(field, MAGNET_PLAN_ADDR(XT_FT_PTR(MagnetPlan_getp1_knl_tot(plan, 0))));
-        MagnetField_set_ksl(field, MAGNET_PLAN_ADDR(XT_FT_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))));
+        MagnetField_set_knl(field,
+            MAGNET_PLAN_ADDR(XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_knl_tot(plan, 0))));
+        MagnetField_set_ksl(field,
+            MAGNET_PLAN_ADDR(XT_FLOAT_OR_TPSA_PTR(MagnetPlan_getp1_ksl_tot(plan, 0))));
     }
 #endif
     MagnetField_set_kl_order(field, order_tot);
@@ -1015,53 +1002,5 @@ void track_magnet_particles(LocalParticle* part0, const MagnetPlan plan) {
     }
 }
 
-#ifdef XTRACK_TPSA_TRACK
-// Call f on the address of every strength of a plan
-template <class F>
-void MagnetPlan_for_each_strength(MagnetPlan plan, F f) {
-    const MagnetField field = MagnetPlan_getp_field(plan);
-    const MagnetBody body = MagnetPlan_getp_body(plan);
-    const MagnetDrift drift = MagnetBody_getp_drift(body);
-    const MagnetKick kick = MagnetBody_getp_kick(body);
-    for (int ii = 0; ii <= MAGNET_K_ORDER; ii++) {
-        f(MagnetField_getp1_knorm(field, ii));
-        f(MagnetField_getp1_kskew(field, ii));
-        f(MagnetKick_getp1_knl_main(kick, ii));
-        f(MagnetKick_getp1_ksl_main(kick, ii));
-    }
-    for (int ii = 0; ii < 2; ii++) {
-        f(MagnetField_getp1_r21(field, ii));
-        f(MagnetField_getp1_r43(field, ii));
-    }
-    f(MagnetField_getp_ks(field));
-    f(MagnetField_getp_k0(field));
-    f(MagnetField_getp_k1(field));
-    f(MagnetField_getp_k1s(field));
-    f(MagnetDrift_getp_k0(drift));
-    f(MagnetDrift_getp_k1(drift));
-    f(MagnetDrift_getp_ks(drift));
-    f(MagnetKick_getp_k0_h_coeff(kick));
-    f(MagnetKick_getp_k1_h_coeff(kick));
-    for (int ii = 0; ii <= MAGNET_MAX_MULTIPOLE_ORDER; ii++) {
-        f(MagnetPlan_getp1_knl_tot(plan, ii));
-        f(MagnetPlan_getp1_ksl_tot(plan, ii));
-    }
-}
-
-// A plan for the time of a TPSA track call, its TPSAs owned here: made after
-// the TPSA default scope (xt_tpsa::default_scope), freed before it ends
-struct MagnetPlanTpsaStorage {
-    alignas(8) char data[MAGNET_PLAN_SIZE] = {};
-    MagnetPlanTpsaStorage() {
-        MagnetPlan_for_each_strength(plan(), [](double* p) { new (p) xt_float_or_tpsa(0.); });
-    }
-    ~MagnetPlanTpsaStorage() {
-        MagnetPlan_for_each_strength(plan(), [](double* p) { XT_FT(p).~xt_float_or_tpsa(); });
-    }
-    MagnetPlanTpsaStorage(const MagnetPlanTpsaStorage&) = delete;
-    MagnetPlanTpsaStorage& operator=(const MagnetPlanTpsaStorage&) = delete;
-    MagnetPlan plan() { return (MagnetPlan)(void*)data; }
-};
-#endif
 
 #endif

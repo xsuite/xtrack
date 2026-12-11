@@ -6,6 +6,7 @@
 #define XTRACK_TRACK_MAGNET_EDGE_H
 
 #include "xtrack/headers/common.h"
+#include "xtrack/beam_elements/elements_src/magnet_plan.h"
 #include "xtrack/beam_elements/elements_src/magnet_config.h"
 #include "xtrack/beam_elements/elements_src/edge_flags.h"
 #include "xtrack/beam_elements/elements_src/track_dipole_edge_linear.h"
@@ -98,7 +99,6 @@ void MagnetEdge_quad_lw_fringe_single_particle(
 }
 
 
-
 // Lee-Whiting fringe in a solenoid, adapted from SAD tqlfre (bz != 0 branch).
 // Uses canonical momenta in the symmetric gauge about the solenoid axis (x0, y0).
 // g1 and g2 use the same signs as the zero-solenoid map above.
@@ -160,32 +160,6 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
 }
 
 
-
-// A strength in the plan (a field marked FT, magnet_plans.py), from its
-// address: a double, or in TPSA builds the TPSA held in place
-// (MagnetPlanTpsaStorage, track_magnet.h)
-#ifdef XTRACK_TPSA_TRACK
-    #define XT_FT(ptr) (*reinterpret_cast<xt_float_or_tpsa*>(ptr))
-#else
-    #define XT_FT(ptr) (*(ptr))
-#endif
-#define XT_FT_PTR(ptr) (&XT_FT(ptr))
-
-// The arrays the plan refers to are held by address: the multipoles (of the
-// element or knl_tot of the plan), the radiation record
-#define MAGNET_PLAN_ADDR(ptr) ((int64_t)(size_t)(ptr))
-
-GPUFUN XT_INLINE
-const xt_float_or_tpsa* MagnetField_knl(const MagnetField field) {
-    return (const xt_float_or_tpsa*)(size_t)MagnetField_get_knl(field);
-}
-
-GPUFUN XT_INLINE
-const xt_float_or_tpsa* MagnetField_ksl(const MagnetField field) {
-    return (const xt_float_or_tpsa*)(size_t)MagnetField_get_ksl(field);
-}
-
-
 // Total dipole and quadrupole strengths: k + knl / length
 GPUFUN XT_INLINE
 void MagnetField_prepare(MagnetField field) {
@@ -196,10 +170,10 @@ void MagnetField_prepare(MagnetField field) {
     const xt_float_or_tpsa* knl = MagnetField_knl(field);
     const xt_float_or_tpsa* ksl = MagnetField_ksl(field);
     xt_float_or_tpsa k0 = 0., k1 = 0., k1s = 0.;
-    if (k_order > -1) k0 += XT_FT(MagnetField_getp1_knorm(field, 0));
+    if (k_order > -1) k0 += XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 0));
     if (k_order > 0) {
-        k1 += XT_FT(MagnetField_getp1_knorm(field, 1));
-        k1s += XT_FT(MagnetField_getp1_kskew(field, 1));
+        k1 += XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 1));
+        k1s += XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, 1));
     }
     if (fabs(length) > 1e-10 && kl_order > -1) {
         k0 += knl_scale * knl[0] / length;
@@ -208,39 +182,22 @@ void MagnetField_prepare(MagnetField field) {
             k1s += knl_scale * ksl[1] / length;
         }
     }
-    XT_FT(MagnetField_getp_k0(field)) = k0;
-    XT_FT(MagnetField_getp_k1(field)) = k1;
-    XT_FT(MagnetField_getp_k1s(field)) = k1s;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k0(field)) = k0;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)) = k1;
+    XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1s(field)) = k1s;
 
     uint8_t has_mult = 0;
     for (int64_t ii = 1; ii <= k_order && !has_mult; ii++) {
-        has_mult = !xt_float_or_tpsa_is_zero(XT_FT(MagnetField_getp1_knorm(field, ii)))
-                   || !xt_float_or_tpsa_is_zero(XT_FT(MagnetField_getp1_kskew(field, ii)));
+        has_mult =
+            !xt_float_or_tpsa_is_zero(
+                XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, ii)))
+            || !xt_float_or_tpsa_is_zero(
+                XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, ii)));
     }
     for (int64_t ii = 1; ii <= kl_order && !has_mult; ii++) {
         has_mult = !xt_float_or_tpsa_is_zero(knl[ii]) || !xt_float_or_tpsa_is_zero(ksl[ii]);
     }
     MagnetField_set_has_mult(field, has_mult);
-}
-
-
-
-// Reset the settings of a face: all fringes switched off and no patch
-GPUFUN
-void MagnetFace_reset(MagnetFace face, const uint8_t is_exit_face) {
-    MagnetFace_set_flags(face, 0);
-    MagnetFace_set_is_exit_face(face, is_exit_face);
-    MagnetFace_set_angle(face, 0);
-    MagnetFace_set_angle_fdown(face, 0);
-    MagnetFace_set_fint(face, 0);
-    MagnetFace_set_hgap(face, 0);
-    MagnetFace_set_f1(face, 0);
-    MagnetFace_set_f2(face, 0);
-    MagnetFace_set_has_ks(face, 0);
-    MagnetFace_set_ks(face, 0);
-    MagnetFace_set_has_patch(face, 0);
-    MagnetFace_set_patch_angle(face, 0);
-    MagnetFace_set_patch_dx(face, 0);
 }
 
 
@@ -256,7 +213,7 @@ uint8_t MagnetFace_uses_field(const MagnetFace face) {
 GPUFUN XT_INLINE
 xt_float_or_tpsa MagnetFace_ks(const MagnetFace face, const MagnetField field) {
     if (MagnetFace_get_has_ks(face)) return MagnetFace_get_ks(face);
-    return XT_FT(MagnetField_getp_ks(field));
+    return XT_FLOAT_OR_TPSA_REF(MagnetField_getp_ks(field));
 }
 
 
@@ -268,7 +225,7 @@ uint8_t MagnetFace_needs_work(const MagnetFace face, const MagnetField field) {
     if (!(flags & EDGE_ACTIVE)) return 0;
     return (flags & (EDGE_LINEAR | EDGE_BEND | EDGE_MULT | EDGE_QUAD_LW))
            || MagnetFace_get_has_patch(face) || MagnetFace_get_has_ks(face)
-           || xt_float_or_tpsa_const_part(XT_FT(MagnetField_getp_ks(field))) != 0.;
+           || xt_float_or_tpsa_const_part(XT_FLOAT_OR_TPSA_REF(MagnetField_getp_ks(field))) != 0.;
 }
 
 
@@ -317,10 +274,12 @@ void MagnetFace_prepare(MagnetFace face, MagnetField field, const uint8_t backtr
     const uint8_t do_linear = (flags & EDGE_LINEAR) != 0;
     MagnetFace_set_do_linear(face, do_linear);
     if (do_linear) {
-        xt_float_or_tpsa* r21 = XT_FT_PTR(MagnetField_getp1_r21(field, is_exit_face));
-        xt_float_or_tpsa* r43 = XT_FT_PTR(MagnetField_getp1_r43(field, is_exit_face));
+        xt_float_or_tpsa* r21 = XT_FLOAT_OR_TPSA_PTR(MagnetField_getp1_r21(field, is_exit_face));
+        xt_float_or_tpsa* r43 = XT_FLOAT_OR_TPSA_PTR(MagnetField_getp1_r43(field, is_exit_face));
         compute_dipole_edge_linear_coefficients(
-            XT_FT(MagnetField_getp_k0(field)), angle, MagnetFace_get_angle_fdown(face),
+            XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k0(field)),
+            angle,
+            MagnetFace_get_angle_fdown(face),
             MagnetFace_get_hgap(face), MagnetFace_get_fint(face), r21, r43
         );
         if (backtrack) {
@@ -334,8 +293,10 @@ void MagnetFace_prepare(MagnetFace face, MagnetField field, const uint8_t backtr
         !(flags & EDGE_LINEAR) && (flags & (EDGE_BEND | EDGE_MULT | EDGE_QUAD_LW));
     const int64_t k_order = MagnetField_get_k_order(field);
     // Use the same dipole cutoff as DipoleFringe_track_single_particle.
-    const uint8_t do_bend = fringe && (flags & EDGE_BEND)
-                            && !xt_float_or_tpsa_is_negligible(XT_FT(MagnetField_getp_k0(field)), EDGE_K0_EPS);
+    const uint8_t do_bend =
+        fringe && (flags & EDGE_BEND)
+        && !xt_float_or_tpsa_is_negligible(
+            XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k0(field)), EDGE_K0_EPS);
     const uint8_t do_mult = fringe && (flags & EDGE_MULT) && MagnetField_get_has_mult(field);
     const uint8_t do_rotate = fringe && fabs(angle) > EDGE_ANGLE_EPS;
     MagnetFace_set_do_bend(face, do_bend);
@@ -349,8 +310,8 @@ void MagnetFace_prepare(MagnetFace face, MagnetField field, const uint8_t backtr
     MagnetFace_set_do_quad_lw(
         face,
         (flags & EDGE_QUAD_LW) && (f1 != 0 || f2 != 0)
-            && !(xt_float_or_tpsa_is_zero(XT_FT(MagnetField_getp_k1(field)))
-                 && xt_float_or_tpsa_is_zero(XT_FT(MagnetField_getp_k1s(field))))
+            && !(xt_float_or_tpsa_is_zero(XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)))
+                 && xt_float_or_tpsa_is_zero(XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1s(field))))
     );
 
     double sin_ = 0, cos_ = 1, tan_ = 0;
@@ -423,12 +384,12 @@ void MagnetFace_linear_single_particle(
 ) {
     if (!MagnetFace_get_do_linear(f)) return;
     const uint8_t is_exit_face = MagnetFace_get_is_exit_face(f);
-    xt_float_or_tpsa r21 = XT_FT(MagnetField_getp1_r21(field, is_exit_face));
-    xt_float_or_tpsa r43 = XT_FT(MagnetField_getp1_r43(field, is_exit_face));
+    xt_float_or_tpsa r21 = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_r21(field, is_exit_face));
+    xt_float_or_tpsa r43 = XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_r43(field, is_exit_face));
     if (taper != 1.) {
         // Tapered: r43 is not linear in k0, both are recomputed
         compute_dipole_edge_linear_coefficients(
-            taper * XT_FT(MagnetField_getp_k0(field)), MagnetFace_get_angle(f),
+            taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k0(field)), MagnetFace_get_angle(f),
             MagnetFace_get_angle_fdown(f), MagnetFace_get_hgap(f), MagnetFace_get_fint(f),
             &r21, &r43
         );
@@ -460,13 +421,13 @@ void MagnetFace_bend_fringe_single_particle(
     if (MagnetFace_get_is_exit_face(f)) {
         DipoleFringe_track_single_particle(
             part, MagnetFace_get_fint(f), MagnetFace_get_hgap(f),
-            -taper * XT_FT(MagnetField_getp_k0(field)), MagnetFace_get_backtrack(f)
+            -taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k0(field)), MagnetFace_get_backtrack(f)
         );
     }
     else {
         DipoleFringe_track_single_particle(
             part, MagnetFace_get_fint(f), MagnetFace_get_hgap(f),
-            taper * XT_FT(MagnetField_getp_k0(field)), MagnetFace_get_backtrack(f)
+            taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k0(field)), MagnetFace_get_backtrack(f)
         );
     }
 }
@@ -481,8 +442,8 @@ void MagnetFace_mult_fringe_single_particle(
     if (!MagnetFace_get_do_mult(f)) return;
     MultFringe_track_single_particle(
         part,
-        XT_FT_PTR(MagnetField_getp1_knorm(field, 0)),
-        XT_FT_PTR(MagnetField_getp1_kskew(field, 0)),
+        XT_FLOAT_OR_TPSA_PTR(MagnetField_getp1_knorm(field, 0)),
+        XT_FLOAT_OR_TPSA_PTR(MagnetField_getp1_kskew(field, 0)),
         MagnetField_get_k_order(field),
         MagnetField_knl(field),
         MagnetField_ksl(field),
@@ -506,13 +467,17 @@ void MagnetFace_quad_lw_fringe_single_particle(
     const xt_float_or_tpsa bz = MagnetFace_ks(f, field);
     if (xt_float_or_tpsa_is_zero(bz)) {
         MagnetEdge_quad_lw_fringe_single_particle(
-            part, taper * XT_FT(MagnetField_getp_k1(field)), taper * XT_FT(MagnetField_getp_k1s(field)),
+            part,
+            taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)),
+            taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1s(field)),
             MagnetFace_get_quad_lw_g1(f), MagnetFace_get_quad_lw_g2(f)
         );
     }
     else {
         MagnetEdge_quad_lw_fringe_solenoid_single_particle(
-            part, taper * XT_FT(MagnetField_getp_k1(field)), taper * XT_FT(MagnetField_getp_k1s(field)),
+            part,
+            taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)),
+            taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1s(field)),
             MagnetFace_get_quad_lw_g1(f), MagnetFace_get_quad_lw_g2(f), bz,
             MagnetField_get_x0_solenoid(field), MagnetField_get_y0_solenoid(field)
         );
@@ -528,7 +493,9 @@ void MagnetFace_quad_wedge_single_particle(
 ) {
     if (!MagnetFace_get_do_quad_wedge(f)) return;
     Quad_wedge_single_particle(
-        part, MagnetFace_get_wedge_angle(f), taper * XT_FT(MagnetField_getp1_knorm(field, 1))
+        part,
+        MagnetFace_get_wedge_angle(f),
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 1))
     );
 }
 
@@ -543,7 +510,7 @@ void MagnetFace_wedge_single_particle(
     // sin, cos and tan of wedge_angle are those of the face rotation
     Wedge_trig_single_particle(
         part, MagnetFace_get_rot_sin(f), MagnetFace_get_rot_cos(f), MagnetFace_get_rot_tan(f),
-        taper * XT_FT(MagnetField_getp1_knorm(field, 0))
+        taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, 0))
     );
 }
 

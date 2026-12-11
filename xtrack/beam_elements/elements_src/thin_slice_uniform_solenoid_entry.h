@@ -24,9 +24,10 @@ void ThinSliceUniformSolenoidEntry_prepare_magnet(
 ) {
 
 
-    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, backtrack);
     EDGE_LOAD_STRAIGHT(entry_face, ThinSliceUniformSolenoidEntryData_get__parent_, el, entry);
-    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, backtrack);
 
     // clang-format off
     MagnetSettings magnet;

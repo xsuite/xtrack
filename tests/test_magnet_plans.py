@@ -5,6 +5,8 @@
 
 import numpy as np
 import pytest
+import xobjects as xo
+from xobjects.test_helpers import for_all_test_contexts
 
 import xtrack as xt
 from xtrack import magnet_plans
@@ -20,14 +22,6 @@ def _line():
     ])
     line.set_particle_ref('proton', p0c=1e9)
     return line
-
-
-def test_plan_is_an_xobject():
-    line = _line()
-    line.build_tracker()
-    line.track(line.build_particles(x=[0]))
-    plans = line.tracker._magnet_plans.plans
-    assert isinstance(plans[0], magnet_plans.MagnetPlan)
 
 
 def test_get_magnet_plan():
@@ -65,3 +59,26 @@ def test_magnet_classes_of_structs_and_elements():
     structs = [cc._XoStruct for cc in elements]
     assert magnet_plans.magnet_classes(structs) == [
         (ii, cc._XoStruct) for ii, cc in expected]
+
+
+@for_all_test_contexts
+@pytest.mark.parametrize('operation', ['move', 'copy'])
+def test_standalone_magnet_plan_after_context_change(test_context, operation):
+    source_context = xo.ContextCpu()
+    element = xt.Quadrupole(_context=source_context, length=0.2, k1=0.3)
+    initial = xt.Particles(_context=source_context, p0c=1e9, x=1e-3, y=-2e-3)
+    expected = initial.copy()
+    element.track(expected)
+
+    if operation == 'move':
+        element.move(_context=test_context)
+    else:
+        element = element.copy(_context=test_context)
+    particles = initial.copy(_context=test_context)
+    element.track(particles)
+
+    assert element._track_magnet_plan._context is test_context
+    for coord in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+        xo.assert_allclose(
+            test_context.nparray_from_context_array(getattr(particles, coord)),
+            getattr(expected, coord), rtol=0, atol=1e-14)

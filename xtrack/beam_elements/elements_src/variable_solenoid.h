@@ -39,11 +39,12 @@ void VariableSolenoid_prepare_magnet(
 
     // Each active face also sets the vector potential of the field at its end,
     // entering and leaving (Wolsky Eq. 3.114 and Eq. 2.74)
-    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, backtrack);
     EDGE_LOAD_STRAIGHT(entry_face, VariableSolenoidData_get_, el, entry);
     MagnetFace_set_has_ks(entry_face, 1);
     MagnetFace_set_ks(entry_face, ks_entry);
-    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, backtrack);
     EDGE_LOAD_STRAIGHT(exit_face, VariableSolenoidData_get_, el, exit);
     MagnetFace_set_has_ks(exit_face, 1);
     MagnetFace_set_ks(exit_face, ks_exit);

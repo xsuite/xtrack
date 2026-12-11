@@ -336,9 +336,9 @@ def _generate_per_particle_kernel_source(
 
 
 def _generate_beam_element_track_kernel_source(
-        element_name, scalar_kernel_name, tpsa_kernel_name, magnet_plan=False):
+        element_name, scalar_kernel_name, tpsa_kernel_name, uses_magnet_plan=False):
     return f'''\
-{'#define MAGNET_PLAN_KERNEL' if magnet_plan else ''}
+{'#define MAGNET_PLAN_KERNEL' if uses_magnet_plan else ''}
 #define ELEMENT_NAME {element_name}
 
 #ifndef XTRACK_TPSA_TRACK
@@ -517,21 +517,23 @@ class MetaBeamElement(xo.MetaHybridClass):
                     element_name=name,
                     scalar_kernel_name=track_kernel_name,
                     tpsa_kernel_name=track_kernel_name_tpsa,
-                    magnet_plan=magnet_plan,
+                    uses_magnet_plan=magnet_plan,
                 )
             )
 
             # Define scalar track kernel. A magnet is tracked through its plan,
-            # prepared by a kernel of its own (track_local_particle_with_transformations.h)
+            # prepared by a kernel of its own (track_magnet_element.h)
             plan_args = []
             if magnet_plan:
                 plan_args = [xo.Arg(MagnetPlan, name='magnet_plan')]
                 prepare_plan_kernel_name = f'{name}_prepare_plan_kernel'
                 kernels[prepare_plan_kernel_name] = xo.Kernel(
                     c_name=prepare_plan_kernel_name,
-                    args=[xo.Arg(xo.ThisClass, name='el'),
+                    args=[
+                        xo.Arg(xo.ThisClass, name='el'),
                         xo.Arg(MagnetPlan, name='plan'),
-                        xo.Arg(xo.Int8, pointer=True, name="io_buffer")],
+                        xo.Arg(xo.Int8, pointer=True, name="io_buffer"),
+                    ],
                     n_threads=1,
                 )
             kernels[track_kernel_name] = xo.Kernel(
@@ -813,7 +815,7 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
         if self._prepare_plan_kernel_name is not None:
             # A magnet: prepare its plan, then track the particles through it
             plan = self.__dict__.get('_track_magnet_plan')
-            if plan is None:
+            if plan is None or plan._context is not context:
                 plan = self.__dict__['_track_magnet_plan'] = MagnetPlan(_context=context)
             context.kernels[self._prepare_plan_kernel_name](
                 el=self._xobject, plan=plan, io_buffer=io_buffer_arr)

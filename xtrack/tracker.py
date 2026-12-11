@@ -2074,7 +2074,7 @@ class Tracker:
         self._magnet_plans.prepare(track_kernel, tracker_data,
                                    self.io_buffer.buffer, track_flags,
                                    idx, idx + 1)
-        return self._magnet_plans.read(self._context, idx)._to_dict()
+        return self._magnet_plans.read(idx)._to_dict()
 
     def get_track_kernel_and_data_for_present_config(self):
 

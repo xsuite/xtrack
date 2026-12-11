@@ -25,8 +25,9 @@ void ThinSliceMultipoleExit_prepare_magnet(
         LocalParticle* part0
 ) {
 
-    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
-    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, backtrack);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, backtrack);
     // The faces (none on a thin multipole), one line each for the slice generator
     if (ThinSliceMultipoleExitData_get__parent_isthick(el)) EDGE_LOAD_STRAIGHT(exit_face, ThinSliceMultipoleExitData_get__parent_, el, exit);
 

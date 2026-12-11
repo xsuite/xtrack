@@ -7,6 +7,15 @@ import xtrack as xt
 from xtrack import Magnet, MagnetEdge
 
 
+@pytest.mark.parametrize('kwargs', [
+    {'kl_order': 21}, {'knl': [0.] * 22}, {'ksl': [0.] * 22},
+])
+def test_magnet_edge_rejects_integrated_orders_above_plan_capacity(kwargs):
+    with pytest.raises(ValueError, match='kl_order = 21.*highest multipole order'):
+        MagnetEdge(**kwargs)
+    assert MagnetEdge(kl_order=20).kl_order == 20
+
+
 @pytest.mark.parametrize('k_order', [-1, 0, 3])
 @pytest.mark.parametrize('kl_order', [-1, 0, 2])
 @pytest.mark.parametrize('is_exit', [False, True])

@@ -25,8 +25,9 @@ void MagnetEdge_prepare_magnet(
     GPUGLMEM const double* ks = MagnetEdgeData_getp1_ks(el, 0);
 
     // The other face does nothing (reset)
-    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, part0);
-    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, part0);
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_new_face(plan, 0, backtrack);
+    MagnetFace exit_face = MagnetPlan_new_face(plan, 1, backtrack);
     MagnetFace face = is_exit ? exit_face : entry_face;
     MagnetFace_set_flags(face, MagnetEdgeData_get__flags(el));
     MagnetFace_set_angle(face, MagnetEdgeData_get_face_angle(el));
