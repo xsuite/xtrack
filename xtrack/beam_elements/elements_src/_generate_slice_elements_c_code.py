@@ -222,6 +222,10 @@ for td in to_do:
                      if not ('EDGE_LOAD_' in line
                              and any(f'({face}_face,' in line for face in removed_faces))]
 
+        if parent_class == 'Multipole' and generating == 'thin_slice':
+            out_lines = [line for line in out_lines
+                         if line != '#include "xtrack/beam_elements/elements_src/edge_load.h"']
+
         if _INIT_DEFAULT in out_content:
             # Magnets: set or reset the fields a slice changes
             slice_settings(out_lines, generated_class, generating)
