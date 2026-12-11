@@ -968,17 +968,44 @@ def test_track_unwired_features_raise(kwargs, match):
         line.track(_offaxis_map(), **kwargs)
 
 
-def test_map_loss_raises():
-    line = xt.Line(
-        elements=[xt.Drift(length=1.2),
-                  xt.LimitRectEllipse(max_x=1e-6, max_y=1e-6, a=1e-6, b=1e-6),
-                  xt.Drift(length=0.9)],
-        element_names=["d0", "ap", "d1"])
+_APERTURES = [
+    (xt.LimitRect, dict(min_x=-1e-2, max_x=1e-2, min_y=-1e-2, max_y=1e-2), "x"),
+    (xt.LimitEllipse, dict(a=1e-2, b=1e-2), "x"),
+    (xt.LimitRacetrack, dict(min_x=-1e-2, max_x=1e-2, min_y=-1e-2, max_y=1e-2,
+                             a=1e-3, b=1e-3), "x"),
+    (xt.LimitPolygon, dict(x_vertices=[1e-2, -1e-2, -1e-2, 1e-2],
+                           y_vertices=[1e-2, 1e-2, -1e-2, -1e-2]), "x"),
+    (xt.LimitRectEllipse, dict(max_x=1e-2, max_y=1e-2, a=1e-2, b=1e-2), "x"),
+    (xt.LongitudinalLimitRect, dict(min_zeta=-1e-2, max_zeta=1e-2,
+                                    min_pzeta=-1e-2, max_pzeta=1e-2), "zeta"),
+]
+
+
+def _aperture_line(aperture):
+    elements = [xt.Drift(length=1.2), xt.Drift(length=0.9)]
+    names = ["d0", "d1"]
+    if aperture is not None:
+        elements.insert(1, aperture)
+        names.insert(1, "ap")
+    line = xt.Line(elements=elements, element_names=names)
     line.particle_ref = xt.Particles(p0c=P0C, mass0=MASS0)
     line.build_tracker()
-    m = xtpsa.ParticlesTpsa(truncation_order=1, p0c=P0C, mass0=MASS0, x=1e-2)
+    return line
+
+
+@allow_kernel_compilation
+@pytest.mark.parametrize("cls, kwargs, coord", _APERTURES,
+                         ids=[cls.__name__ for cls, _, _ in _APERTURES])
+def test_aperture_checks_const_part(cls, kwargs, coord):
+    m = _offaxis_map()
+    _aperture_line(cls(**kwargs)).track(m)
+    m_free = _offaxis_map()
+    _aperture_line(None).track(m_free)
+    for name in COORDS:
+        assert getattr(m, name) == getattr(m_free, name)
+
     with pytest.raises(RuntimeError, match=r"lost at element index 1 \('ap'\)"):
-        line.track(m)
+        _aperture_line(cls(**kwargs)).track(_offaxis_map(**{coord: 5e-2}))
 
 
 def test_tpsa_enabled_element_rejects_scalar_element_track():

@@ -20,8 +20,8 @@ void LimitRect_track_local_particle(LimitRectData el, LocalParticle* part0){
 
     START_PER_PARTICLE_BLOCK(part0, part);
 
-        double const x = LocalParticle_get_x(part);
-        double const y = LocalParticle_get_y(part);
+        double const x = xt_float_or_tpsa_const_part(LocalParticle_get_x(part));
+        double const y = xt_float_or_tpsa_const_part(LocalParticle_get_y(part));
 
         int64_t const is_alive = (int64_t)(
                           (x >= min_x) &&
