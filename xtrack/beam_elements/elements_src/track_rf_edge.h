@@ -63,15 +63,17 @@ void track_rf_edge_open(
     q[4] += charge * q[1] * radial;
 }
 
-// d_w^j f[alpha, w] for j up to 2n + 1, of f_S = (1 - w^2)^n (kind 0) and
-// f_R = w f_S (kind 1): the divided difference (f(w) - f(alpha)) / (w - alpha)
-// by synthetic division, then its Taylor coefficients at w by Horner's shift.
+// Sum the divided differences of f over the waves before evaluating them:
+// f[alpha,w] = sum_{l>=1} f_l sum_{j=0}^{l-1} w^j alpha^(l-1-j).
+// The coefficient of w^j is therefore sum_l f_l M_(l-1-j), where
+// M_r = sum_m A_m exp(i alpha_m Z0) alpha_m^r = i^(-r) P^(r)(Z0).
+// Horner's shift then gives the derivatives at w.
 GPUFUN
 void track_rf_edge_divided(
     int n,
-    xt_float_or_tpsa_arg alpha,
+    const xt_float_or_tpsa (*moments)[RF_MODEL_JETS],
     xt_float_or_tpsa_arg w,
-    xt_float_or_tpsa derivatives[2][RF_MODEL_FACE_LENGTH]
+    xt_float_or_tpsa derivatives[2][2][RF_MODEL_FACE_LENGTH]
 ) {
     double f[RF_MODEL_FACE_LENGTH];   // f_S, ascending in w
     double binomial = 1.;
@@ -81,20 +83,20 @@ void track_rf_edge_divided(
         binomial *= (double)(n - i) / (i + 1.);
     }
     for (int kind = 0; kind < 2; ++kind) {
-        const int degree = 2 * n + kind - 1;   // of the divided difference
-        xt_float_or_tpsa* t = derivatives[kind];
-        for (int j = 0; j < RF_MODEL_FACE_LENGTH; ++j) t[j] = 0.;
-        xt_float_or_tpsa carry = 0.;
-        for (int j = degree + 1; j >= 1; --j) {
-            carry = (kind ? f[j - 1] : f[j]) + alpha * carry;
-            t[j - 1] = carry;
-        }
-        for (int k = 0; k < degree; ++k)
-            for (int i = degree - 1; i >= k; --i) t[i] += w * t[i + 1];
-        double factorial = 1.;
-        for (int k = 1; k <= degree; ++k) {
-            factorial *= k;
-            t[k] *= factorial;
+        const int degree = 2 * n + kind - 1;
+        for (int part = 0; part < 2; ++part) {
+            xt_float_or_tpsa* t = derivatives[kind][part];
+            for (int j = 0; j < RF_MODEL_FACE_LENGTH; ++j) t[j] = 0.;
+            for (int j = 0; j <= degree; ++j)
+                for (int l = j + 1; l <= degree + 1; ++l)
+                    t[j] += (kind ? f[l - 1] : f[l]) * moments[part][l - 1 - j];
+            for (int k = 0; k < degree; ++k)
+                for (int i = degree - 1; i >= k; --i) t[i] += w * t[i + 1];
+            double factorial = 1.;
+            for (int k = 1; k <= degree; ++k) {
+                factorial *= k;
+                t[k] *= factorial;
+            }
         }
     }
 }
@@ -104,31 +106,32 @@ void track_rf_edge_divided(
 GPUFUN
 void track_rf_edge_step_rule(
     const xt_float_or_tpsa* V,
-    const xt_float_or_tpsa* D,
+    const xt_float_or_tpsa D[2][RF_MODEL_FACE_LENGTH],
     int count,
     int shift,
     xt_float_or_tpsa sum[2]
 ) {
     sum[0] = sum[1] = 0.;
     for (int j = 0; j < count && j + shift < RF_MODEL_FACE_LENGTH; ++j) {
-        const xt_float_or_tpsa term = V[j] * D[j + shift];
+        const xt_float_or_tpsa re = V[j] * D[0][j + shift];
+        const xt_float_or_tpsa im = V[j] * D[1][j + shift];
         switch (j % 4) {
-            case 0: sum[0] += term; break;
-            case 1: sum[1] += term; break;
-            case 2: sum[0] -= term; break;
-            default: sum[1] -= term;
+            case 0: sum[0] += re; sum[1] += im; break;
+            case 1: sum[0] -= im; sum[1] += re; break;
+            case 2: sum[0] -= re; sum[1] -= im; break;
+            default: sum[0] += im; sum[1] -= re;
         }
     }
 }
 
-// The edge series of one wave of wave number alpha, per unit
-// i Q jump A_m e^(i (alpha Z0 - T)): `series` receives F and its partials along
-// rho_0, rho_1, rho_2 and w, as real and imaginary parts. With the `tangent`
-// (X, X', Y, Y'), `fields` receives the line integrals of E_x, E_y, E_z,
-// c B_x and c B_y per unit jump A_m e^(i (alpha Z0 - T)), for the spin.
+// The edge series summed over the waves, before multiplication by
+// i Q jump exp(-i T): `series` receives F and its partials along rho_0, rho_1,
+// rho_2 and w, as real and imaginary parts. With the `tangent` (X, X', Y, Y'),
+// `fields` receives the line integrals of E_x, E_y, E_z, c B_x and c B_y
+// before multiplication by jump exp(-i T), for the spin.
 GPUFUN
 void track_rf_edge_series(
-    xt_float_or_tpsa_arg alpha,
+    const xt_float_or_tpsa (*moments)[RF_MODEL_JETS],
     const xt_float_or_tpsa rho[3],
     xt_float_or_tpsa_arg w,
     int M,
@@ -149,8 +152,8 @@ void track_rf_edge_series(
     double along = 1., across = 1.;
     for (int n = 0;; ++n) {
         if (n == M) across = 0.;
-        xt_float_or_tpsa D[2][L];
-        track_rf_edge_divided(n, alpha, w, D);
+        xt_float_or_tpsa D[2][2][L];
+        track_rf_edge_divided(n, moments, w, D);
 
         // The polynomials in u and their partials along rho: for E_z, Q_n and
         // n Q_(n-1), n u Q_(n-1), n u^2 Q_(n-1); along the tangent's E_perp,
@@ -233,7 +236,7 @@ int track_rf_edge_generator(
     const xt_float_or_tpsa q[6],
     const RFSource* source,
     xt_float_or_tpsa_arg Q,
-    xt_float_or_tpsa_arg z0,
+    const xt_float_or_tpsa (*moments)[RF_MODEL_JETS],
     double jump,
     xt_float_or_tpsa gradient[6],
     xt_float_or_tpsa fields[6]
@@ -250,45 +253,19 @@ int track_rf_edge_generator(
     const int M = (int)(source->radial_order / 2);
 
     // Partials of G along rho_0, rho_1, rho_2, w and T.
-    xt_float_or_tpsa partial[5] = {0., 0., 0., 0., 0.};
-    if (fields)
-        for (int i = 0; i < 6; ++i) fields[i] = 0.;
-    const int64_t waves = source->num_harmonics > 0 ? source->num_harmonics : 2;
-    for (int64_t wave = 0; wave < waves; ++wave) {
-        // A_m = forward at alpha = carrier, backward e^(-i counter_phase) at
-        // -carrier, or forward c_m at kappa_m, as track_rf_field_profile;
-        // phase = jump A_m e^(i (alpha Z0 - T)), and p = i Q phase.
-        xt_float_or_tpsa alpha, phase_re, phase_im;
-        if (source->num_harmonics > 0) {
-            const double re = source->harmonic_re[wave] / source->harmonic_scale;
-            const double im = source->harmonic_im[wave] / source->harmonic_scale;
-            if (re == 0. && im == 0.) continue;
-            alpha = source->mirror * source->harmonic_wave_number[wave] / source->k;
-            const xt_float_or_tpsa angle = alpha * z0 - T;
-            const xt_float_or_tpsa c = cos(angle), s = sin(angle);
-            phase_re = jump * source->forward * (re * c - im * s);
-            phase_im = jump * source->forward * (re * s + im * c);
-        }
-        else {
-            const double direction = wave ? -1. : 1.;
-            alpha = direction * source->carrier;
-            const xt_float_or_tpsa amplitude = wave ? source->backward : source->forward;
-            if (xt_float_or_tpsa_is_zero(amplitude)) continue;
-            xt_float_or_tpsa angle = alpha * z0 - T;
-            if (wave) angle -= source->counter_phase;
-            phase_re = jump * amplitude * cos(angle);
-            phase_im = jump * amplitude * sin(angle);
-        }
-        const xt_float_or_tpsa p_re = -Q * phase_im, p_im = Q * phase_re;
-        xt_float_or_tpsa series[5][2], line_fields[5][2];
-        track_rf_edge_series(alpha, rho, w, M, fields ? tangent : NULL, series,
-                             fields ? line_fields : NULL);
-        for (int i = 0; i < 4; ++i)
-            partial[i] += p_re * series[i + 1][0] - p_im * series[i + 1][1];
-        partial[4] += p_re * series[0][1] + p_im * series[0][0];
-        if (fields)
-            for (int i = 0; i < 5; ++i)
-                fields[i] += phase_re * line_fields[i][0] - phase_im * line_fields[i][1];
+    xt_float_or_tpsa partial[5];
+    const xt_float_or_tpsa phase_re = jump * cos(T), phase_im = -jump * sin(T);
+    const xt_float_or_tpsa p_re = -Q * phase_im, p_im = Q * phase_re;
+    xt_float_or_tpsa series[5][2], line_fields[5][2];
+    track_rf_edge_series(moments, rho, w, M, fields ? tangent : NULL, series,
+                         fields ? line_fields : NULL);
+    for (int i = 0; i < 4; ++i)
+        partial[i] = p_re * series[i + 1][0] - p_im * series[i + 1][1];
+    partial[4] = p_re * series[0][1] + p_im * series[0][0];
+    if (fields) {
+        for (int i = 0; i < 5; ++i)
+            fields[i] = phase_re * line_fields[i][0] - phase_im * line_fields[i][1];
+        fields[5] = 0.;
     }
 
     // Through rho to X, Y, X', Y', then through the slopes to Px, Py, E.
@@ -315,7 +292,7 @@ int track_rf_edge_flow(
     xt_float_or_tpsa q[6],
     const RFSource* source,
     xt_float_or_tpsa_arg Q,
-    xt_float_or_tpsa_arg z,
+    const xt_float_or_tpsa (*moments)[RF_MODEL_JETS],
     double jump,
     double sign
 ) {
@@ -338,7 +315,7 @@ int track_rf_edge_flow(
                 stage[j] = q[j];
                 for (int l = 0; l < 3; ++l) stage[j] += sign * A[i][l] * K[l][j];
             }
-            const int status = track_rf_edge_generator(stage, source, Q, z, jump, g, NULL);
+            const int status = track_rf_edge_generator(stage, source, Q, moments, jump, g, NULL);
             if (status != RF_MODEL_OK) return status;
             xt_float_or_tpsa vector[6] = {g[3], g[4], -g[5], -g[0], -g[1], g[2]};
             for (int j = 0; j < 6; ++j) {
@@ -380,14 +357,26 @@ int track_rf_edge_hard(
     double before[6];
     for (int j = 0; j < 6; ++j) before[j] = q[j];
 #endif
-    const int flow = track_rf_edge_flow(q, source, Q, z, jump, sign);
+    xt_float_or_tpsa moments[2][RF_MODEL_JETS];
+    const int orders = source->radial_order + 1;
+    // The hard face uses the exact harmonic profile, even with a body table.
+    track_rf_field_profile_direct(z, source, moments[0], moments[1], orders);
+    for (int j = 0; j < orders; ++j) {
+        const xt_float_or_tpsa re = moments[0][j], im = moments[1][j];
+        switch (j % 4) {
+            case 1: moments[0][j] = im; moments[1][j] = -re; break;
+            case 2: moments[0][j] = -re; moments[1][j] = -im; break;
+            case 3: moments[0][j] = -im; moments[1][j] = re; break;
+        }
+    }
+    const int flow = track_rf_edge_flow(q, source, Q, moments, jump, sign);
     if (flow != RF_MODEL_OK) return flow;
 
 #ifndef XTRACK_TPSA_TRACK
     if (!effects || !effects->spin) return RF_MODEL_OK;
     double mid[6], gradient[6], line[6];
     for (int j = 0; j < 6; ++j) mid[j] = (before[j] + q[j]) * .5;
-    const int status = track_rf_edge_generator(mid, source, Q, z, jump, gradient, line);
+    const int status = track_rf_edge_generator(mid, source, Q, moments, jump, gradient, line);
     if (status != RF_MODEL_OK) return status;
     RFSpinField field;
     for (int j = 0; j < 3; ++j) {

@@ -77,9 +77,14 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
         wave_numbers=[wave_number, -wave_number],
         amplitudes=[1., ratio * np.exp(-1j * counter_phase)],
         calibration_beta=cavity.synchronous_beta, field_table_points=0, **common)
+    # Splitting each harmonic leaves both the body field and hard faces unchanged.
+    split = xt.FieldExpansionCavity(
+        wave_numbers=np.repeat(expansion.wave_numbers, 2),
+        amplitudes=np.repeat(expansion.amplitudes, 2) * np.tile([1.5, -.5], 2),
+        calibration_beta=cavity.synchronous_beta, field_table_points=0, **common)
     p0c = xt.Particles(species).mass0 * np.sqrt(gamma**2 - 1)
     ends = []
-    for element in (cavity, expansion):
+    for element in (cavity, expansion, split):
         line = xt.Line(elements={'rf': element})
         line.particle_ref = xt.Particles(species, p0c=p0c)
         line.configure_spin(True)
@@ -89,7 +94,8 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
         line.track(particles)
         assert np.all(particles.state == 1)
         ends.append(np.array([getattr(particles, name) for name in COORDS + SPIN]))
-    np.testing.assert_allclose(ends[1], ends[0], rtol=0, atol=2e-15)
+    for end in ends[1:]:
+        np.testing.assert_allclose(end, ends[0], rtol=0, atol=2e-15)
 
 
 @pytest.mark.parametrize('reversed', [0, 1], ids=['forward', 'reversed'])

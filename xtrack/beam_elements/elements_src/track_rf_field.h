@@ -364,18 +364,16 @@ int track_rf_field_table(
 // Jets 0 to orders - 1 of the on-axis profile in Z, as real and imaginary parts
 // of P(Z) e^{-iT}'s amplitude: forward e^{i carrier Z} + backward
 // e^{-i (carrier Z + counter_phase)}, or the harmonics' forward sum_m c_m
-// e^{i kappa_m Z}, from their table where it applies; each derivative turns a
-// wave by i times its wave number.
+// e^{i kappa_m Z}; each derivative turns a wave by i times its wave number.
 GPUFUN
-void track_rf_field_profile(
+void track_rf_field_profile_direct(
     xt_float_or_tpsa_arg z,
     const RFSource* source,
-    xt_float_or_tpsa real[],
-    xt_float_or_tpsa imag[],
+    xt_float_or_tpsa* real,
+    xt_float_or_tpsa* imag,
     int orders
 ) {
     if (source->num_harmonics > 0) {
-        if (track_rf_field_table(z, source, real, imag, orders)) return;
         for (int j = 0; j < orders; ++j) real[j] = imag[j] = 0.;
         for (int64_t m = 0; m < source->num_harmonics; ++m) {
             const xt_float_or_tpsa kappa =
@@ -411,6 +409,19 @@ void track_rf_field_profile(
             term_im = nu * turned;
         }
     }
+}
+
+GPUFUN
+void track_rf_field_profile(
+    xt_float_or_tpsa_arg z,
+    const RFSource* source,
+    xt_float_or_tpsa real[],
+    xt_float_or_tpsa imag[],
+    int orders
+) {
+    if (source->num_harmonics > 0 &&
+        track_rf_field_table(z, source, real, imag, orders)) return;
+    track_rf_field_profile_direct(z, source, real, imag, orders);
 }
 
 // The RF potential in the temporal gauge, to radial_order / 2 terms in r^2, and
