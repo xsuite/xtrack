@@ -20,7 +20,7 @@ int evaluate_expansion_bent(
     /* Only the nonzero c[i,m] are visited, in increasing i and then m. The
      * powers of q are formed along each row by the same products as in a
      * loop over all m, so the sums add the same terms in the same order. */
-    const int64_t n_nz = f->n_nz;
+    const int64_t num_nonzero_terms = f->num_nonzero_terms;
     const xt_float_or_tpsa q_mmin1 = pow(q, (double)(f->mmin - 1)); /* q^(mmin-1) */
 
     /* As(x,0,s)
@@ -31,9 +31,9 @@ int evaluate_expansion_bent(
         const xt_float_or_tpsa qinv = 1.0 / q;
         int pm = 0;
         xt_float_or_tpsa qm = 1.0;
-        for (int64_t n = 0; n < n_nz && f->nz_i[n] <= 1; ++n) {
-            if (f->nz_i[n] != 1) continue;
-            const int j = (int)f->nz_m[n];
+        for (int64_t n = 0; n < num_nonzero_terms && f->nonzero_i_indices[n] <= 1; ++n) {
+            if (f->nonzero_i_indices[n] != 1) continue;
+            const int j = (int)f->nonzero_m_indices[n];
             const int m = j - f->moff;
             if (m < 0 || m > f->mmax) continue;
             for (; pm < m; ++pm) qm *= q;
@@ -61,8 +61,8 @@ int evaluate_expansion_bent(
         int pm = f->mmin;
         /* q^pm, q^(pm-1), q^(pm-2) */
         xt_float_or_tpsa qm1 = q_mmin1, qm2 = q_mmin1 / q, qm = q_mmin1 * q;
-        for (; n < n_nz && f->nz_i[n] == i; ++n) {
-            const int j = (int)f->nz_m[n];
+        for (; n < num_nonzero_terms && f->nonzero_i_indices[n] == i; ++n) {
+            const int j = (int)f->nonzero_m_indices[n];
             const int m = j - f->moff;
             if (m < f->mmin || m > f->mmax) continue;
             for (; pm < m; ++pm) {
