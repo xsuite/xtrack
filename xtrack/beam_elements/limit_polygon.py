@@ -109,20 +109,21 @@ class LimitPolygon(_HasInstalledPipeName, BeamElement):
 
             super().__init__(x_vertices=x_vertices, y_vertices=y_vertices, **kwargs)
 
-            lengths = np.sqrt(np.diff(self.x_closed) ** 2 + np.diff(self.y_closed) ** 2)
+            dx = np.diff(self.x_closed)
+            dy = np.diff(self.y_closed)
+            lengths = np.sqrt(dx ** 2 + dy ** 2)
 
             assert np.all(lengths > 0)
 
-            Nx = -np.diff(self.y_closed)
-            Ny = np.diff(self.x_closed)
+            Nx = -dy
+            Ny = dx
 
             if self.get_area(signed=True) < 0:
                 Nx = -Nx
                 Ny = -Ny
 
-            norm_N = np.sqrt(Nx**2 + Ny**2)
-            Nx = Nx / norm_N
-            Ny = Ny / norm_N
+            Nx = Nx / lengths
+            Ny = Ny / lengths
 
             ctx = self._buffer.context
             self.x_normal = ctx.nparray_to_context_array(Nx)
@@ -209,9 +210,10 @@ class LimitPolygon(_HasInstalledPipeName, BeamElement):
         return self.get_area()
 
     def get_area(self, signed=False):
+        x = self.x_closed
+        y = self.y_closed
         out = -0.5 * np.sum(
-            (self.y_closed[1:] + self.y_closed[:-1])
-            * (self.x_closed[1:] - self.x_closed[:-1])
+            (y[1:] + y[:-1]) * (x[1:] - x[:-1])
         )
         if not signed:
             out = np.abs(out)
