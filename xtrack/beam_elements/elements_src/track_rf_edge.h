@@ -336,6 +336,12 @@ int track_rf_edge_flow(
     return RF_MODEL_OK;
 }
 
+// Exact field moments for one face of an unchanged source.
+typedef struct {
+    int valid;
+    xt_float_or_tpsa values[2][RF_MODEL_JETS];
+} RFEdgeMoments;
+
 // A hard RF face: the flow over unit time of its generator, to sixth order, as
 // at the strongest faces a second-order flow misses the exact one by 1e-8;
 // `sign` -1 applies the inverse. The spin turns with it by the Thomas-BMT
@@ -349,7 +355,8 @@ int track_rf_edge_hard(
     xt_float_or_tpsa_arg z,
     double jump,
     double sign,
-    const RFEffects* effects
+    const RFEffects* effects,
+    RFEdgeMoments* prepared
 ) {
     if (xt_float_or_tpsa_is_zero(source->forward) && xt_float_or_tpsa_is_zero(source->backward))
         return RF_MODEL_OK;
@@ -357,26 +364,33 @@ int track_rf_edge_hard(
     double before[6];
     for (int j = 0; j < 6; ++j) before[j] = q[j];
 #endif
-    xt_float_or_tpsa moments[2][RF_MODEL_JETS];
-    const int orders = source->radial_order + 1;
-    // The hard face uses the exact harmonic profile, even with a body table.
-    track_rf_field_profile_direct(z, source, moments[0], moments[1], orders);
-    for (int j = 0; j < orders; ++j) {
-        const xt_float_or_tpsa re = moments[0][j], im = moments[1][j];
-        switch (j % 4) {
-            case 1: moments[0][j] = im; moments[1][j] = -re; break;
-            case 2: moments[0][j] = -re; moments[1][j] = -im; break;
-            case 3: moments[0][j] = -im; moments[1][j] = re; break;
-        }
+    RFEdgeMoments face;
+    if (!prepared) {
+        face.valid = 0;
+        prepared = &face;
     }
-    const int flow = track_rf_edge_flow(q, source, Q, moments, jump, sign);
+    if (!prepared->valid) {
+        const int orders = source->radial_order + 1;
+        // The hard face uses the exact harmonic profile, even with a body table.
+        track_rf_field_profile_direct(z, source, prepared->values[0], prepared->values[1], orders);
+        for (int j = 0; j < orders; ++j) {
+            const xt_float_or_tpsa re = prepared->values[0][j], im = prepared->values[1][j];
+            switch (j % 4) {
+                case 1: prepared->values[0][j] = im; prepared->values[1][j] = -re; break;
+                case 2: prepared->values[0][j] = -re; prepared->values[1][j] = -im; break;
+                case 3: prepared->values[0][j] = -im; prepared->values[1][j] = re; break;
+            }
+        }
+        prepared->valid = 1;
+    }
+    const int flow = track_rf_edge_flow(q, source, Q, prepared->values, jump, sign);
     if (flow != RF_MODEL_OK) return flow;
 
 #ifndef XTRACK_TPSA_TRACK
     if (!effects || !effects->spin) return RF_MODEL_OK;
     double mid[6], gradient[6], line[6];
     for (int j = 0; j < 6; ++j) mid[j] = (before[j] + q[j]) * .5;
-    const int status = track_rf_edge_generator(mid, source, Q, moments, jump, gradient, line);
+    const int status = track_rf_edge_generator(mid, source, Q, prepared->values, jump, gradient, line);
     if (status != RF_MODEL_OK) return status;
     RFSpinField field;
     for (int j = 0; j < 3; ++j) {

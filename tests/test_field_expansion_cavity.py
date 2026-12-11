@@ -138,6 +138,37 @@ def test_fields_follow_the_lorentz_force(test_context, field, reversed):
         < turn * change('spin_x')
 
 
+
+@pytest.mark.parametrize('points', [0, 600], ids=['summed', 'table'])
+@for_all_test_contexts
+@allow_kernel_compilation
+def test_field_expansion_bunch_with_different_reference_frequencies(test_context, points):
+    # A harmonic-locked field is calibrated separately at each reference speed.
+    # Particles sharing the same speed can still carry different charge/mass ratios.
+    rf = xt.FieldExpansionCavity(**HARMONICS, length=.7, voltage=4e6, harmonic=300,
+                                 phase=.4, calibration_beta=.6, field_table_points=points)
+    line = xt.Line(elements=[rf, xt.Drift(length=99.3)])
+    line.particle_ref = xt.Particles('proton', p0c=1e9)
+    line.build_tracker(_context=test_context)
+    p0c = np.array([.5, .5, 1., .5, 1., 1., .5, 1.]) * 1e9
+    chi = np.array([1., .5, 1., 2., .5, 1., 1., 2.])
+    settings = dict(x=1e-3, px=1e-4, y=-2e-3, py=-3e-4, zeta=1e-3, delta=2e-3,
+                    spin_x=.6, spin_z=.8, _context=test_context)
+    bunch = xt.Particles('proton', p0c=p0c, chi=chi, charge_ratio=np.ones(len(chi)),
+                         **settings)
+    line.track(bunch, ele_start=0, ele_stop=1)
+    bunch.move(_context=xo.ContextCpu())
+    assert np.all(bunch.state == 1)
+    reference = []
+    for momentum, ratio in zip(p0c, chi):
+        particle = xt.Particles('proton', p0c=momentum, chi=ratio, charge_ratio=1., **settings)
+        line.track(particle, ele_start=0, ele_stop=1)
+        particle.move(_context=xo.ContextCpu())
+        assert particle.state[0] == 1
+        reference.append([getattr(particle, name)[0] for name in COORDS + SPIN])
+    np.testing.assert_array_equal(
+        np.array([getattr(bunch, name) for name in COORDS + SPIN]).T, reference)
+
 def test_samples_of_a_fourier_series_give_its_field():
     """The same field from two sets of harmonics, summed: equal to round-off."""
     settings = dict(**TESLA_SETTINGS, num_kicks=200, field_table_points=0)

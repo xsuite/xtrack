@@ -49,8 +49,20 @@ typedef struct {
     // matches the length, wave numbers and amplitudes it was built from.
     int64_t num_harmonics, table_points;
     GPUGLMEM const double *wave_numbers, *amplitudes_re, *amplitudes_im, *table, *table_key;
-    double calibration_beta, table_z0, table_dz;
+    double calibration_beta, table_z0, table_dz, harmonic_half_waves;
 } RFSettings;
+
+// One harmonic source per element call and CPU thread. The calibration and
+// exact face profiles depend on the reference frequency, mass and charge;
+// the particle's phase, species ratio and orbit do not enter them. The reference
+// momentum enters only through the frequency of a harmonic-locked cavity.
+// Discarded at the end of the call (the element's fields can change).
+typedef struct {
+    int valid;
+    double frequency, mass0, q0;
+    RFSource source;
+    RFEdgeMoments face[2];
+} RFSourceCache;
 
 // Cells of an RF model without `num_kicks`, per half wavelength of the RF
 // or of the cells or fastest harmonic if shorter, including the reference phase slip
@@ -82,8 +94,7 @@ int64_t track_rf_model_cells(const RFSettings* el, double frequency,
     double half_waves = fmax(half_wave > 0. ? el->length / half_wave : 0., (double)el->n_cells);
     if (half_wave > 0.)
         half_waves = fmax(half_waves, el->length / half_wave * (inverse_beta_z - 1.));
-    for (int64_t m = 0; m < el->num_harmonics; ++m)
-        half_waves = fmax(half_waves, fabs(el->wave_numbers[m]) * el->length / PI);
+    half_waves = fmax(half_waves, el->harmonic_half_waves);
     if (el->model == RF_MODEL_PHASE_AVERAGED || el->model == RF_MODEL_PARAXIAL) {
         const double per_half =
             el->model == RF_MODEL_PARAXIAL && el->counter_wave_amplitude > 0. ? 4. : 2.;
@@ -101,7 +112,8 @@ int64_t track_rf_model_cells(const RFSettings* el, double frequency,
 // radiation for the serial Twiss modes.
 GPUFUN
 void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
-                                    RFMagnusCache* cache, RFReferenceReplay* replay) {
+                                    RFMagnusCache* cache, RFReferenceReplay* replay,
+                                    RFSourceCache* source_cache) {
     if (!(isfinite(el->length) && el->length > 0.) || el->num_kicks < 0) {
         LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
         return;
@@ -173,7 +185,12 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     }
 
     RFSource source;
-    if (status == RF_MODEL_OK && el->num_harmonics > 0) {
+    if (status == RF_MODEL_OK && source_cache && source_cache->valid
+            && frequency == source_cache->frequency && mass0 == source_cache->mass0
+            && q0 == source_cache->q0) {
+        source = source_cache->source;
+    }
+    else if (status == RF_MODEL_OK && el->num_harmonics > 0) {
         // Only "_phase-resolved" tracks space harmonics.
         if (el->model != RF_MODEL_PHASE_RESOLVED) status = RF_MODEL_ARGUMENT;
         else
@@ -194,6 +211,14 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
                 source.table_z0 = el->table_z0;
                 source.table_dz = el->table_dz;
             }
+        }
+        if (status == RF_MODEL_OK && source_cache) {
+            source_cache->source = source;
+            source_cache->frequency = frequency;
+            source_cache->mass0 = mass0;
+            source_cache->q0 = q0;
+            source_cache->face[0].valid = source_cache->face[1].valid = 0;
+            source_cache->valid = 1;
         }
     }
     else if (status == RF_MODEL_OK)
@@ -433,7 +458,8 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         // A hard face is the flow of its generator; at an open plane the field
         // continues and the kinetic momentum with it.
         if (first_face)
-            status = track_rf_edge_hard(q, &source, Q, z, direction, direction, turn);
+            status = track_rf_edge_hard(q, &source, Q, z, direction, direction, turn,
+                                        source_cache ? &source_cache->face[reverse ? 1 : 0] : NULL);
         else
             track_rf_edge_open(q, &source, Q, z, 1);
         if (status == RF_MODEL_OK)
@@ -445,7 +471,8 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
         if (status == RF_MODEL_OK) {
             z = z_end;
             if (last_face)
-                status = track_rf_edge_hard(q, &source, Q, z, -direction, direction, turn);
+                status = track_rf_edge_hard(q, &source, Q, z, -direction, direction, turn,
+                                            source_cache ? &source_cache->face[reverse ? 0 : 1] : NULL);
             else
                 track_rf_edge_open(q, &source, Q, z, 0);
         }
@@ -751,8 +778,14 @@ void track_rf_settings_particles(LocalParticle* part0, const RFSettings* rf) {
     RFMagnusCache cache;
     RFReferenceReplay replay = {NULL, 0, 0, 0};
     track_rf_magnus_cache_init(&cache);
+    RFSourceCache* source_cache = NULL;
+#if !defined(XTRACK_TPSA_TRACK) && (defined(XO_CONTEXT_CPU_SERIAL) || defined(XO_CONTEXT_CPU_OPENMP))
+    RFSourceCache prepared;
+    prepared.valid = 0;
+    if (rf->num_harmonics > 0) source_cache = &prepared;
+#endif
     START_PER_PARTICLE_BLOCK(part0, part);
-        track_rf_model_single_particle(rf, part, &cache, &replay);
+        track_rf_model_single_particle(rf, part, &cache, &replay, source_cache);
     END_PER_PARTICLE_BLOCK;
 #if defined(XO_CONTEXT_CPU_SERIAL) && !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     free(replay.kicks);
@@ -803,7 +836,7 @@ void track_rf_model_particles(LocalParticle* part0, double weight, double slice_
     rf.record = radiation_record;
     rf.num_harmonics = rf.table_points = 0;
     rf.wave_numbers = rf.amplitudes_re = rf.amplitudes_im = rf.table = rf.table_key = NULL;
-    rf.calibration_beta = rf.table_z0 = rf.table_dz = 0.;
+    rf.calibration_beta = rf.table_z0 = rf.table_dz = rf.harmonic_half_waves = 0.;
     track_rf_settings_particles(part0, &rf);
 }
 
@@ -1030,6 +1063,10 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
     rf.table_z0 = table_z0;
     rf.table_dz = table_dz;
     rf.table_key = table_key;
+    rf.harmonic_half_waves = 0.;
+    if (num_kicks == 0)
+        for (int64_t m = 0; m < num_harmonics; ++m)
+            rf.harmonic_half_waves = fmax(rf.harmonic_half_waves, fabs(wave_numbers[m]) * length / PI);
     track_rf_settings_particles(part0, &rf);
 }
 
