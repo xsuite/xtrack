@@ -332,6 +332,65 @@ def test_radiation_analysis_counts_only_the_radiated_energy(form):
                        result['Cavity'].partition_numbers, rtol=1e-5, atol=0.)
 
 
+@pytest.mark.parametrize('slicing', [None, 'thick', 'thin'])
+def test_radiation_analysis_excludes_longitudinal_cavity_diffusion(slicing):
+    line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
+    line.append('decelerating', xt.Cavity(length=1., voltage=20e6, harmonic=2852,
+                                          phase=1.5 * np.pi, rot_y_rad=.01))
+    if slicing is not None:
+        line.slice_thick_elements([xt.Strategy(None), xt.Strategy(
+            xt.Teapot(4, mode=slicing), name='decelerating')])
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    tw = line.twiss(radiation_analysis=True)
+    mask = np.char.startswith(tw.name[:-1].astype(str), 'decelerating')
+    assert np.any(mask)
+    assert np.all(tw.dl_radiation[mask] == 0.)
+
+
+@pytest.mark.parametrize('element, slices, radiation_method', [
+    (xt.Cavity, 0, 'kick_as_co'),
+    (xt.MagnetOverlappedCavity, 2, 'full'),
+    (xt.FieldExpansionCavity, 2, 'kick_as_co'),
+])
+def test_radiation_analysis_includes_rf_loss_but_not_excitation(element, slices,
+                                                                radiation_method):
+    # A displaced cavity and magnet both radiate on the closed orbit. Only the
+    # magnet contributes to the curvature-based excitation calculation.
+    frequency = 1e9
+    settings = dict(length=.3, voltage=50e6, frequency=frequency, phase=.1,
+                    model='_phase-resolved', num_kicks=32, shift_x=-.003)
+    if element is xt.MagnetOverlappedCavity:
+        settings.update(knl=[.0001, .01], ks=.1)
+    if element is xt.FieldExpansionCavity:
+        k = 2 * np.pi * frequency / clight
+        settings.update(wave_numbers=[k, -k], amplitudes=[.5, .5])
+    rf = element(**settings)
+    magnet = xt.Quadrupole(length=.1, k1=.05, shift_x=-.001)
+    ring = xt.LineSegmentMap(length=40., qx=.23, qy=.31, qs=.07,
+        betx=10., bety=12., bets=20.,
+        damping_rate_x=.001, damping_rate_px=.001, damping_rate_y=.001,
+        damping_rate_py=.001, damping_rate_zeta=.002, damping_rate_pzeta=.002)
+    line = xt.Line(elements={'rf': rf, 'magnet': magnet, 'ring': ring},
+                   particle_ref=xt.Particles('electron', p0c=45e9))
+    if slices:
+        line.slice_thick_elements([xt.Strategy(None),
+            xt.Strategy(xt.Teapot(slices, mode='thick'), name='rf')])
+    line.build_tracker()
+    line.configure_radiation(model='mean')
+    tw = line.twiss(radiation_analysis=True, radiation_method=radiation_method,
+                    matrix_stability_tol=.1)
+    rf_rows = np.char.startswith(tw.name[:-1].astype(str), 'rf')
+    assert np.any(rf_rows)
+    losses = np.diff(tw.cumulative_radiated_energy)
+    assert losses[rf_rows].sum() > 0.
+    np.testing.assert_allclose(tw.energy_loss, losses.sum(), rtol=1e-14)
+    assert np.all(tw.dl_radiation[rf_rows] == 0.)
+    excitation = tw.n_dot_delta_kick_sq_ave * tw.dl_radiation / clight
+    assert excitation[tw.name[:-1] == 'magnet'].sum() > 0.
+    assert tw.eq_gemitt_zeta > 0.
+
+
 def test_radiation_analysis_preserves_loss_at_line_boundary():
     line = xt.load(test_data_folder / 'clic_dr/line_for_taper.json')
     line.build_tracker(_context=xo.ContextCpu())

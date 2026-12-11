@@ -35,17 +35,24 @@ void ThinSliceCavity_track_local_particle(ThinSliceCavityData el, LocalParticle*
         /*phase_n*/               NULL,
         /*phase_s*/               NULL,
         /*num_kicks*/             1, // kick only
-        /*model*/                 -1, // kick only
+        /*model*/                 (ThinSliceCavityData_get__parent_model(el) >= RF_MODEL_PHASE_RESOLVED ? RF_MODEL_THIN_SLICE : -1), // kick only
         /*default_model*/         6, // drift-kick-drift-expanded
         /*integrator*/            3, // uniform
         /*default_integrator*/    3, // Uniform
-        /*radiation_flag*/        0, // not used here
-        /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_flag*/        ThinSliceCavityData_get_radiation_flag(el),
+        /*radiation_flag_parent*/ ThinSliceCavityData_get__parent_radiation_flag(el),
+        /*radiation_record*/      (SynchrotronRadiationRecordData) ThinSliceCavityData_getp_internal_record(el, part0),
         /*lag_taper*/             ThinSliceCavityData_get__parent_lag_taper(el),
         /*phase_taper*/           ThinSliceCavityData_get__parent_phase_taper(el),
         /*body_active*/           1,
-        /*edge_entry_active*/     0, // not used here
-        /*edge_exit_active*/      0  // not used here
+        /*edge_entry_active*/     ThinSliceCavityData_get__parent__rf_edge_entry_active(el),
+        /*edge_exit_active*/      ThinSliceCavityData_get__parent__rf_edge_exit_active(el),
+        /*counter_amplitude*/     ThinSliceCavityData_get__parent_counter_wave_amplitude(el),
+        /*counter_phase*/         ThinSliceCavityData_get__parent_counter_wave_phase(el),
+        /*n_cells*/               ThinSliceCavityData_get__parent_n_cells(el),
+        /*radial_order*/          ThinSliceCavityData_get__parent_radial_order(el),
+        /*rf_reversed*/           ThinSliceCavityData_get__parent__rf_reversed(el),
+        /*slice_offset*/          ThinSliceCavityData_get_slice_offset(el)
     );
 
 }
