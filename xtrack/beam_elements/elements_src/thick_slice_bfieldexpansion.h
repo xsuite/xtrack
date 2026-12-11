@@ -24,7 +24,14 @@ void ThickSliceBFieldExpansion_track_local_particle(
     int64_t nstep = (int64_t)ceil(BFieldExpansionData_get_num_integration_steps(parent) * weight);
     if (nstep < 1) nstep = 1;
 
-    int64_t radiation_flag = BFieldExpansionData_get_radiation_flag(parent);
+#ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+    int64_t radiation_flag = ThickSliceBFieldExpansionData_get_radiation_flag(el);
+    if (radiation_flag == 10) { // ID_RADIATION_FROM_PARENT
+        radiation_flag = BFieldExpansionData_get_radiation_flag(parent);
+    }
+#else
+    const int64_t radiation_flag = 0;
+#endif
     SynchrotronRadiationRecordData radiation_record = NULL;
 
     BFieldExpansion_track_interval(parent, part0, parent_length * weight, s_start, nstep,
