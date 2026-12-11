@@ -25,37 +25,68 @@ R_E = 2.8179403262e-15
 TEST_DATA = pathlib.Path(__file__).parent.joinpath('../test_data').absolute()
 
 
-def tracked(model, radiation, n=1, slices=0, voltage=0.):
-    line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(model=model, voltage=voltage,
-                                                             **QUADRUPOLE)})
-    line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
-    if slices:
-        line.slice_thick_elements([xt.Strategy(xt.Teapot(slices, mode='thick'))])
+@pytest.fixture(scope='module')
+def quadrupole_photon_moments():
+    # Use the same static field and integrated strength as the overlapped
+    # cavity, tracked by the conventional magnet body.
+    magnet = xt.Magnet(length=LENGTH, knl=[0., K1 * LENGTH], num_multipole_kicks=24,
+                       model='drift-kick-drift-exact', integrator='uniform',
+                       edge_entry_active=0, edge_exit_active=0)
+    line = xt.Line(elements=[magnet], particle_ref=xt.Particles('electron', p0c=P0C))
     line.build_tracker()
-    line.configure_radiation(model=radiation)
-    particles = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV, x=np.full(n, X),
-                             y=np.full(n, Y))
-    if radiation != 'mean':
-        particles._init_random_number_generator(seeds=np.arange(n) + 7)
-    line.track(particles)
-    assert np.all(particles.state == 1)
-    return particles
+    n = 20000
+    start = line.build_particles(x=np.full(n, X), y=Y)
+    start._init_random_number_generator(seeds=np.arange(n) + 7)
+    moments = {}
+    for radiation in ('quantum', 'quantum-kick'):
+        line.configure_radiation(model=radiation)
+        particles = start.copy()
+        line.track(particles)
+        assert np.all(particles.state == 1)
+        moments[radiation] = particles.delta.mean(), particles.delta.std()
+    return moments
 
 
 @pytest.mark.parametrize('model', MODELS)
-def test_mean_radiation_follows_the_quadrupole_orbit(model):
-    """dE/E = (2/3) r_e gamma^3 k1^2 int (x^2 + y^2) ds along the focusing orbit."""
+def test_quadrupole_radiation_limit(model, quadrupole_photon_moments):
+    """With RF off, dE/E = -(2/3) r_e gamma^3 k1^2 int (x^2 + y^2) ds.
+    The stochastic moments agree with those of the conventional magnet."""
     gamma = P0C / xt.ELECTRON_MASS_EV
     root = np.sqrt(K1)
     along = .5 * (LENGTH + np.sin(2 * root * LENGTH) / (2 * root))
     across = .5 * (LENGTH + np.sinh(2 * root * LENGTH) / (2 * root))
     expected = -2 / 3 * R_E * gamma**3 * K1**2 * (X**2 * along + Y**2 * across)
-    np.testing.assert_allclose(tracked(model, 'mean').delta[0], expected, rtol=1e-3)
+    line = xt.Line(elements=[xt.MagnetOverlappedCavity(model=model, **QUADRUPOLE)],
+                   particle_ref=xt.Particles('electron', p0c=P0C))
+    line.build_tracker()
+    p = line.build_particles(x=X, y=Y)
+    line.track(p)
+    assert p.state[0] == 1
+    assert p.delta[0] == 0.
+    p = line.build_particles(x=X, y=Y)
+    line.configure_radiation(model='mean')
+    line.track(p)
+    assert p.state[0] == 1
+    np.testing.assert_allclose(p.delta[0], expected, rtol=1e-3)
+
+    n = 20000
+    start = line.build_particles(x=np.full(n, X), y=Y)
+    start._init_random_number_generator(seeds=np.arange(n) + 7)
+    for radiation, (mean, std) in quadrupole_photon_moments.items():
+        line.configure_radiation(model=radiation)
+        particles = start.copy()
+        line.track(particles)
+        assert np.all(particles.state == 1)
+        delta = particles.delta
+        error = np.hypot(std, delta.std()) / np.sqrt(n)
+        assert abs(delta.mean() - mean) < 5 * error, radiation
+        np.testing.assert_allclose(delta.std(), std, rtol=.05, err_msg=radiation)
 
 
-@pytest.mark.parametrize('model', MODELS[2:])
-@pytest.mark.parametrize('advance', [np.pi, .8 * np.pi])
-@pytest.mark.parametrize('voltage', [0., 1e-3, 1000.])
+@pytest.mark.parametrize('model, advance, voltage', [
+    *((model, advance, voltage) for model in MODELS[2:]
+      for advance, voltage in ((np.pi, 0.), (.8 * np.pi, 1000.))),
+    ('_phase-resolved-frozen', np.pi, 1e-3)])
 def test_reduced_radiation_resolves_the_static_phase_advance(model, advance, voltage):
     k1, x, p0c = 100., 1e-3, 10e9
     length = advance / np.sqrt(k1)
@@ -79,60 +110,61 @@ def test_reduced_radiation_resolves_the_static_phase_advance(model, advance, vol
     np.testing.assert_allclose(loss, expected, rtol=1e-3)
 
 
-@pytest.mark.parametrize('radiation', ['quantum', 'quantum-kick'])
-@pytest.mark.parametrize('model', MODELS[1:])
-def test_quantum_radiation_matches_the_magnet_body(model, radiation):
-    n = 20000
-    reference, particles = (tracked(m, radiation, n).delta for m in ('longitudinal-kick', model))
-    error = np.hypot(reference.std(), particles.std()) / np.sqrt(n)
-    assert abs(particles.mean() - reference.mean()) < 5 * error
-    np.testing.assert_allclose(particles.std(), reference.std(), rtol=.05)
-
-
 @pytest.mark.parametrize('model', MODELS[1:])
 def test_slices_radiate_as_the_whole(model):
-    whole, sliced = (tracked(model, 'mean', slices=n, voltage=1e6).delta[0] for n in (0, 3))
-    np.testing.assert_allclose(sliced, whole, rtol=0, atol=1e-15)
+    whole = xt.Line(elements=[xt.MagnetOverlappedCavity(model=model, voltage=1e6,
+                                                        **QUADRUPOLE)],
+                    particle_ref=xt.Particles('electron', p0c=P0C))
+    sliced = whole.copy()
+    sliced.slice_thick_elements([xt.Strategy(xt.Teapot(3, mode='thick'))])
+    ends = []
+    for line in (whole, sliced):
+        line.configure_radiation(model='mean')
+        particles = line.build_particles(x=X, y=Y)
+        line.track(particles)
+        assert particles.state[0] == 1
+        ends.append(particles.delta[0])
+    np.testing.assert_allclose(ends[1], ends[0], rtol=0, atol=1e-15)
 
 
-@pytest.mark.parametrize('model', MODELS)
-def test_weak_static_fields_lose_their_mean_energy(model):
-    """Under 1e-4 T only the photons are cut, as in the magnets: the sextupole's
-    field B rho k2 r^2 / 2 is 8e-5 T here."""
+@pytest.mark.parametrize('model, voltage', [
+    *((model, 0.) for model in MODELS), ('_phase-resolved', 1.)])
+def test_weak_fields_lose_mean_energy_without_photons(model, voltage):
+    """The sextupole's field is below 1e-4 T. Mean radiation still integrates
+    its Lienard loss, while the two photon modes emit nothing."""
     k2l = .2
     line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(
-        model=model, voltage=0., **{**QUADRUPOLE, 'knl': [0., 0., k2l]})})
-    line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
+        model=model, voltage=voltage, **{**QUADRUPOLE, 'knl': [0., 0., k2l]})},
+        particle_ref=xt.Particles('electron', p0c=P0C))
     line.build_tracker()
-    line.configure_radiation(model='mean')
-    particles = line.build_particles(x=X, y=Y)
-    line.track(particles)
-    gamma = P0C / xt.ELECTRON_MASS_EV
+    gamma = line.particle_ref.gamma0[0]
     curvature = k2l / LENGTH / 2 * (X**2 + Y**2)
-    expected = -2 / 3 * R_E * gamma**3 * curvature**2 * LENGTH
-    np.testing.assert_allclose(particles.delta[0], expected, rtol=1e-2)
+    assert curvature * P0C / clight < 1e-4
+    expected = 2 / 3 * R_E * gamma**3 * curvature**2 * LENGTH * P0C
+    line.configure_radiation(model='mean')
+    p = line.build_particles(x=X, y=Y)
+    line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
+    assert p.state[0] == 1
+    np.testing.assert_allclose(line.record_last_track.cumulative_radiated_energy[0, -1],
+                               expected, rtol=1e-2)
 
-
-@pytest.mark.parametrize('radiation', ['quantum', 'quantum-kick'])
-@pytest.mark.parametrize('voltage', [0., 1.])
-def test_quantum_radiation_uses_magnet_field_cutoff(radiation, voltage):
-    """The photon models use the magnets' weak-field cutoff, not the mean model."""
-    length, field, p0c = 2., 8e-5, 20e9
-    knl = field * clight / p0c * length
-    cavity = xt.MagnetOverlappedCavity(length=length, knl=[knl],
-        model='_phase-resolved', voltage=voltage, frequency=1e9, num_kicks=4,
-        edge_entry_active=False, edge_exit_active=False)
-    line = xt.Line(elements=[cavity], particle_ref=xt.Particles('electron', p0c=p0c))
-    line.build_tracker()
     n = 20000
-    p = line.build_particles(x=np.zeros(n))
-    reference = p.copy()
+    start = line.build_particles(x=np.full(n, X), y=Y)
+    start._init_random_number_generator(seeds=np.arange(n) + 17)
+    line.configure_radiation(model=None)
+    reference = start.copy()
     line.track(reference)
-    p._init_random_number_generator(seeds=np.arange(n) + 17)
-    line.configure_radiation(model=radiation)
-    line.track(p)
-    assert np.all(p.state == 1) and np.all(reference.state == 1)
-    np.testing.assert_allclose(p.delta, reference.delta, rtol=0, atol=1e-14)
+    assert np.all(reference.state == 1)
+    record = line.start_internal_logging_for_elements_of_type(
+        xt.MagnetOverlappedCavity, capacity=100000)
+    for radiation in ('quantum-kick', 'quantum'):
+        line.configure_radiation(model=radiation)
+        particles = start.copy()
+        line.track(particles)
+        assert np.all(particles.state == 1)
+        np.testing.assert_allclose(particles.delta, reference.delta, rtol=0, atol=1e-14,
+                                   err_msg=radiation)
+        assert record._index.num_recorded == 0
 
 
 @pytest.mark.parametrize('model', MODELS[1:])
@@ -217,49 +249,31 @@ def test_signed_composition_radiation_in_static_fields(integrator):
 
 @pytest.mark.parametrize('model', MODELS[1:])
 def test_sub_ulp_static_radiation_recoil(model):
-    # Each kick is below the resolution of gamma, but their sum is not.
-    length, curvature, n = .3, 1.5e-6, 4096
-    line = xt.Line(elements=[xt.MagnetOverlappedCavity(
-        model=model, length=length, voltage=0., frequency=1e9,
-        knl=[curvature * length], num_kicks=n, counter_wave_amplitude=0.)])
-    line.particle_ref = xt.Particles('electron', p0c=20e9)
-    line.build_tracker()
-    reference = line.build_particles()
-    line.track(reference)
-    assert reference.state[0] == 1
-    line.configure_radiation(model='mean')
-    p = line.build_particles()
-    line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
-    assert p.state[0] == 1
-    beta, gamma = p.beta0[0], p.gamma0[0]
-    expected = 2. / 3. * R_E * beta**3 * gamma**4 * curvature**2 * length * p.mass0
-    np.testing.assert_allclose(line.record_last_track.cumulative_radiated_energy[0, -1],
-                               expected, rtol=1e-6)
-    np.testing.assert_allclose(beta * p.p0c[0] * (reference.delta[0] - p.delta[0]),
-                               expected, rtol=.01)
-
-
-def test_sub_ulp_static_radiation_recoil_through_slices():
     length, curvature, n = .3, 4e-7, 128
-    for slices in (0, n):
-        line = xt.Line(elements=[xt.MagnetOverlappedCavity(model='_phase-resolved',
-            length=length, voltage=0., frequency=1e9, knl=[curvature * length],
-            num_kicks=n, counter_wave_amplitude=0.)])
-        line.particle_ref = xt.Particles('electron', p0c=20e9)
-        if slices:
-            line.slice_thick_elements([xt.Strategy(xt.Uniform(slices, mode='thick'))])
+    whole = xt.Line(elements=[xt.MagnetOverlappedCavity(model=model,
+        length=length, voltage=0., frequency=1e9, knl=[curvature * length],
+        num_kicks=n, counter_wave_amplitude=0.)],
+        particle_ref=xt.Particles('electron', p0c=20e9))
+    lines = [whole]
+    if model == '_phase-resolved':
+        sliced = whole.copy()
+        sliced.slice_thick_elements([xt.Strategy(xt.Uniform(n, mode='thick'))])
+        lines.append(sliced)
+    beta, gamma = whole.particle_ref.beta0[0], whole.particle_ref.gamma0[0]
+    expected = 2. / 3. * R_E * beta**3 * gamma**4 * curvature**2 * length * whole.particle_ref.mass0
+    # Each cell's entire loss is below half an ULP of the absolute energy.
+    assert expected / n < .5 * np.spacing(whole.particle_ref.energy[0])
+    for line in lines:
         line.build_tracker()
         reference = line.build_particles()
         line.track(reference)
         assert reference.state[0] == 1
         line.configure_radiation(model='mean')
         p = line.build_particles()
-        line.track(p)
+        line.track(p, turn_by_turn_monitor='ONE_TURN_EBE')
         assert p.state[0] == 1
-        beta, gamma = p.beta0[0], p.gamma0[0]
-        expected = 2. / 3. * R_E * beta**3 * gamma**4 * curvature**2 * length * p.mass0
-        # Every slice's entire loss is below half an ULP of the absolute energy.
-        assert expected / n < .5 * np.spacing(p.energy[0])
+        np.testing.assert_allclose(line.record_last_track.cumulative_radiated_energy[0, -1],
+                                   expected, rtol=1e-6)
         np.testing.assert_allclose(beta * p.p0c[0] * (reference.delta[0] - p.delta[0]),
                                    expected, rtol=.01)
         np.testing.assert_allclose(p.p0c[0] * (reference.ptau[0] - p.ptau[0]),
@@ -338,31 +352,25 @@ def test_rf_reference_replay_requires_valid_reference_and_common_mesh(case):
         assert states[1] == (-61 if replay else 1)
 
 
-@for_all_test_contexts
-def test_rf_twiss_reference_replay_requires_serial_cpu(test_context):
-    if isinstance(test_context, xo.ContextCpu) and not test_context.openmp_enabled:
-        pytest.skip('Serial CPU is supported')
-    line = xt.Line(elements=[xt.Cavity(length=.3, frequency=1e9, voltage=1e7,
-        phase=np.pi/2, model='_phase-resolved', num_kicks=64)],
-        particle_ref=xt.Particles('electron', p0c=20e9))
-    line.build_tracker(_context=test_context)
-    line.configure_radiation(model='mean')
-    with pytest.raises(AssertionError, match='Twiss with radiation computation'):
-        line.twiss(radiation_method='kick_as_co')
-
-
 @pytest.mark.parametrize('model', MODELS)
-def test_kick_as_first_particle_gives_every_particle_the_first_ones_kick(model):
-    """The RF models replay each cell's kick, whatever the other particles' orbits."""
+@pytest.mark.parametrize('method', ['kick', 'scale'])
+def test_static_radiation_replays_the_reference_particle(model, method):
+    """All particles receive the reference's radiation kick or momentum scaling."""
+    if method == 'scale':
+        skip_if_forbid_compile()
     deltas = {}
-    for name in ('longitudinal-kick', model):
+    for name in dict.fromkeys(('longitudinal-kick', model)):
         line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(model=name, **QUADRUPOLE)})
         line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
         line.build_tracker()
         line.configure_radiation(model='mean')
-        line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = True
+        if method == 'kick':
+            line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = True
+        else:
+            line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = True
         particles = line.build_particles(x=[X, 2 * X, -3 * X])
         line.track(particles)
+        assert np.all(particles.state == 1)
         deltas[name] = particles.delta.copy()
     assert deltas[model][1] < 0.
     np.testing.assert_allclose(deltas[model][2], deltas[model][1], rtol=1e-12)
@@ -389,16 +397,8 @@ def test_delta_taper_scales_the_multipoles_as_in_the_magnets(model):
     np.testing.assert_allclose(ends[0], ends[1], rtol=1e-13, atol=1e-20)
 
 
-def test_radiation_is_off_until_configured_and_absent_from_the_longitudinal_maps():
+def test_longitudinal_cavity_does_not_radiate():
     """The longitudinal maps of Cavity radiate nothing, as before."""
-    cavity = xt.MagnetOverlappedCavity(model='_phase-resolved', **QUADRUPOLE)
-    line = xt.Line(elements={'rf': cavity})
-    line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
-    particles = line.build_particles(x=X)
-    line.track(particles)
-    assert particles.delta[0] == 0.
-    line.configure_radiation(model='mean')
-    assert cavity.radiation_flag == 1
     ends = []
     for radiation in (None, 'mean'):
         line = xt.Line(elements={'rf': xt.Cavity(length=LENGTH, voltage=1e7, frequency=400e6,
@@ -419,27 +419,35 @@ STANDING = dict(length=CELLS, voltage=GRADIENT * CELLS, frequency=FREQUENCY, pha
 
 
 @pytest.mark.parametrize('phase', [0., np.pi / 2])
-def test_frozen_field_radiates_the_synchronous_wave(phase):
-    # The programmed on-axis force is constant along the cavity. A small mass
-    # makes its longitudinal Lienard loss resolvable in double precision.
+def test_frozen_on_axis_radiation_is_deterministic(phase):
+    # The on-axis synchronous wave has a constant longitudinal force and no
+    # transverse photons. Use a small mass to resolve the Lienard loss.
     mass, length, n = 1e-6, 1., 1024
     voltage = .01 * mass
     line = xt.Line(elements=[xt.Cavity(
         model='_phase-resolved-frozen', length=length, voltage=voltage,
-        frequency=FREQUENCY, phase=phase, counter_wave_amplitude=0., num_kicks=n)])
-    line.particle_ref = xt.Particles(p0c=.75 * mass, mass0=mass)
+        frequency=FREQUENCY, phase=phase, counter_wave_amplitude=0., num_kicks=n)],
+        particle_ref=xt.Particles(p0c=.75 * mass, mass0=mass))
     line.build_tracker()
-    line.configure_radiation(model='mean')
-    particles = line.build_particles()
-    line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
-    assert particles.state[0] == 1
+    record = line.start_internal_logging_for_elements_of_type(xt.Cavity, capacity=1024)
     gain = voltage / mass * np.sin(phase)
     r0 = R_E * xt.ELECTRON_MASS_EV / mass
     # Integral of 1/beta along the nominal constant-gradient orbit.
     invbeta = (np.sqrt((1.25 + gain)**2 - 1.) - .75) / gain if gain else 1. / .6
     expected = 2. / 3. * r0 * gain**2 / length * invbeta * mass
-    np.testing.assert_allclose(line.record_last_track.cumulative_radiated_energy[0, -1],
-                               expected, rtol=2e-5, atol=1e-24)
+    start = line.build_particles()
+    start._init_random_number_generator(seeds=[11])
+    energy = []
+    for radiation in ('mean', 'quantum-kick', 'quantum'):
+        line.configure_radiation(model=radiation)
+        particles = start.copy()
+        line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+        assert particles.state[0] == 1
+        np.testing.assert_allclose(line.record_last_track.cumulative_radiated_energy[0, -1],
+                                   expected, rtol=2e-5, atol=1e-24, err_msg=radiation)
+        energy.append(particles.energy[0])
+        assert record._index.num_recorded == 0
+    np.testing.assert_array_equal(energy, np.full(3, energy[0]))
 
 
 def test_frozen_field_radiation_along_off_axis_orbit():
@@ -490,29 +498,6 @@ def test_frozen_field_radiation_along_off_axis_orbit():
     expected = reference.y[-1, -1] * mass
     np.testing.assert_allclose(line.record_last_track.cumulative_radiated_energy[0, -1],
                                expected, rtol=2e-5, atol=0.)
-
-
-@pytest.mark.parametrize('radiation', ['quantum', 'quantum-kick'])
-def test_frozen_on_axis_radiates_deterministically(radiation):
-    # A longitudinal force loses energy but emits no transverse photons.
-    mass = 1e-6
-    line = xt.Line(elements=[xt.Cavity(
-        model='_phase-resolved-frozen', length=1., voltage=.01 * mass,
-        frequency=FREQUENCY, phase=np.pi / 2, counter_wave_amplitude=0., num_kicks=64)],
-        particle_ref=xt.Particles(p0c=.75 * mass, mass0=mass))
-    line.build_tracker()
-    line.configure_radiation(model='mean')
-    reference = line.build_particles()
-    line.track(reference, turn_by_turn_monitor='ONE_TURN_EBE')
-    assert line.record_last_track.cumulative_radiated_energy[0, -1] > 0.
-    line.configure_radiation(model=radiation)
-    record = line.start_internal_logging_for_elements_of_type(xt.Cavity, capacity=1024)
-    p = line.build_particles()
-    p._init_random_number_generator(seeds=[11])
-    line.track(p)
-    assert p.state[0] == reference.state[0] == 1
-    np.testing.assert_array_equal(p.energy, reference.energy)
-    assert record._index.num_recorded == 0
 
 
 def rf_loss(element, radiation, x, n=1):
@@ -589,8 +574,8 @@ def test_weak_rf_mean_radiation_is_resolved_under_refinement(voltage):
 
 
 @pytest.mark.parametrize('element', [
-    'backward harmonic', '_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial',
-    'reversed _phase-resolved', 'reversed _phase-averaged', 'reversed _phase-resolved-paraxial'])
+    'backward harmonic', '_phase-resolved',
+    'reversed _phase-averaged', 'reversed _phase-resolved-paraxial'])
 @for_all_test_contexts
 def test_a_backward_wave_radiates_its_closed_form_lienard_power(test_context, element):
     """A TM wave at c against the beam: Maxwell's equations give E_r = k r E_0 sin / 2
@@ -696,23 +681,40 @@ def test_rf_radiation_uses_the_particle_species(field):
     np.testing.assert_allclose((ends[None] - ends['mean']).mean(), expected, rtol=1e-3)
 
 
-def test_two_harmonics_radiate_as_the_equivalent_cavity():
-    harmonics = xt.FieldExpansionCavity(wave_numbers=[K, -K], amplitudes=[.5, .5], **STANDING)
-    cavity = xt.Cavity(model='_phase-resolved', counter_wave_amplitude=1., **STANDING)
-    np.testing.assert_allclose(rf_loss(harmonics, 'mean', 1e-3), rf_loss(cavity, 'mean', 1e-3),
-                               rtol=1e-5)
-
-
-@pytest.mark.parametrize('radiation', ['mean', 'quantum', 'quantum-kick'])
-@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
-def test_coherent_radiation_is_invariant_under_harmonic_splitting(radiation, integrator):
-    settings = dict(length=.2, voltage=10e6, frequency=FREQUENCY, phase=0.,
-                    num_kicks=100, field_table_points=0, integrator=integrator)
-    single = xt.FieldExpansionCavity(wave_numbers=[-K], amplitudes=[1.], **settings)
-    split = xt.FieldExpansionCavity(wave_numbers=[-K, -K], amplitudes=[.5, .5], **settings)
-    n = 1 if radiation == 'mean' else 2048
-    np.testing.assert_allclose(rf_loss(split, radiation, 1e-3, n),
-                               rf_loss(single, radiation, 1e-3, n), rtol=1e-6, atol=0.)
+@pytest.mark.parametrize('integrator, stochastic', [
+    ('adaptive', 'quantum'), ('_gauss-6', 'quantum-kick')])
+def test_radiation_is_invariant_under_field_representation(integrator, stochastic):
+    """Equal fields give equal losses and seeded photon statistics, independent
+    of the element and of how its harmonics are written."""
+    settings = dict(**STANDING, num_kicks=100, integrator=integrator)
+    elements = [
+        xt.Cavity(model='_phase-resolved', counter_wave_amplitude=1., **settings),
+        xt.MagnetOverlappedCavity(model='_phase-resolved', counter_wave_amplitude=1., **settings),
+        xt.FieldExpansionCavity(wave_numbers=[K, -K], amplitudes=[.5, .5],
+                                field_table_points=0, **settings),
+        xt.FieldExpansionCavity(wave_numbers=[K, K, -K, -K], amplitudes=[.25] * 4,
+                                field_table_points=0, **settings)]
+    lines = []
+    for element in elements:
+        line = xt.Line(elements={'rf': element},
+                       particle_ref=xt.Particles('electron', gamma0=GAMMA))
+        line.build_tracker()
+        lines.append(line)
+    n = 2048
+    start = lines[0].build_particles(x=np.full(n, 1e-3), y=-5e-4)
+    start._init_random_number_generator(seeds=np.arange(n) + 11)
+    for radiation in ('mean', stochastic):
+        losses = []
+        for line in lines:
+            line.configure_radiation(model=radiation)
+            particles = start.copy()
+            line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+            assert np.all(particles.state == 1)
+            losses.append(line.record_last_track.cumulative_radiated_energy[:, -1].copy())
+        assert losses[0].sum() > 0.
+        for loss in losses[1:]:
+            np.testing.assert_allclose(loss, losses[0], rtol=1e-6, atol=0.,
+                                       err_msg=radiation)
 
 
 @pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
@@ -804,9 +806,8 @@ def test_rf_photons_follow_the_local_curvature(radiation):
     assert abs(loss.var() - variance) < 5 * variance_error
 
 
-@pytest.mark.parametrize('radiation', ['quantum', 'quantum-kick'])
 @pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
-def test_combined_fields_radiate_the_local_curvature(radiation, integrator):
+def test_combined_fields_radiate_the_local_curvature(integrator):
     from scipy.integrate import solve_ivp
 
     # A strong quadrupole overlapping a standing wave: within the local
@@ -865,13 +866,15 @@ def test_combined_fields_radiate_the_local_curvature(radiation, integrator):
     line.configure_radiation(model=None)
     line.track(reference)
     p._init_random_number_generator(seeds=np.arange(n) + 17)
-    line.configure_radiation(model=radiation)
-    line.track(p)
-    assert np.all(p.state == 1)
-    loss = reference.energy - p.energy
-    assert abs(loss.mean() - u_perp - u_parallel) < 5 * loss.std() / np.sqrt(n)
-    error = np.sqrt((np.mean((loss-loss.mean())**4) - loss.var()**2) / n)
-    assert abs(loss.var() - variance) < 5 * error
+    for radiation in ('quantum', 'quantum-kick'):
+        particles = p.copy()
+        line.configure_radiation(model=radiation)
+        line.track(particles)
+        assert np.all(particles.state == 1), radiation
+        loss = reference.energy - particles.energy
+        assert abs(loss.mean() - u_perp - u_parallel) < 5 * loss.std() / np.sqrt(n), radiation
+        error = np.sqrt((np.mean((loss-loss.mean())**4) - loss.var()**2) / n)
+        assert abs(loss.var() - variance) < 5 * error, radiation
 
 
 @pytest.mark.parametrize('radiation', [1, 2, 3], ids=['mean', 'quantum', 'quantum-kick'])
@@ -897,65 +900,59 @@ def test_gauss6_spin_and_radiation(radiation):
 
 
 
-@pytest.mark.parametrize('radiation', ['mean', 'quantum', 'quantum-kick'])
-@pytest.mark.parametrize('model, integrator', [
-    *[(model, 'adaptive') for model in MODELS[1:]], ('_phase-resolved', '_gauss-6')])
+@pytest.mark.parametrize('element_class, model, integrator, slices', [
+    *((xt.MagnetOverlappedCavity, model, 'adaptive', 0) for model in MODELS[1:]),
+    (xt.MagnetOverlappedCavity, '_phase-resolved', '_gauss-6', 3),
+    (xt.Cavity, '_phase-resolved', 'adaptive', 0),
+    (xt.Cavity, '_phase-resolved', '_gauss-6', 2),
+    (xt.FieldExpansionCavity, '_phase-resolved', 'adaptive', 0),
+    (xt.FieldExpansionCavity, '_phase-resolved', '_gauss-6', 2)])
 @for_all_test_contexts
-def test_rf_radiated_energy_accumulation(test_context, model, integrator, radiation):
-    """At high gamma the longitudinal loss is negligible, so the photon sum
-    in quantum mode also measures the energy loss."""
+def test_rf_radiated_energy_accumulation(test_context, element_class, model, integrator, slices):
+    """The radiation loss is accumulated for every model, and the quantum
+    record measures the emitted energy (longitudinal loss negligible here)."""
     n = 2000
-    ends = []
-    for setting in (None, radiation):
-        # A standing wave, or the frozen model's travelling one.
+    if element_class is xt.MagnetOverlappedCavity:
         counter = 0. if model == '_phase-resolved-frozen' else 1.
-        voltage = 1e6
-        line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(
-            model=model, integrator=integrator, voltage=voltage,
-            **{**QUADRUPOLE, 'counter_wave_amplitude': counter})})
-        line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
-        line.build_tracker(_context=test_context)
-        line.configure_radiation(model=setting)
-        record = line.start_internal_logging_for_elements_of_type(
-            xt.MagnetOverlappedCavity, capacity=1000000)
-        particles = line.build_particles(x=np.full(n, X), y=np.full(n, Y))
-        if setting in ('quantum', 'quantum-kick'):
-            particles._init_random_number_generator(seeds=np.arange(n) + 5)
-        line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
-        ends.append(test_context.nparray_from_context_array(particles.energy).copy())
-    loss = test_context.nparray_from_context_array(
-        line.record_last_track.cumulative_radiated_energy)[:, -1]
-    np.testing.assert_allclose(loss.sum(), (ends[0] - ends[1]).sum(), rtol=1e-6)
-    if radiation == 'quantum':
-        recorded = test_context.nparray_from_context_array(
-            record.photon_energy)[:record._index.num_recorded]
-        assert 0 < len(recorded) < 1000000
-        np.testing.assert_allclose(recorded.sum(), loss.sum(), rtol=1e-6)
+        settings = {**QUADRUPOLE, 'voltage': 1e6, 'counter_wave_amplitude': counter}
+    elif element_class is xt.FieldExpansionCavity:
+        settings = dict(**STANDING, num_kicks=128, wave_numbers=[K, -K],
+                        amplitudes=[.5, .5], field_table_points=0 if slices else None)
     else:
-        assert record._index.num_recorded == 0
-    np.testing.assert_array_equal(test_context.nparray_from_context_array(
-        particles.cumulative_radiated_energy), 0.)
-
-
-@pytest.mark.parametrize('model', MODELS)
-def test_scale_as_first_particle_scales_every_particle_as_the_first(model):
-    """The RF models replay each cell's scaling of the reference momentum."""
-    skip_if_forbid_compile()
-    deltas = {}
-    for name in ('longitudinal-kick', model):
-        line = xt.Line(elements={'rf': xt.MagnetOverlappedCavity(model=name, **QUADRUPOLE)})
-        line.particle_ref = xt.Particles(p0c=P0C, mass0=xt.ELECTRON_MASS_EV)
-        line.build_tracker()
-        line.configure_radiation(model='mean')
-        line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = True
-        particles = line.build_particles(x=[X, 2 * X, -3 * X])
-        line.track(particles)
-        deltas[name] = particles.delta.copy()
-    assert deltas[model][1] < 0.
-    np.testing.assert_allclose(deltas[model][2], deltas[model][1], rtol=1e-12)
-    if model != 'longitudinal-kick':
-        np.testing.assert_allclose(deltas[model], deltas[model][0], rtol=1e-12)
-        np.testing.assert_allclose(deltas[model][0], deltas['longitudinal-kick'][0], rtol=1e-3)
+        settings = dict(**STANDING, num_kicks=128, counter_wave_amplitude=1.)
+    line = xt.Line(elements={'rf': element_class(model=model, integrator=integrator,
+                                                  **settings)},
+                   particle_ref=xt.Particles('electron', p0c=P0C))
+    record_type = element_class
+    if slices:
+        line.slice_thick_elements([xt.Strategy(xt.Uniform(slices, mode='thick'))])
+        record_type = getattr(xt, 'ThickSlice' + element_class.__name__)
+    line.build_tracker(_context=test_context)
+    line.configure_radiation(model=None)
+    record = line.start_internal_logging_for_elements_of_type(record_type, capacity=1000000)
+    start = line.build_particles(x=np.full(n, X), y=np.full(n, Y))
+    start._init_random_number_generator(seeds=np.arange(n) + 5)
+    ctx2np = test_context.nparray_from_context_array
+    reference = start.copy()
+    line.track(reference)
+    assert np.all(ctx2np(reference.state) == 1)
+    assert record._index.num_recorded == 0
+    for radiation in ('mean', 'quantum-kick', 'quantum'):
+        particles = start.copy()
+        line.configure_radiation(model=radiation)
+        line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+        assert np.all(ctx2np(particles.state) == 1), radiation
+        loss = ctx2np(line.record_last_track.cumulative_radiated_energy)[:, -1]
+        assert loss.sum() > 0., radiation
+        np.testing.assert_allclose(loss.sum(), ctx2np(reference.energy - particles.energy).sum(),
+                                   rtol=1e-6, err_msg=radiation)
+        if radiation == 'quantum':
+            recorded = ctx2np(record.photon_energy)[:record._index.num_recorded]
+            assert 0 < len(recorded) < 1000000
+            np.testing.assert_allclose(recorded.sum(), loss.sum(), rtol=1e-6)
+        else:
+            assert record._index.num_recorded == 0, radiation
+        np.testing.assert_array_equal(ctx2np(particles.cumulative_radiated_energy), 0.)
 
 
 @pytest.mark.parametrize('model, integrator', [

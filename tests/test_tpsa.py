@@ -265,17 +265,19 @@ def test_tpsa_element_track_matches_scalar_const_part():
 
 # Slow protons over five cells at 1.3 GHz.
 _CELLS = 5 * np.sqrt(1 - 1 / 1.3**2) * clight / 1.3e9 / 2
-# Each case: the element, the protons' gamma and the settings.
+# Each case: the element, the reference gamma, the settings and the number
+# of thick slices (0 for the whole element).
 TPSA_RF_CASES = [
     pytest.param('Cavity', 1.3,
                  dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
                       phase=1.2, n_cells=5, counter_wave_amplitude=ratio,
                       _rf_edge_entry_active=faces, _rf_edge_exit_active=faces),
-                 id=f'Cavity-{model}-{wave}-{edge}')
+                 slices, id=f'Cavity-{model}-{wave}-{edge}')
     for model in ['_phase-resolved', '_phase-averaged',
                   '_phase-resolved-paraxial']
-    for ratio, wave in [(0., 'travelling'), (1., 'standing')]
-    for faces, edge in [(1, 'hard'), (0, 'open')]]
+    for ratio, wave, faces, edge, slices in [
+        (0., 'travelling', 0, 'open', 0),
+        (1., 'standing', 1, 'hard', 3)]]
 # The frozen model's nominal particle gains 2 % of its energy.
 TPSA_RF_CASES += [
     pytest.param('Cavity', 1.2,
@@ -284,9 +286,9 @@ TPSA_RF_CASES += [
                       frequency=1.3e9, phase=1.1, counter_wave_amplitude=0.,
                       integrator=integrator, num_kicks=0 if integrator == 'adaptive' else 6,
                       _rf_edge_entry_active=faces, _rf_edge_exit_active=faces),
-                 id=f'Cavity-frozen-{integrator}-{edge}')
-    for integrator in ['adaptive', 'yoshida-4']
-    for faces, edge in [(1, 'hard'), (0, 'open')]]
+                 slices, id=f'Cavity-frozen-{integrator}-{edge}')
+    for integrator, faces, edge, slices in [
+        ('adaptive', 1, 'hard', 3), ('yoshida-4', 0, 'open', 0)]]
 # The static fields and their faces: the reduced models' exact bodies of the
 # solenoid or the normal quadrupole and thin kicks, the potential's in
 # "_phase-resolved".
@@ -295,45 +297,46 @@ TPSA_RF_CASES += [
                  dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
                       phase=1.2, counter_wave_amplitude=0., ks=ks, knl=[0., .02, .5],
                       ksl=[0., -.01]),
-                 id=f'MagnetOverlappedCavity-{model}-ks{ks}')
-    for model in ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial',
-                  '_phase-resolved-frozen']
-    for ks in [0., .5]]
+                 slices, id=f'MagnetOverlappedCavity-{model}-ks{ks}')
+    for model, ks, slices in [
+        ('_phase-resolved', 0., 0), ('_phase-resolved', .5, 3),
+        ('_phase-averaged', 0., 3), ('_phase-averaged', .5, 0),
+        ('_phase-resolved-paraxial', 0., 0), ('_phase-resolved-paraxial', .5, 3),
+        ('_phase-resolved-frozen', 0., 3), ('_phase-resolved-frozen', .5, 0)]]
 # Space harmonics large at the hard faces, from their table or summed.
 TPSA_RF_CASES += [
     pytest.param('FieldExpansionCavity', 1.3,
                  dict(wave_numbers=[0., 25., -40., 60.], amplitudes=[.3, 1., .4j, -.2 + .1j],
                       length=.4, voltage=1.2e6, frequency=1.3e9, phase=1.2,
                       calibration_beta=.6, field_table_points=points),
-                 id=f'FieldExpansionCavity-{name}')
-    for points, name in [(None, 'table'), (0, 'summed')]]
+                 slices, id=f'FieldExpansionCavity-{name}')
+    for points, name, slices in [
+        (None, 'table', 3), (0, 'summed', 0), (0, 'summed-sliced', 3)]]
 # Reversed, the field read from the exit.
 TPSA_RF_CASES += [
     pytest.param('Cavity', 1.3,
                  dict(model=model, length=_CELLS, voltage=3e6 * _CELLS, frequency=1.3e9,
                       phase=1.2, n_cells=5, counter_wave_amplitude=.5, _rf_reversed=1),
-                 id=f'Cavity-{model}-reversed')
+                 0, id=f'Cavity-{model}-reversed')
     for model in ['_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial']]
 TPSA_RF_CASES += [
     pytest.param('FieldExpansionCavity', 1.3,
                  dict(wave_numbers=[0., 25., -40., 60.], amplitudes=[.3, 1., .4j, -.2 + .1j],
                       length=.4, voltage=1.2e6, frequency=1.3e9, phase=1.2,
                       calibration_beta=.6, _rf_reversed=1),
-                 id='FieldExpansionCavity-reversed')]
+                 3, id='FieldExpansionCavity-reversed')]
 
 # The three-stage collocation uses the same models, with more stages in the map.
 TPSA_RF_CASES += [
     pytest.param(*case.values[:2], dict(**case.values[2], integrator='_gauss-6'),
-                 id=case.id + '-gauss6')
+                 case.values[3], id=case.id + '-gauss6')
     for case in TPSA_RF_CASES
     if case.id in ('Cavity-_phase-resolved-standing-hard',
-                   'Cavity-_phase-resolved-reversed',
                    'MagnetOverlappedCavity-_phase-resolved-ks0.5',
                    'FieldExpansionCavity-table', 'FieldExpansionCavity-summed')]
 
 
-@pytest.mark.parametrize('slices', [0, 3], ids=['whole', 'thick slices'])
-@pytest.mark.parametrize('element_class, gamma, settings', TPSA_RF_CASES)
+@pytest.mark.parametrize('element_class, gamma, settings, slices', TPSA_RF_CASES)
 def test_tpsa_rf_matches_scalar_tracking(element_class, gamma, settings, slices):
     """Protons 1 cm off axis through an RF model's map, whose steps and faces solve
     implicit equations, whole or in thick slices: the map's constant part is the

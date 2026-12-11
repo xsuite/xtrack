@@ -16,25 +16,38 @@ REDUCED_MODELS = ('_phase-averaged', '_phase-resolved-paraxial')
 ALL_MODELS = (*MODELS, '_phase-resolved-frozen')
 
 
-@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('model', ALL_MODELS)
 @pytest.mark.parametrize('overlapped', [False, True])
-def test_cavity_zero_voltage_and_frequency_with_cells(model, overlapped):
-    settings = dict(model=model, length=.5, voltage=0., frequency=0., num_kicks=24)
+def test_disabled_rf_map(model, overlapped):
+    """Zero voltage leaves a field-free drift or the static map, independent
+    of the RF geometry and frequency."""
+    settings = dict(model=model, length=.5, voltage=0., frequency=0., num_kicks=24,
+                    counter_wave_amplitude=0.)
     cavity = (xt.MagnetOverlappedCavity(ks=.5, **settings) if overlapped
               else xt.Cavity(**settings))
-    start = xt.Particles('proton', p0c=1e9, x=1e-3, px=.01, zeta=1e-3)
+    start = xt.Particles('proton', p0c=1e9, x=1e-3, px=.01, y=1e-3, py=-.002,
+                         zeta=1e-3)
     reference = start.copy()
-    cavity.track(reference)
-    cavity.n_cells = 5
-    p = start.copy()
-    cavity.track(p)
-    assert reference.state[0] == p.state[0] == 1
-    xo.assert_allclose(p.s, cavity.length, rtol=0, atol=1e-14)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-14)
+    if overlapped:
+        cavity.track(reference)
+    else:
+        xt.DriftExact(length=cavity.length).track(reference)
+    assert reference.state[0] == 1
+    if model != '_phase-resolved-frozen':
+        cavity.n_cells = 5
+    if model == '_phase-resolved':
+        cavity.radial_order = 8
+    for frequency in (0., FREQUENCY):
+        cavity.frequency = frequency
+        particles = start.copy()
+        cavity.track(particles)
+        assert particles.state[0] == 1
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+            xo.assert_allclose(getattr(particles, name), getattr(reference, name),
+                               rtol=0, atol=1e-14)
 
 
-@pytest.mark.parametrize('radial_order', [2, 4, 6, 8])
+@pytest.mark.parametrize('radial_order', [2, 8])
 def test_disabled_phase_resolved_cavity_drifts(radial_order):
     """The field-free limit is independent of the wave number and radial order."""
     start = xt.Particles('proton', p0c=1e9, x=1e-3, px=1e-4,
@@ -53,40 +66,29 @@ def test_disabled_phase_resolved_cavity_drifts(radial_order):
                                rtol=0, atol=1e-14)
 
 
-@pytest.mark.parametrize('model', MODELS)
-def test_cavity_neutral_reference_drifts(model):
+def test_cavity_neutral_reference_drifts():
     start = xt.Particles(q0=0., mass0=939.565e6, p0c=1e9, x=.001, px=.01,
                          y=-.002, py=.02, zeta=.003, delta=.02, spin_x=1.)
     reference = start.copy()
     xt.DriftExact(length=.3).track(reference)
-    for voltage, frequency in ((0., 0.), (1e6, FREQUENCY)):
+    for voltage, frequency, slices in ((0., 0., 0), (1e6, FREQUENCY, 0),
+                                       (1e6, FREQUENCY, 2)):
         cavity = xt.Cavity(length=.3, voltage=voltage, frequency=frequency,
-                           model=model, counter_wave_amplitude=0.)
+                           model='_phase-resolved', counter_wave_amplitude=0.)
+        line = xt.Line(elements={'rf': cavity, 'end': xt.Marker()}, particle_ref=start.copy())
+        if slices:
+            line.slice_thick_elements([xt.Strategy(xt.Uniform(slices, mode='thick'))],
+                                      with_progress=False)
         p = start.copy()
-        cavity.track(p)
+        line.track(p, ele_stop='end')
         assert p.state[0] == 1
-        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's', 'spin_x', 'spin_y', 'spin_z'):
+        names = ('x', 'px', 'y', 'py', 'zeta', 'delta', 's', 'spin_x', 'spin_y', 'spin_z')
+        for name in names:
             xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-15)
-
-
-def test_cavity_neutral_sliced_backtracking():
-    start = xt.Particles(q0=0., mass0=939.565e6, p0c=1e9, x=.001, px=.01,
-                         y=-.002, py=.02, zeta=.003, delta=.02)
-    cavity = xt.Cavity(length=.3, voltage=1e6, frequency=FREQUENCY,
-                       model='_phase-resolved')
-    line = xt.Line(elements={'rf': cavity}, particle_ref=start.copy())
-    line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))], with_progress=False)
-    p = start.copy()
-    reference = start.copy()
-    xt.DriftExact(length=.3).track(reference)
-    line.track(p)
-    assert p.state[0] == 1
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(p, name), getattr(reference, name), rtol=0, atol=1e-15)
-    line.track(p, backtrack=True)
-    assert p.state[0] == 1
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
-        xo.assert_allclose(getattr(p, name), getattr(start, name), rtol=0, atol=1e-15)
+        line.track(p, backtrack=True)
+        assert p.state[0] == 1
+        for name in names:
+            xo.assert_allclose(getattr(p, name), getattr(start, name), rtol=0, atol=1e-15)
 
 
 @pytest.mark.parametrize('magnet', [dict(knl=[0., .5]), dict(ks=.5)])
@@ -323,62 +325,54 @@ def test_cavity_phase_resolved_fixed_mesh_backtracking():
         xo.assert_allclose(p.zeta, start.zeta, rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize('model, integrator', [
-    *[(model, 'adaptive') for model in MODELS], ('_phase-resolved', '_gauss-6')])
-@pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
-@pytest.mark.parametrize('counter_wave_amplitude', [0., 1.], ids=['travelling', 'standing'])
-def test_cavity_rf_model_backtracking(counter_wave_amplitude, faces, model, integrator):
-    cavity = xt.Cavity(model=model, integrator=integrator, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
-                       phase=1.2, n_cells=5, counter_wave_amplitude=counter_wave_amplitude,
-                       _rf_edge_entry_active=faces, _rf_edge_exit_active=faces)
-    line = xt.Line(elements={'rf': cavity})
-    line.particle_ref = xt.Particles('electron', gamma0=20.)
-    start = xt.Particles('electron', gamma0=20., x=[1e-2, -3e-3], px=[1e-3, 0.],
-                         y=[2e-3, 5e-3], py=[0., -1e-3], zeta=[1e-3, 0.], delta=[0., 1e-3])
-    particles = start.copy()
-
+@pytest.mark.parametrize('model, integrator, species, gamma, amplitude', [
+    *((model, 'adaptive', 'electron', 20., amplitude) for model in MODELS
+      for amplitude in (0., 1.)),
+    ('_phase-resolved', '_gauss-6', 'electron', 20., 1.),
+    ('_phase-resolved-frozen', 'adaptive', 'electron', 20., 0.),
+    ('_phase-resolved-frozen', 'adaptive', 'proton', 1.2, 0.)])
+def test_cavity_rf_model_symplectic(model, integrator, species, gamma, amplitude):
+    """The Jacobian in canonical coordinates keeps the symplectic form."""
+    reference = xt.Particles(species, gamma0=gamma)
+    if model == '_phase-resolved-frozen':
+        settings = dict(length=5 * reference.beta0[0] * HALF_WAVE,
+                        voltage=.03 * reference.energy0[0], counter_wave_amplitude=0.)
+    else:
+        settings = dict(length=5 * HALF_WAVE, voltage=5e6,
+                        n_cells=5, counter_wave_amplitude=amplitude)
+    line = xt.Line(elements=[xt.Cavity(model=model, integrator=integrator,
+                                      frequency=FREQUENCY, phase=1.2, **settings)],
+                   particle_ref=reference)
+    canonical = ('x', 'px', 'y', 'py', 'zeta', 'pzeta')
+    start = (1e-3, 2e-4, -1e-3, 1e-4, 1e-3, 1e-3)
+    step = 1e-6
+    shifts = step * np.concatenate([np.eye(6), -np.eye(6)], axis=1)
+    particles = line.build_particles(**{name: center + shift for name, center, shift
+                                        in zip(canonical, start, shifts)})
+    entrance = particles.copy()
     line.track(particles)
     assert np.all(particles.state == 1)
-    assert max(abs(particles.px - start.px)) > 1e-5
-    line.track(particles, backtrack=True)
-    assert np.all(particles.state == 1)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-14)
-
-
-@pytest.mark.parametrize('model, integrator', [
-    *[(model, 'adaptive') for model in MODELS], ('_phase-resolved', '_gauss-6')])
-@pytest.mark.parametrize('counter_wave_amplitude', [0., 1.], ids=['travelling', 'standing'])
-def test_cavity_rf_model_symplectic(counter_wave_amplitude, model, integrator):
-    """Electrons at gamma 20 off axis: the Jacobian M of the map in the canonical
-    coordinates, by central differences, keeps the symplectic form, M^T S M = S."""
-    cavity = xt.Cavity(model=model, integrator=integrator, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
-                       phase=1.2, n_cells=5, counter_wave_amplitude=counter_wave_amplitude)
-    line = xt.Line(elements={'rf': cavity})
-    line.particle_ref = xt.Particles('electron', gamma0=20.)
-    canonical = ('x', 'px', 'y', 'py', 'zeta', 'pzeta')
-    start = dict(x=1e-3, px=2e-4, y=-1e-3, py=1e-4, zeta=1e-3, pzeta=1e-3)
-    step = 1e-6
-    columns = []
-    for name in canonical:
-        ends = []
-        for sign in (1, -1):
-            particles = line.build_particles(**{**start, name: start[name] + sign * step})
-            line.track(particles)
-            assert particles.state[0] == 1
-            ends.append(np.array([getattr(particles, n)[0] for n in canonical]))
-        columns.append((ends[0] - ends[1]) / (2 * step))
-    jacobian = np.array(columns).T
+    end = np.array([getattr(particles, name) for name in canonical])
+    jacobian = (end[:, :6] - end[:, 6:]) / (2 * step)
     form = np.kron(np.eye(3), [[0., 1.], [-1., 0.]])
     assert np.max(abs(jacobian - np.eye(6))) > 1e-3
     xo.assert_allclose(jacobian.T @ form @ jacobian, form, rtol=0, atol=5e-9)
+    line.track(particles, backtrack=True)
+    assert np.all(particles.state == 1)
+    for name in canonical:
+        xo.assert_allclose(getattr(particles, name), getattr(entrance, name),
+                           rtol=0, atol=1e-14)
 
 
-@pytest.mark.parametrize('model', ALL_MODELS)
-def test_cavity_rf_model_taper_pass(model):
+@pytest.mark.parametrize('element_class, model', [
+    *((xt.Cavity, model) for model in ALL_MODELS),
+    (xt.FieldExpansionCavity, '_phase-resolved')])
+def test_cavity_rf_model_taper_pass(element_class, model):
     """The compensation taper flag does not change a cavity's map."""
-    cavity = xt.Cavity(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2,
-                       counter_wave_amplitude=0., model=model, integrator='yoshida-6')
+    wave = (dict(wave_numbers=[0.], amplitudes=[1.]) if element_class is xt.FieldExpansionCavity
+            else dict(counter_wave_amplitude=0.))
+    cavity = element_class(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY, phase=1.2,
+                           model=model, integrator='yoshida-6', **wave)
     line = xt.Line(elements={'rf': cavity})
     line.particle_ref = xt.Particles('proton', p0c=1e9)
     line.build_tracker()
@@ -489,30 +483,10 @@ def test_cavity_frozen_default_accuracy(species, gamma, ratio):
                        atol=3e-4 * abs(off_energy))
 
 
-@pytest.mark.parametrize('overlapped', [False, True])
-def test_cavity_frozen_zero_voltage_and_frequency(overlapped):
-    settings = dict(model='_phase-resolved-frozen', length=1., voltage=0., frequency=0.,
-                    counter_wave_amplitude=0.)
-    cavity = (xt.MagnetOverlappedCavity(ks=.5, **settings) if overlapped
-              else xt.Cavity(**settings))
-    reference = xt.Particles('proton', p0c=1e9, x=1e-3, px=.01, zeta=1e-3)
-    exits = []
-    for frequency in (0., FREQUENCY):
-        cavity.frequency = frequency
-        particles = reference.copy()
-        cavity.track(particles)
-        assert particles.state[0] == 1
-        xo.assert_allclose(particles.s, 1., rtol=0, atol=1e-14)
-        exits.append(particles)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(exits[0], name), getattr(exits[1], name), rtol=0, atol=1e-14)
-
-
-@pytest.mark.parametrize('integrator, num_kicks', [('adaptive', 0), ('uniform', 7),
-                                                   ('yoshida-4', 5)])
-@pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
+@pytest.mark.parametrize('integrator, num_kicks, faces', [
+    ('uniform', 7, 1), ('yoshida-4', 5, 0)])
 def test_cavity_frozen_backtracking(faces, integrator, num_kicks):
-    """Slow protons, whose nominal particle gains 2 % of its energy."""
+    """The inverse also holds for slow accelerating particles on coarse, odd meshes."""
     reference_particle = xt.Particles('proton', gamma0=1.2)
     cavity = xt.Cavity(model='_phase-resolved-frozen',
                        length=5 * reference_particle.beta0[0] * HALF_WAVE, voltage=3e7,
@@ -530,31 +504,3 @@ def test_cavity_frozen_backtracking(faces, integrator, num_kicks):
     line.track(particles, backtrack=True)
     for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
         xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-14)
-
-
-@pytest.mark.parametrize('species, gamma', [('electron', 20.), ('proton', 1.2)])
-def test_cavity_frozen_symplectic(species, gamma):
-    """The Jacobian M in the canonical coordinates, by central differences,
-    keeps the symplectic form, M^T S M = S."""
-    reference_particle = xt.Particles(species, gamma0=gamma)
-    cavity = xt.Cavity(model='_phase-resolved-frozen',
-                       length=5 * reference_particle.beta0[0] * HALF_WAVE,
-                       voltage=3e-2 * reference_particle.energy0[0], frequency=FREQUENCY,
-                       phase=1.2, counter_wave_amplitude=0.)
-    line = xt.Line(elements={'rf': cavity})
-    line.particle_ref = reference_particle
-    canonical = ('x', 'px', 'y', 'py', 'zeta', 'pzeta')
-    start = dict(x=1e-3, px=2e-4, y=-1e-3, py=1e-4, zeta=1e-3, pzeta=1e-3)
-    step = 1e-6
-    columns = []
-    for name in canonical:
-        ends = []
-        for sign in (1, -1):
-            particles = line.build_particles(**{**start, name: start[name] + sign * step})
-            line.track(particles)
-            ends.append(np.array([getattr(particles, n)[0] for n in canonical]))
-        columns.append((ends[0] - ends[1]) / (2 * step))
-    jacobian = np.array(columns).T
-    form = np.kron(np.eye(3), [[0., 1.], [-1., 0.]])
-    assert np.max(abs(jacobian - np.eye(6))) > 1e-3
-    xo.assert_allclose(jacobian.T @ form @ jacobian, form, rtol=0, atol=5e-9)

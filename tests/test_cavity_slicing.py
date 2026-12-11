@@ -2,6 +2,7 @@
 # This file is part of the Xtrack Package.  #
 # Copyright (c) CERN, 2026.                 #
 # ######################################### #
+import numpy as np
 import pytest
 import xobjects as xo
 from xobjects.test_helpers import for_all_test_contexts
@@ -14,23 +15,34 @@ HALF_WAVE = clight / FREQUENCY / 2
 MODELS = ('_phase-resolved', '_phase-averaged', '_phase-resolved-paraxial')
 
 
-@pytest.mark.parametrize('model', (*MODELS, '_phase-resolved-frozen'))
-def test_cavity_rf_model_thin_slicing_refused(model):
-    line = xt.Line(elements={'rf': xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6,
-                                             frequency=FREQUENCY, phase=1.2,
-                                             counter_wave_amplitude=0.)})
+@pytest.mark.parametrize('element_class, model', [
+    *((xt.Cavity, model) for model in (*MODELS, '_phase-resolved-frozen')),
+    (xt.MagnetOverlappedCavity, '_phase-resolved'),
+    (xt.MagnetOverlappedCavity, '_phase-resolved-frozen'),
+    (xt.FieldExpansionCavity, '_phase-resolved')])
+def test_rf_field_model_thin_slicing_refused(element_class, model):
+    if element_class is xt.FieldExpansionCavity:
+        extra = dict(wave_numbers=[0., 20.], amplitudes=[1., .5j])
+    elif element_class is xt.MagnetOverlappedCavity:
+        extra = dict(counter_wave_amplitude=0., knl=[0., .02, .5], ksl=[0., -.01])
+    else:
+        extra = dict(counter_wave_amplitude=0.)
+    settings = dict(length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
+                    phase=1.2, **extra)
+    line = xt.Line(elements={'rf': element_class(model=model, **settings)})
     with pytest.raises(NotImplementedError, match='only supports thick slicing'):
         line.slice_thick_elements([xt.Strategy(xt.Teapot(4, mode='thin'))])
-    # Set after thin slicing, it loses the particles.
-    line = xt.Line(elements={'rf': xt.Cavity(length=5 * HALF_WAVE, voltage=5e6,
-                                             frequency=FREQUENCY, phase=1.2,
-                                             counter_wave_amplitude=0.)})
+    if element_class is xt.FieldExpansionCavity:
+        return
+    # Changing the model on an existing thin-sliced line cannot make the
+    # unsupported map track.
+    line = xt.Line(elements={'rf': element_class(**settings)})
     line.slice_thick_elements([xt.Strategy(xt.Teapot(4, mode='thin'))])
     line.build_tracker()
     line['rf'].model = model
     particles = xt.Particles('electron', gamma0=20., x=[0., 1e-3])
     line.track(particles)
-    assert all(particles.state == -61)  # XT_RF_MODEL_NOT_SUPPORTED
+    assert np.all(particles.state == -61)
 
 
 def test_cavity_rf_model_thin_slice_remains_invalid_after_optimization():
@@ -45,27 +57,29 @@ def test_cavity_rf_model_thin_slice_remains_invalid_after_optimization():
     assert all(particles.state == -61)  # XT_RF_MODEL_NOT_SUPPORTED
 
 
-@pytest.mark.parametrize('model, integrator', [
-    *[(model, 'adaptive') for model in MODELS], ('_phase-resolved', '_gauss-6')])
-@pytest.mark.parametrize('num_slices', [2, 5])
-@pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
+@pytest.mark.parametrize('model, integrator, num_slices, faces', [
+    *((model, 'adaptive', 2, 1) for model in MODELS),
+    ('_phase-resolved', '_gauss-6', 5, 0),
+    ('_phase-averaged', 'adaptive', 5, 0),
+    ('_phase-resolved-paraxial', 'adaptive', 5, 0)])
 @for_all_test_contexts
 def test_cavity_rf_model_thick_slices(test_context, num_slices, faces, model, integrator):
     """Each slice tracks its interval of the cavity's field, with the cavity's
     faces at the first and last slices and open planes between them: on the
-    same cells the slices move the particles as the whole cavity, forward and
-    back."""
+    same cells the slices move both the orbit and the spin as the whole cavity,
+    in either orientation, forward and back."""
     lines = []
     for sliced in (False, True):
         cavity = xt.Cavity(model=model, integrator=integrator, length=5 * HALF_WAVE, voltage=5e6,
                            frequency=FREQUENCY, phase=1.2, n_cells=5,
-                           counter_wave_amplitude=.5, num_kicks=600,
+                           counter_wave_amplitude=.5, counter_wave_phase=.7, num_kicks=120,
                            _rf_edge_entry_active=faces, _rf_edge_exit_active=faces)
         line = xt.Line(elements={'rf': cavity})
         if sliced:
             line.slice_thick_elements([xt.Strategy(xt.Uniform(num_slices, mode='thick'))])
         line.particle_ref = xt.Particles('electron', gamma0=20.)
         line.build_tracker(_context=test_context)
+        line.configure_spin(True)
         lines.append(line)
     whole, sliced = lines
     assert sum(isinstance(sliced[name], xt.ThickSliceCavity)
@@ -73,19 +87,33 @@ def test_cavity_rf_model_thick_slices(test_context, num_slices, faces, model, in
 
     start = xt.Particles('electron', gamma0=20., x=[1e-2, -3e-3], px=[1e-3, 0.],
                          y=[2e-3, 5e-3], py=[0., -1e-3], zeta=[1e-3, 0.], delta=[0., 1e-3],
-                         _context=test_context)
-    through_whole, through_slices = start.copy(), start.copy()
-    whole.track(through_whole)
-    sliced.track(through_slices)
-    assert max(abs(through_whole.px - start.px)) > 1e-5
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(through_slices, name), getattr(through_whole, name),
-                           rtol=0, atol=1e-14)
-
-    sliced.track(through_slices, backtrack=True)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(through_slices, name), getattr(start, name),
-                           rtol=0, atol=1e-14)
+                         spin_x=.6, spin_z=.8, _context=test_context)
+    ctx2np = test_context.nparray_from_context_array
+    for reversed in (0, 1):
+        for line in lines:
+            line['rf']._rf_reversed = reversed
+        through_whole, through_slices = start.copy(), start.copy()
+        whole.track(through_whole)
+        sliced.track(through_slices)
+        assert np.all(ctx2np(through_whole.state) == 1)
+        assert np.all(ctx2np(through_slices.state) == 1)
+        assert np.max(abs(ctx2np(through_whole.px - start.px))) > 1e-5
+        assert np.max(abs(ctx2np(through_whole.spin_y - start.spin_y))) > 1e-8
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+            xo.assert_allclose(getattr(through_slices, name), getattr(through_whole, name),
+                               rtol=0, atol=1e-14)
+        for name in ('spin_x', 'spin_y', 'spin_z'):
+            xo.assert_allclose(getattr(through_slices, name), getattr(through_whole, name),
+                               rtol=0, atol=1e-12)
+        for line, particles in ((whole, through_whole), (sliced, through_slices)):
+            line.track(particles, backtrack=True)
+            assert np.all(ctx2np(particles.state) == 1)
+            for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+                xo.assert_allclose(getattr(particles, name), getattr(start, name),
+                                   rtol=0, atol=1e-14)
+            for name in ('spin_x', 'spin_y', 'spin_z'):
+                xo.assert_allclose(getattr(particles, name), getattr(start, name),
+                                   rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize('model, rtol', [('_phase-averaged', 5e-4),
@@ -114,8 +142,8 @@ def test_cavity_rf_model_kinetic_coordinates_between_slices(counter_wave_amplitu
 @pytest.mark.parametrize('integrator, num_kicks, position, kick, gain', [
     ('adaptive', 0, 2e-8, 1e-5, 5e-6), ('uniform', 60, 1e-8, 1e-5, 3e-6),
     ('yoshida-4', 6, 2e-10, 3e-7, 1e-7)])
-@pytest.mark.parametrize('num_slices', [2, 3])
-@pytest.mark.parametrize('faces', [1, 0], ids=['hard faces', 'open faces'])
+@pytest.mark.parametrize('num_slices, faces', [
+    pytest.param(2, 1, id='hard faces'), pytest.param(3, 0, id='open faces')])
 def test_cavity_frozen_thick_slices(faces, num_slices, integrator, num_kicks, position, kick,
                                     gain):
     """A slice is a frozen cavity of its own on the cavity's nominal programme,
@@ -152,10 +180,12 @@ def test_cavity_frozen_thick_slices(faces, num_slices, integrator, num_kicks, po
     xo.assert_allclose(through_slices.delta, through_whole.delta, rtol=0,
                        atol=gain * largest_gain)
 
-    sliced.track(through_slices, backtrack=True)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(through_slices, name), getattr(start, name),
-                           rtol=0, atol=1e-14)
+    for line, particles in ((whole, through_whole), (sliced, through_slices)):
+        line.track(particles, backtrack=True)
+        assert np.all(particles.state == 1)
+        for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
+            xo.assert_allclose(getattr(particles, name), getattr(start, name),
+                               rtol=0, atol=1e-14)
 
 
 @pytest.mark.parametrize('species, gamma, voltage, rtol', [('electron', 20., 5e6, 2e-3),

@@ -868,7 +868,9 @@ def test_record_standalone_mode(test_context):
     ('Bend', None), ('RBend', None), ('Quadrupole', None), ('Sextupole', None),
     ('Octupole', None), ('Magnet', None), ('UniformSolenoid', None),
     ('VariableSolenoid', None), ('Bend', 'thin'), ('Bend', 'thick'),
-    ('Quadrupole', 'thin'), ('Quadrupole', 'thick')])
+    ('Quadrupole', 'thin'), ('Quadrupole', 'thick'),
+    ('MagnetOverlappedCavity', None), ('MagnetOverlappedCavity', 'thin'),
+    ('MagnetOverlappedCavity', 'thick')])
 def test_photon_record_of_thick_magnets_and_slices(test_context, name, slicing):
     """The photons a thick magnet or a slice emits are recorded, and their
     energy is the energy the particles lose."""
@@ -881,6 +883,7 @@ def test_photon_record_of_thick_magnets_and_slices(test_context, name, slicing):
         'Magnet': lambda: xt.Magnet(length=1., k0=1e-2, angle=1e-2),
         'UniformSolenoid': lambda: xt.UniformSolenoid(length=1., ks=1.),
         'VariableSolenoid': lambda: xt.VariableSolenoid(length=1., ks_profile=[1., 1.]),
+        'MagnetOverlappedCavity': lambda: xt.MagnetOverlappedCavity(length=1., knl=[1e-2]),
     }[name]()
     line = xt.Line(elements={'element': element, 'end': xt.Marker()})
     if slicing is not None:

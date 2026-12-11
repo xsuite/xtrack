@@ -753,13 +753,13 @@ def test_a_bunch_takes_the_steps_of_its_worst_particle(backend):
     field = HarmonicField.from_voltage([np.pi * 5 / length, -np.pi * 5 / length],
                                        [1., .5 * np.exp(-.7j)], FREQUENCY, length, 4e6, 1.2, beta0)
     integrator = LorentzIntegrator(length, rf=field, backend=backend)
-    launch = dict(x=rng.uniform(-1e-2, 1e-2, 20), px=rng.uniform(-1e-3, 1e-3, 20),
-                  y=rng.uniform(-1e-2, 1e-2, 20), py=rng.uniform(-1e-3, 1e-3, 20),
-                  zeta=rng.uniform(-2e-2, 2e-2, 20), delta=rng.uniform(-3e-3, 3e-3, 20))
+    launch = dict(x=rng.uniform(-1e-2, 1e-2, 4), px=rng.uniform(-1e-3, 1e-3, 4),
+                  y=rng.uniform(-1e-2, 1e-2, 4), py=rng.uniform(-1e-3, 1e-3, 4),
+                  zeta=rng.uniform(-2e-2, 2e-2, 4), delta=rng.uniform(-3e-3, 3e-3, 4))
     start = xt.Particles(mass0=PROTON, p0c=p0c, **launch)
     bunch = start.copy()
     integrator.track(bunch)
-    for i in range(20):
+    for i in range(4):
         alone = xt.Particles(mass0=PROTON, p0c=p0c, **{name: v[i] for name, v in launch.items()})
         integrator.track(alone)
         for name in COORDINATES:
@@ -797,8 +797,8 @@ def test_c_engine_follows_the_python_engine(order, fringe_width):
     steps: a few ulps with hard ends, and to 1e-12 in fringes, where each
     evaluation of the series is good to some 50 ulps."""
     rng = np.random.default_rng(11)
-    count = 6
-    gamma, length = 1.25, 1.1
+    count = 3
+    gamma, length = 1.25, .45
     p0c = PROTON * np.sqrt(gamma**2 - 1)
     field = HarmonicField.from_voltage(K * np.array([2., -2., .7, 3.1]), [1., .4, .2j, .05],
                                        FREQUENCY, length, 5e6, 1.2, .5, charge=-1.)

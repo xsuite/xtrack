@@ -60,9 +60,9 @@ def test_cavity_rf_model_setters():
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
 
 
-@pytest.mark.parametrize('cavity_class', [xt.Cavity, xt.MagnetOverlappedCavity,
-                                          xt.FieldExpansionCavity])
-@pytest.mark.parametrize('integrator', ['_gauss-4', '_gauss-6'])
+@pytest.mark.parametrize('cavity_class, integrator', [
+    (xt.Cavity, '_gauss-4'), (xt.Cavity, '_gauss-6'),
+    (xt.MagnetOverlappedCavity, '_gauss-6'), (xt.FieldExpansionCavity, '_gauss-6')])
 def test_gauss_rf_integrator_selection(cavity_class, integrator):
     settings = dict(length=.3, voltage=1e6, frequency=FREQUENCY,
                     model='_phase-resolved', integrator=integrator)
@@ -110,9 +110,9 @@ def test_rf_model_nonfinite_length_refused(cavity_class):
         assert cavity.model == 'adaptive'
 
 
-@pytest.mark.parametrize('cavity_class', [xt.Cavity, xt.MagnetOverlappedCavity,
-                                          xt.FieldExpansionCavity])
-@pytest.mark.parametrize('q0', [1., 0.])
+@pytest.mark.parametrize('cavity_class, q0', [
+    (xt.Cavity, 1.), (xt.Cavity, 0.), (xt.MagnetOverlappedCavity, 1.),
+    (xt.FieldExpansionCavity, 1.)])
 def test_rf_model_invalid_num_kicks_after_selection(cavity_class, q0):
     settings = dict(length=.3, voltage=1e6, frequency=FREQUENCY,
                     model='_phase-resolved')
@@ -163,11 +163,13 @@ def test_cavity_harmonic_geometry_accessors():
     assert cavity.synchronous_beta is None
 
 
-@pytest.mark.parametrize('model', MODELS)
+@pytest.mark.parametrize('model', (*MODELS, '_phase-resolved-frozen'))
 def test_cavity_rf_model_serialization(model):
+    wave = (dict(n_cells=0, counter_wave_amplitude=0.)
+            if model == '_phase-resolved-frozen'
+            else dict(n_cells=4, counter_wave_amplitude=.4, counter_wave_phase=.3))
     cavity = xt.Cavity(model=model, length=5 * HALF_WAVE, voltage=5e6, frequency=FREQUENCY,
-                       phase=1.2, n_cells=4, counter_wave_amplitude=.4,
-                       counter_wave_phase=.3, num_kicks=200, _rf_edge_exit_active=0)
+                       phase=1.2, num_kicks=200, _rf_edge_exit_active=0, **wave)
     restored = xt.Cavity.from_dict(cavity.to_dict())
     for name in ('model', 'length', 'voltage', 'frequency', 'phase', 'n_cells',
                  'counter_wave_amplitude', 'counter_wave_phase', 'num_kicks', 'radial_order',
@@ -226,22 +228,3 @@ def test_cavity_frozen_invalid_phase():
     libc.feclearexcept(1)
     assert particles.state[0] == -61
     assert invalid == 0
-
-
-def test_cavity_frozen_serialization():
-    cavity = xt.Cavity(model='_phase-resolved-frozen', length=5 * HALF_WAVE, voltage=5e6,
-                       frequency=FREQUENCY, phase=1.2, counter_wave_amplitude=0.,
-                       num_kicks=20, _rf_edge_exit_active=0)
-    restored = xt.Cavity.from_dict(cavity.to_dict())
-    for name in ('model', 'length', 'voltage', 'frequency', 'phase', 'counter_wave_amplitude',
-                 'num_kicks', '_rf_edge_entry_active', '_rf_edge_exit_active'):
-        assert getattr(restored, name) == getattr(cavity, name), name
-
-    particles = xt.Particles('proton', p0c=1e9, x=[1e-3, -2e-3], px=[1e-4, 0.],
-                             zeta=[1e-3, 0.])
-    restored_particles = particles.copy()
-    cavity.track(particles)
-    restored.track(restored_particles)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta'):
-        xo.assert_allclose(getattr(restored_particles, name), getattr(particles, name),
-                           rtol=0, atol=0)

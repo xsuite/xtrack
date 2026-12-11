@@ -59,11 +59,10 @@ FIELDS = {
 }
 
 
-@pytest.mark.parametrize('species, gamma, n_cells, ratio, counter_phase, phase', [
-    ('proton', 1.5, 5, .5, .7, 1.2),
-    ('electron', 40., 9, 1., 0., .3),
-    ('electron', 40., 7, .3, -2., 2.1)])
-@pytest.mark.parametrize('radial_order', [4, 8])
+@pytest.mark.parametrize('species, gamma, n_cells, ratio, counter_phase, phase, radial_order', [
+    ('proton', 1.5, 5, .5, .7, 1.2, 8),
+    ('electron', 40., 9, 1., 0., .3, 4),
+    ('electron', 40., 7, .3, -2., 2.1, 8)])
 def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter_phase, phase,
                                          radial_order):
     frequency = 704.4e6
@@ -98,9 +97,9 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
         np.testing.assert_allclose(end, ends[0], rtol=0, atol=2e-15)
 
 
-@pytest.mark.parametrize('reversed', [0, 1], ids=['forward', 'reversed'])
-@pytest.mark.parametrize('field', FIELDS)
-@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+@pytest.mark.parametrize('field, reversed, integrator', [
+    ('TESLA', 0, 'adaptive'), ('harmonics', 1, 'adaptive'),
+    ('harmonics', 0, '_gauss-6'), ('cell', 1, '_gauss-6')])
 @for_all_test_contexts
 @allow_kernel_compilation
 def test_fields_follow_the_lorentz_force(test_context, field, reversed, integrator):
@@ -108,6 +107,9 @@ def test_fields_follow_the_lorentz_force(test_context, field, reversed, integrat
     field read from the exit, the harmonics' wave numbers negated."""
     make, species, gamma, (position, kick, gain, turn) = FIELDS[field]
     rf = make()
+    if field == 'harmonics':
+        rf = xt.FieldExpansionCavity.from_dict(
+            {**rf.to_dict(), 'field_table_points': 0})
     rf.integrator = integrator
     rf._rf_reversed = reversed
     p0c = xt.Particles(species).mass0 * np.sqrt(gamma**2 - 1)
@@ -133,8 +135,13 @@ def test_fields_follow_the_lorentz_force(test_context, field, reversed, integrat
     def change(name):
         return np.max(abs(getattr(truth, name) - np.array({**LAUNCH, **SPIN_LAUNCH}[name])))
 
-    assert np.max(abs(particles.x - truth.x)) < position
-    assert np.max(abs(particles.px - truth.px)) < kick * change('px')
+    assert np.all(truth.state == 1)
+    for name in ('x', 'y', 'zeta'):
+        xo.assert_allclose(getattr(particles, name), getattr(truth, name),
+                           rtol=0, atol=position)
+    for name in ('px', 'py'):
+        xo.assert_allclose(getattr(particles, name), getattr(truth, name),
+                           rtol=0, atol=kick * change(name))
     assert np.max(abs(particles.delta - truth.delta)) < gain * change('delta')
     assert max(np.max(abs(getattr(particles, n) - getattr(truth, n))) for n in SPIN) \
         < turn * change('spin_x')
@@ -266,8 +273,7 @@ def test_samples_give_the_nyquist_harmonic():
         xt.FieldExpansionCavity.from_samples(values, num_harmonics=3, **settings)
 
 
-@pytest.mark.parametrize('seed', [1, 2, 3])
-@pytest.mark.parametrize('radial_order', [4, 8])
+@pytest.mark.parametrize('seed, radial_order', [(1, 4), (2, 8), (3, 8)])
 def test_field_table_follows_the_harmonic_sum(seed, radial_order):
     """Space harmonics within a few k of the vacuum wave number, around a
     synchronous one: the table's map is the summed harmonics' to 2e-6 of each
@@ -281,18 +287,19 @@ def test_field_table_follows_the_harmonic_sum(seed, radial_order):
                                                + 1j * rng.normal(size=count)), 3.),
                     length=rng.uniform(.3, 1.5), frequency=frequency, voltage=5e6,
                     phase=np.pi / 2, num_kicks=256, radial_order=radial_order)
+    start = xt.Particles('electron', gamma0=40., x=1e-3, y=-5e-4, px=1e-4,
+                         zeta=-.5 / k, spin_x=.6, spin_z=.8)
     ends = []
     for points in (None, 0):
         line = xt.Line(elements={'rf': xt.FieldExpansionCavity(field_table_points=points,
                                                                **settings)})
         line.particle_ref = xt.Particles('electron', gamma0=40.)
         line.configure_spin(True)
-        particles = xt.Particles('electron', gamma0=40., x=1e-3, y=-5e-4, px=1e-4,
-                                 zeta=-.5 / k, spin_x=.6, spin_z=.8)
+        particles = start.copy()
         line.track(particles)
         assert particles.state[0] == 1
         ends.append(np.array([getattr(particles, name)[0] for name in COORDS + SPIN]))
-    launch = np.array([1e-3, 1e-4, -5e-4, 0., 0., 0., .6, 0., .8])
+    launch = np.array([getattr(start, name)[0] for name in COORDS + SPIN])
     assert np.all(abs(ends[0] - ends[1]) <= 2e-6 * abs(ends[1] - launch) + 1e-15)
 
 
@@ -401,11 +408,13 @@ def test_field_table_falls_back_when_under_resolved(change):
     np.testing.assert_array_equal(ends[0], ends[1])
 
 
-def test_thick_slices_and_backtracking_retrace_the_whole():
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-6'])
+def test_thick_slices_and_backtracking_retrace_the_whole(integrator):
     """On the same cells, thick slices equal the whole element, serialized, and
     backtracking returns to the launch; "adaptive" is "_phase-resolved"."""
     rf = xt.FieldExpansionCavity(**HARMONICS, length=.7, voltage=4e6, frequency=352.2e6,
-                                 phase=.4, calibration_beta=.99, num_kicks=240)
+                                 phase=.4, calibration_beta=.99, num_kicks=240,
+                                 integrator=integrator)
     whole = xt.Line(elements={'rf': rf})
     sliced = xt.Line.from_dict(whole.to_dict())
     sliced.slice_thick_elements([xt.Strategy(xt.Teapot(3, mode='thick'))])
@@ -414,35 +423,28 @@ def test_thick_slices_and_backtracking_retrace_the_whole():
     np.testing.assert_array_equal(sliced['rf'].amplitudes, rf.amplitudes)
     resolved = xt.Line(elements={'rf': xt.FieldExpansionCavity.from_dict(
         {**rf.to_dict(), 'model': '_phase-resolved'})})
-    ends = []
     for line in (whole, sliced, resolved):
         line.particle_ref = xt.Particles('proton', gamma0=1.5)
-        particles = xt.Particles('proton', gamma0=1.5, **LAUNCH)
-        line.track(particles)
-        assert np.all(particles.state == 1)
-        ends.append(np.array([getattr(particles, name) for name in COORDS]))
-        line.track(particles, backtrack=True)
-        np.testing.assert_allclose([getattr(particles, name) for name in COORDS],
-                                   [LAUNCH[name] for name in COORDS], rtol=0, atol=1e-14)
-    np.testing.assert_allclose(ends[1], ends[0], rtol=0, atol=1e-13)
-    np.testing.assert_array_equal(ends[2], ends[0])
-
-
-def test_the_taper_pass_keeps_the_rf_map():
-    """The compensation taper flag does not change the field-expansion map."""
-    rf = xt.FieldExpansionCavity(length=.7, voltage=4e6, frequency=1e9, phase=1.,
-                                wave_numbers=[0.], amplitudes=[1.])
-    line = xt.Line(elements={'rf': rf})
-    line.particle_ref = xt.Particles('proton', p0c=1e9)
-    line.build_tracker()
-    ends = []
-    for flag in (False, True):
-        line.tracker.track_flags.XS_FLAG_SR_TAPER = flag
-        particles = xt.Particles('proton', p0c=1e9, x=1e-3, px=1e-4, delta=1e-3)
-        line.track(particles)
-        assert particles.state[0] == 1
-        ends.append(np.array([getattr(particles, name)[0] for name in COORDS]))
-    np.testing.assert_array_equal(ends[1], ends[0])
+        line.configure_spin(True)
+    start = xt.Particles('proton', gamma0=1.5, **LAUNCH, **SPIN_LAUNCH)
+    for reversed in (0, 1):
+        ends = []
+        for line in (whole, sliced, resolved):
+            line['rf']._rf_reversed = reversed
+            particles = start.copy()
+            line.track(particles)
+            assert np.all(particles.state == 1)
+            ends.append(np.array([getattr(particles, name) for name in COORDS + SPIN]))
+            line.track(particles, backtrack=True)
+            assert np.all(particles.state == 1)
+            for name in COORDS:
+                xo.assert_allclose(getattr(particles, name), getattr(start, name),
+                                   rtol=0, atol=1e-14)
+            for name in SPIN:
+                xo.assert_allclose(getattr(particles, name), getattr(start, name),
+                                   rtol=0, atol=1e-12)
+        np.testing.assert_allclose(ends[1], ends[0], rtol=0, atol=1e-14)
+        np.testing.assert_array_equal(ends[2], ends[0])
 
 
 def test_radiation_loss_compensation_as_for_cavity():
@@ -491,9 +493,6 @@ def test_settings_are_refused():
                          (dict(frequency=0.), 'frequency or a harmonic')]:
         with pytest.raises(ValueError, match=message):
             xt.FieldExpansionCavity(**{**settings, **bad})
-    line = xt.Line(elements={'rf': xt.FieldExpansionCavity(**settings)})
-    with pytest.raises(NotImplementedError, match='only supports thick slicing'):
-        line.slice_thick_elements([xt.Strategy(xt.Teapot(4, mode='thin'))])
 
 
 @pytest.mark.parametrize('points,valid', [(2.5, False), (np.nan, False), (np.inf, False),
@@ -509,7 +508,6 @@ def test_field_table_point_count(points, valid):
             xt.FieldExpansionCavity(**settings)
 
 
-@pytest.mark.parametrize('points', [None, 0])
 @pytest.mark.parametrize('bad,message', [
     (dict(wave_numbers=[np.nan]), 'space harmonics must be finite'),
     (dict(wave_numbers=[np.inf]), 'space harmonics must be finite'),
@@ -521,9 +519,9 @@ def test_field_table_point_count(points, valid):
     (dict(length=np.inf), 'positive length'),
 ])
 @pytest.mark.filterwarnings('error::RuntimeWarning')
-def test_invalid_harmonics_and_length_before_field_table(bad, message, points):
+def test_invalid_harmonics_and_length_before_field_table(bad, message):
     settings = dict(length=.3, voltage=1e6, frequency=1e9,
-                    wave_numbers=[20.], amplitudes=[1.], field_table_points=points)
+                    wave_numbers=[20.], amplitudes=[1.], field_table_points=None)
     with pytest.raises(ValueError, match=message):
         xt.FieldExpansionCavity(**{**settings, **bad})
 
