@@ -14,6 +14,9 @@ GPUFUN
 void LimitPolygon_track_local_particle(LimitPolygonData el,
     LocalParticle* part0)
 {
+    #if defined(XTRACK_TPSA_TRACK)
+        return;
+    #endif
 
     if (LocalParticle_check_track_flag(part0, XS_FLAG_IGNORE_LOCAL_APERTURE)) {
         return;
@@ -61,8 +64,8 @@ void LimitPolygon_track_local_particle(LimitPolygonData el,
     #endif
 
     START_PER_PARTICLE_BLOCK(part0, part);
-        double const x = xt_float_or_tpsa_const_part(LocalParticle_get_x(part));
-        double const y = xt_float_or_tpsa_const_part(LocalParticle_get_y(part));
+        double const x = LocalParticle_get_x(part);
+        double const y = LocalParticle_get_y(part);
 
         if (x * x + y * y > inner_radius_sq) {
             int64_t ii = 0;

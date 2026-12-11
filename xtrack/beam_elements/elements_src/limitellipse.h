@@ -11,6 +11,9 @@
 
 GPUFUN
 void LimitEllipse_track_local_particle(LimitEllipseData el, LocalParticle* part0){
+    #if defined(XTRACK_TPSA_TRACK)
+        return;
+    #endif
 
     if(LocalParticle_check_track_flag(part0, XS_FLAG_IGNORE_LOCAL_APERTURE)){
         return;
@@ -22,8 +25,8 @@ void LimitEllipse_track_local_particle(LimitEllipseData el, LocalParticle* part0
 
     START_PER_PARTICLE_BLOCK(part0, part);
 
-        double const x = xt_float_or_tpsa_const_part(LocalParticle_get_x(part));
-        double const y = xt_float_or_tpsa_const_part(LocalParticle_get_y(part));
+        double const x = LocalParticle_get_x(part);
+        double const y = LocalParticle_get_y(part);
 
         double const temp = x*x*b_squ + y*y*a_squ;
 
