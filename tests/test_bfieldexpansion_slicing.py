@@ -178,19 +178,6 @@ def test_bfieldexpansion_rejects_thin_slicing():
     assert line.element_names == ['e']
 
 
-def test_bfieldexpansion_standalone_slice_does_not_radiate():
-    line = xt.Line(elements={'e': make_element()})
-    line.slice_thick_elements([xt.Strategy(xt.Uniform(4, mode='thick'))])
-    particles = xt.Particles(p0c=1e9, x=0.01)
-    line.build_tracker(compile=False)
-    element = line.get(slice_names(line)[0])
-    element.radiation_flag = 1
-    element.track(particles)
-    xo.assert_allclose(particles.s, element.weight * element._parent.length,
-                       rtol=0, atol=1e-14)
-    xo.assert_allclose(particles.delta, 0., rtol=0, atol=0)
-
-
 def test_bfieldexpansion_slice_has_at_least_one_step():
     parent = make_element()
     parent.num_integration_steps = 1

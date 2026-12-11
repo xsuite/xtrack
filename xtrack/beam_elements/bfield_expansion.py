@@ -7,7 +7,8 @@ import numpy as np
 import xobjects as xo
 
 from ..base_element import BeamElement
-from ._common import _for_docstring_alignment
+from ._common import _for_docstring_alignment, SynchrotronRadiationRecord
+from ..random import RandomUniformAccurate, RandomExponential
 
 
 _FIELD_VALUE_NAMES = (
@@ -318,16 +319,7 @@ class _BFieldExpansionGeometry:
             raise ValueError('num_phi is fixed at construction; create a new '
                              'BFieldExpansion to change the expansion order')
 
-    @staticmethod
-    def _check_spin_tracking(particles):
-        if particles is not None and hasattr(particles, 'spin_x'):
-            for name in ('spin_x', 'spin_y', 'spin_z'):
-                spin = particles._context.nparray_from_context_array(getattr(particles, name))
-                if np.any(spin != 0):
-                    raise NotImplementedError('BFieldExpansion does not support spin tracking.')
-
     def track(self, particles=None, increment_at_element=False):
-        self._check_spin_tracking(particles)
         return super().track(particles, increment_at_element=increment_at_element)
 
     @property
@@ -485,7 +477,7 @@ class _BFieldExpansionGeometry:
 
     @staticmethod
     def _validate_bent_curvature(h):
-        if h <= 1e-4:
+        if abs(h) <= 1e-4:
             raise ValueError(
                 "A curved BFieldExpansion requires h > 1e-4. "
                 "Create a new BFieldExpansion with h=0 for straight geometry.")
@@ -655,6 +647,9 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         If False (default), retain canonical momenta and store the exit
         vector potential on the particles. This is a boundary convention,
         independent of the integrator: classical RK4 is not exactly symplectic.
+    radiation_flag : int, optional
+        Radiation model flag. ``0`` disables radiation, non-zero values select
+        synchrotron radiation models as for other thick elements.
 
     The three profiles can have independent sizes and polynomial degrees.
     No manual padding is needed, either between profiles or for the integral
@@ -670,9 +665,8 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     if its coefficients will be set later. Scalar strengths k0 through k3
     and their skew counterparts remain writable even when initially omitted.
     Updates rebuild the cached field expansion. NumPy
-    conversions return detached copies. This element does not radiate yet,
-    even when radiation is enabled for the line. Spin tracking is not
-    supported and raises NotImplementedError.
+    conversions return detached copies. Spin tracking follows the
+    Thomas-BMT equation using the evaluated magnetic field.
 
     ``Environment.new`` and ``Environment.set`` accept coefficient matrices
     containing numbers or deferred expressions, without special handling.
@@ -722,6 +716,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         'knl': ('get_total_knl_ksl', 0),
         'ksl': ('get_total_knl_ksl', 1),
     }
+    allows_spin = True
 
     _xofields = {
         "length" : xo.Float64,
@@ -763,7 +758,11 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
 
         "pkin_const": xo.Int64,
         "s_start": xo.Float64,
+        "radiation_flag": xo.Int64,
     }
+
+    _depends_on = [RandomUniformAccurate, RandomExponential]
+    _internal_record_class = SynchrotronRadiationRecord
 
     _rename = _BFieldExpansionGeometry._geometry_rename
 
@@ -813,7 +812,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
                  h=0, s_start=0, knl=None, ksl=None, kscale=1.,
                  k0=0., k1=0., k2=0., k3=0., k0s=0., k1s=0., k2s=0., k3s=0.,
                  integrator='rk4', num_integration_steps=10, pkin_const=False,
-                 **kwargs):
+                 radiation_flag=0, **kwargs):
         if 'ksol' in kwargs:
             raise TypeError('ksol is not supported; use ksolc')
         if 'nstep' in kwargs:
@@ -864,6 +863,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
                                            knc.shape[1] - 1, len(ksolc))
 
         kwargs['pkin_const'] = int(pkin_const)
+        kwargs['radiation_flag'] = int(radiation_flag)
 
         # Store one extra scalar-potential order for the y derivative in By.
         kwargs['_ncoef'] = kwargs['num_phi'] + 2
