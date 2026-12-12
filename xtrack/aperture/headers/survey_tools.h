@@ -278,7 +278,7 @@ void resample_survey_table(
 )
 /*
     Interpolate the survey table at position ``s`` and store the result in ``sliced``.
-    All provided inputs/outputs are expected to be sorted by the s coordinate.
+    Query positions may be unordered; the source survey remains ordered by s.
 
     Parameters:
     -----------
@@ -298,9 +298,15 @@ void resample_survey_table(
     const float_type s_last = SurveyData_get_s(survey, survey_len - 1);
 
     uint32_t i_survey = 0;
+    float_type previous_s = -INFINITY;
 
     for (uint32_t i_sliced = 0; i_sliced < sliced_len; i_sliced++) {
         const float_type s_target = s[i_sliced];
+        // Start a fresh search for backward queries or after an invalid query.
+        if (!(s_target >= previous_s)) {
+            i_survey = 0;
+        }
+        previous_s = s_target;
 
         // If out of bounds, write NANs
         if (s_target < s_first - eps || s_target > s_last + eps) {
