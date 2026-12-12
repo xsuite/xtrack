@@ -38,6 +38,14 @@ void SRotation_single_particle(LocalParticle* part, double sin_z, double cos_z)
     LocalParticle_set_y(part, y_hat);
     LocalParticle_set_px(part, px_hat);
     LocalParticle_set_py(part, py_hat);
+
+    // Rotate the potential in the same frame as the canonical momentum.
+    xt_float_or_tpsa const ax = LocalParticle_get_ax(part);
+    xt_float_or_tpsa const ay = LocalParticle_get_ay(part);
+    if (!xt_float_or_tpsa_is_zero(ax) || !xt_float_or_tpsa_is_zero(ay)) {
+        LocalParticle_set_ax(part, cos_z * ax + sin_z * ay);
+        LocalParticle_set_ay(part, -sin_z * ax + cos_z * ay);
+    }
 }
 
 #endif

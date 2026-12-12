@@ -225,6 +225,23 @@ def test_tpsa_line_track_matches_scalar_const_part():
     )
 
 
+def test_tpsa_roll_inside_solenoid():
+    p = xtpsa.ParticlesTpsa(p0c=P0C, mass0=MASS0)
+    ks = .1
+    line = xt.Line(elements=[
+        xt.UniformSolenoid(length=1., ks=ks, edge_exit_active=False),
+        xt.Rotation(rot_s_rad=-.37),
+    ])
+    line.build_tracker(compile=False)
+    line.track(p)
+
+    # The symmetric-gauge relation (ax, ay) = ks/2 * (-y, x) holds to first order.
+    ax = p._local_series['ax']
+    ay = p._local_series['ay']
+    xo.assert_allclose(ax.grad(), -ks / 2 * np.asarray(p.y.grad()), atol=1e-14)
+    xo.assert_allclose(ay.grad(), ks / 2 * np.asarray(p.x.grad()), atol=1e-14)
+
+
 def test_tpsa_element_track_matches_scalar_const_part():
     element_scalar = xt.Quadrupole(length=1.0, k1=0.1)
     part = _particle()
