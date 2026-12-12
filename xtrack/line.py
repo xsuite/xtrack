@@ -1705,6 +1705,8 @@ class Line:
 
         if self.tracker is not None and (_context is None or _context == self._context) \
            and (_buffer is None or _buffer == self._buffer):
+            if compile and not self.tracker.track_kernel:
+                self.tracker.get_track_kernel_and_data_for_present_config()
             _print('The line already has an associated tracker')
             return self.tracker
 
@@ -1867,7 +1869,7 @@ class Line:
         """
 
         if not self._has_valid_tracker():
-            self.build_tracker()
+            self.build_tracker(compile=False)
 
         if ('attr' not in self.tracker._tracker_data_base.cache.keys()
                 or self.tracker._tracker_data_base.cache['attr'] is None):
@@ -3075,7 +3077,7 @@ class Line:
         """
 
         if not self._has_valid_tracker():
-            self.build_tracker()
+            self.build_tracker(compile=False)
 
         return survey_from_line(self, X0=X0, Y0=Y0, Z0=Z0, theta0=theta0,
                                    phi0=phi0, psi0=psi0, element0=element0,
