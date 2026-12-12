@@ -947,13 +947,13 @@ class BeamStatsMonitor(BeamElement):
                 raise ValueError(
                     '`line_length` must be provided in coasting mode')
             line_length = float(line_length)
-            relative_turn_fraction = -float(zeta) / line_length
-            relative_turn_fraction -= np.floor(relative_turn_fraction + 0.5)
+            arrival = -float(zeta) / line_length
+            turn = np.floor(arrival)
+            if arrival - turn >= 0.5:
+                turn += 1
             index = int(np.floor(
-                (relative_turn_fraction + 0.5) * int(self._num_slices)))
-            if index == int(self._num_slices):
-                index = 0
-            return index
+                (arrival - turn + 0.5) * int(self._num_slices)))
+            return min(index, int(self._num_slices) - 1)
         if slot is None:
             if len(self.selected_slots) != 1:
                 raise ValueError(
