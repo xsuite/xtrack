@@ -367,11 +367,9 @@ class Tracker:
             if self.enable_pipeline_hold:
                 raise ValueError("Progress indicator is not supported with pipeline hold")
 
-            try:
-                num_turns = kwargs['num_turns']
-            except KeyError:
-                raise ValueError('Tracking with progress indicator is only '
-                                 'possible over more than one turn.')
+            num_turns = kwargs.get('num_turns')
+            if num_turns is None:
+                raise ValueError('Tracking with progress indicator requires num_turns.')
 
             if with_progress is True:
                 batch_size = scaling = 100
@@ -379,15 +377,13 @@ class Tracker:
                 batch_size = int(with_progress)
                 scaling = with_progress if batch_size > 1 else None
 
-            # Adjust num turns to account for incomplete turn
-            ele_start = kwargs.get('ele_start') or 0
-            ele_stop = kwargs.get('ele_stop')
-            if ele_stop is None:
-                ele_stop = len(self.line)
-            if ele_start >= ele_stop:
-                # we need an additional turn and space in the monitor for
-                # the incomplete turn
-                num_turns += 1
+            # Use the same physical range as tracking, including a final partial turn.
+            ele_start = self._resolve_tracking_start(
+                particles, kwargs.get('ele_start'))
+            _, middle_turns, last_elements = self._split_track_range(
+                ele_start, kwargs.get('ele_stop'), kwargs.get('num_elements'),
+                num_turns)
+            num_turns = 1 + middle_turns + int(last_elements > 0)
 
             if kwargs.get('turn_by_turn_monitor') is True:
                 _, monitor, _, _ = self._get_monitor(particles, True, num_turns)
@@ -1234,18 +1230,25 @@ class Tracker:
 
         return kernel_descriptions
 
+    def _resolve_tracking_start(self, particles, ele_start):
+        """Resolve the start position without changing particle state."""
+        particle_start = particles.start_tracking_at_element
+        # A default start (0 or None) defers to the particle start.
+        # An element name is always an explicit start.
+        if ele_start in (None, 0):
+            return max(particle_start, 0)
+        if isinstance(ele_start, str):
+            ele_start = self.line.element_names.index(ele_start)
+        if particle_start >= 0 and ele_start != particle_start:
+            raise ValueError("The argument ele_start conflicts with "
+                             "particles.start_tracking_at_element.")
+        return ele_start
+
     def _prepare_collective_track_session(self, particles, ele_start, ele_stop,
                                        num_elements, num_turns, turn_by_turn_monitor):
 
         # Start position
-        if particles.start_tracking_at_element >= 0:
-            if ele_start != 0:
-                raise ValueError("The argument ele_start is used, but particles.start_tracking_at_element is set as well. "
-                                 "Please use only one of those methods.")
-            ele_start = particles.start_tracking_at_element
-            particles.start_tracking_at_element = -1
-        if isinstance(ele_start, str):
-            ele_start = self.line.element_names.index(ele_start)
+        ele_start = self._resolve_tracking_start(particles, ele_start)
 
         # ele_start can only have values of existing element id's,
         # but also allowed: all elements+1 (to perform end-turn actions)
@@ -1297,6 +1300,9 @@ class Tracker:
 
         if self.line._needs_rng and not particles._has_valid_rng_state():
             particles._init_random_number_generator()
+
+        if particles.start_tracking_at_element >= 0:
+            particles.start_tracking_at_element = -1
 
         return (ele_start, ele_stop, num_turns, flag_monitor, monitor,
                 buffer_monitor, offset_monitor,
@@ -1690,17 +1696,7 @@ class Tracker:
                     )
 
         # Start position
-        if particles.start_tracking_at_element >= 0:
-            if ele_start != 0:
-                raise ValueError("The argument ele_start is used, but particles.start_tracking_at_element is set as well. "
-                                 "Please use only one of those methods.")
-            ele_start = particles.start_tracking_at_element
-            particles.start_tracking_at_element = -1
-        if isinstance(ele_start, str):
-            ele_start = self.line.element_names.index(ele_start)
-
-        if ele_start is None:
-            ele_start = 0
+        ele_start = self._resolve_tracking_start(particles, ele_start)
 
         assert ele_start >= 0
         assert ele_start <= self.num_elements
@@ -1757,6 +1753,8 @@ class Tracker:
 
         # First turn
         assert num_elements_first_turn >= 0
+        if particles.start_tracking_at_element >= 0:
+            particles.start_tracking_at_element = -1
         track_kernel(
             buffer=tracker_data._buffer.buffer,
             tracker_data=tracker_data._element_ref_data,
