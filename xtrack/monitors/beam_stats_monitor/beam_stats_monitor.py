@@ -56,6 +56,9 @@ _FULL_COVARIANCE_MOMENTS = (
       for ii, coord1 in enumerate(_CANONICAL_COORDS)
       for coord2 in _CANONICAL_COORDS[ii:]),
 )
+# Covariance optics also requires the total weight and weighted beta0*gamma0.
+_COVARIANCE_READOUT_MOMENTS = (
+    'num_particles', 'sum_beta0_gamma0', *_FULL_COVARIANCE_MOMENTS)
 
 
 class BeamStatsMonitorRecord(xo.HybridClass):
@@ -476,11 +479,8 @@ class BeamStatsMonitor(BeamElement):
             raise ValueError('`zeta_range` must be increasing')
 
         flat_size = int(np.prod(data_shape, dtype=np.int64))
-        moment_names = ('num_particles', *_moments_for_stats(stats))
-        needed_fields = {'num_particles', 'sum_beta0_gamma0'}
-        needed_fields.update(_field_name_from_moment(name)
-                             for name in moment_names
-                             if name != 'num_particles')
+        moment_names = _moments_for_stats(stats)
+        needed_fields = {_field_name_from_moment(name) for name in moment_names}
 
         data = {}
         for field in self._RAW_FIELDS:
@@ -874,7 +874,8 @@ class BeamStatsMonitor(BeamElement):
         level = self._validated_level(
             level, slot=slot, slice_index=slice_index)
 
-        moments = self._moments_at_level(level)
+        moments = self._moments_at_level(
+            level, moment_names=_moments_for_stat(stat))
         out = self._compute_stat_from_moments(stat, moments, level=level)
         if self.coasting and level == 'slice':
             out = out[:, 0, :]
@@ -988,7 +989,8 @@ class BeamStatsMonitor(BeamElement):
         indices = self._scalar_moment_indices(
             level, turn=turn, slot=slot, slice_index=slice_index)
 
-        moments = self._moments_at_level(level)
+        moments = self._moments_at_level(
+            level, moment_names=_COVARIANCE_READOUT_MOMENTS)
         scalar_moments = {
             name: np.asarray(value)[indices]
             for name, value in moments.items()}
@@ -1050,9 +1052,11 @@ class BeamStatsMonitor(BeamElement):
             start_at_turn + int(self._num_records) * int(self.every_n_turns))
         self.clear()
 
-    def _moments_at_level(self, level):
+    def _moments_at_level(self, level, *, moment_names=None):
         """
         Return primitive moments reduced to the requested aggregation level.
+
+        If moment_names is None, return all recorded moments.
         """
         # Reshape the flat xobjects arrays to the monitor axes before any
         # requested reduction to coarser levels.
@@ -1066,16 +1070,13 @@ class BeamStatsMonitor(BeamElement):
                 int(self._num_records), int(self._num_selected_slots),
                 int(self._num_slices))
 
+        if moment_names is None:
+            moment_names = self._moment_names
         moments = {}
-        for name in self._moment_names:
-            if name == 'num_particles':
-                field = 'num_particles'
-            else:
-                field = _field_name_from_moment(name)
+        for name in moment_names:
+            field = _field_name_from_moment(name)
             moments[name] = _to_nparray(
                 getattr(self.data, field)).reshape(data_shape)
-        moments['sum_beta0_gamma0'] = _to_nparray(
-            self.data.sum_beta0_gamma0).reshape(data_shape)
 
         if level == self.default_level:
             return moments
@@ -1345,9 +1346,10 @@ def _expand_stats(stats):
 
 def _moments_for_stats(stats):
     """
-    Return primitive moment names required by public statistics.
+    Return all moment names to allocate for the configured statistics.
     """
-    moments = set()
+    # The total weight and weighted beta0*gamma0 are always recorded.
+    moments = {'num_particles', 'sum_beta0_gamma0'}
     for name in stats:
         moments.update(_moments_for_stat(name))
     return tuple(sorted(moments))
@@ -1358,20 +1360,20 @@ def _moments_for_stat(name):
     Return primitive moment names required by one public statistic.
     """
     if name == 'num_particles':
-        return ()
+        return ('num_particles',)
     if name in _COVARIANCE_OPTICS_STATS:
-        return _FULL_COVARIANCE_MOMENTS
+        return _COVARIANCE_READOUT_MOMENTS
     if name.startswith('mean_'):
         coord = name[5:]
         _check_first_moment_coord(coord)
-        return (coord,)
+        return ('num_particles', coord)
     if name in _PARTICLE_PROPERTY_SUM_STATS:
         coord = name[4:]
         _check_first_moment_coord(coord)
         return (coord,)
     if name.startswith('sigma_'):
         coord = name[6:]
-        return (coord, _moment_name(coord, coord))
+        return ('num_particles', coord, _moment_name(coord, coord))
     if name.startswith('cov_'):
         coord1, coord2 = _parse_coord_pair(name[4:])
         moment = _moment_name(coord1, coord2)
@@ -1379,20 +1381,23 @@ def _moments_for_stat(name):
             raise ValueError(
                 f'Unsupported covariance coordinate pair `{coord1}_'
                 f'{coord2}`')
-        return (coord1, coord2, moment)
+        return tuple(dict.fromkeys(('num_particles', coord1, coord2, moment)))
     if name.startswith('gemitt_') or name.startswith('nemitt_'):
         plane = name.split('_', 1)[1].removesuffix('_projected')
         if plane not in _PLANES:
             raise ValueError(f'Unknown emittance plane `{plane}`')
         if not name.endswith('_projected'):
-            return _FULL_COVARIANCE_MOMENTS
+            return _COVARIANCE_READOUT_MOMENTS
         coord, momentum = _PLANES[plane]
-        return (
-            coord, momentum,
+        moments = (
+            'num_particles', coord, momentum,
             _moment_name(coord, coord),
             _moment_name(momentum, momentum),
             _moment_name(coord, momentum),
         )
+        if name.startswith('nemitt_'):
+            moments += ('sum_beta0_gamma0',)
+        return moments
     raise ValueError(f'Unsupported statistic `{name}`')
 
 
@@ -1520,6 +1525,8 @@ def _field_name_from_moment(name):
     """
     Return the record field name used to store a primitive moment.
     """
+    if name in ('num_particles', 'sum_beta0_gamma0'):
+        return name
     if name in _FIRST_MOMENTS or name in _SECOND_MOMENTS:
         return f'sum_{name}'
     raise ValueError(f'Unknown moment `{name}`')
