@@ -616,8 +616,12 @@ class ApertureBounds(xo.Struct):
         pipe_intervals = {}
         next_bound_in_pipe = {}
         wrapped_pipes = set()
-        for pipe_pos_index in np.unique(pipe_pos_indices):
-            bound_indices = np.flatnonzero(pipe_pos_indices == pipe_pos_index)
+        bounds_by_pipe = np.argsort(pipe_pos_indices, kind='stable')
+        unique_pipes, first_indices = np.unique(
+            pipe_pos_indices[bounds_by_pipe], return_index=True)
+        last_indices = np.r_[first_indices[1:], len(bounds_by_pipe)]
+        for pipe_pos_index, first, last in zip(unique_pipes, first_indices, last_indices):
+            bound_indices = bounds_by_pipe[first:last]
             pipe_s = s_positions[bound_indices]
             profile_order = np.argsort(profile_indices[bound_indices], kind='stable')
             pipe_s_in_profile_order = pipe_s[profile_order]
@@ -633,6 +637,8 @@ class ApertureBounds(xo.Struct):
 
         # Reorder indices first, then apply the permutation to every bound field.
         order = np.arange(self.count)
+        # Inverse permutation: the current position of each original bound.
+        position_in_order = order.copy()
         idx = 0
         while idx < self.count - 1:
             pipe_pos_index = pipe_pos_indices[order[idx]]
@@ -645,12 +651,13 @@ class ApertureBounds(xo.Struct):
                 idx += 1
                 continue
 
-            next_bound_offset = np.flatnonzero(order[idx + 1:] == next_bound).item()
-            if next_bound_offset == 0:
+            idx_next_bound = position_in_order[next_bound]
+            if idx_next_bound <= idx:
+                raise ValueError('Unexpected reversed aperture bound order')
+            if idx_next_bound == idx + 1:
                 idx += 1
                 continue
 
-            idx_next_bound = idx + 1 + next_bound_offset
             crossed_bounds = order[idx + 1:idx_next_bound]
             crossed_pipes = np.unique(pipe_pos_indices[crossed_bounds])
             pipe_start, pipe_end = pipe_intervals[pipe_pos_index]
@@ -670,9 +677,9 @@ class ApertureBounds(xo.Struct):
             if tolerated_overlap and np.all(
                 s_start[next_bound] - s_start[crossed_bounds] <= s_tol
             ):
-                order[idx + 1:idx_next_bound + 1] = np.concatenate(
-                    ([next_bound], crossed_bounds)
-                )
+                reordered = np.concatenate(([next_bound], crossed_bounds))
+                order[idx + 1:idx_next_bound + 1] = reordered
+                position_in_order[reordered] = np.arange(idx + 1, idx_next_bound + 1)
 
             idx += 1
 

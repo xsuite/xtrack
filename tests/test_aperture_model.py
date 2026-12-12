@@ -1033,7 +1033,7 @@ def test_cross_sections_do_not_interpolate_between_pipes_overlapping_within_tole
                 pipe_index=0,
                 survey_reference_name=sv.name[0],
                 survey_index=0,
-                transformation=transform_matrix(shift_z=3.0),
+                transformation=transform_matrix(shift_z=2.0 - overlap),
             ),
         ],
         pipes=[
@@ -1063,7 +1063,7 @@ def test_cross_sections_do_not_interpolate_between_pipes_overlapping_within_tole
         num_profile_points=64,
     )
 
-    # The accepted sub-tolerance overlap does not corrupt the per-pipe table.
+    # Two consecutive sub-tolerance overlaps must not corrupt the per-pipe table.
     pipe_table = aperture.get_pipe_table()
     small_pipe = pipe_table.rows['small_pipe']
     large_pipe = pipe_table.rows['large_pipe']
@@ -1092,7 +1092,7 @@ def test_cross_sections_do_not_interpolate_between_pipes_overlapping_within_tole
     )
     xo.assert_allclose(
         [small_pipe_again.s_start, small_pipe_again.s_end],
-        [3.0, 4.0 + overlap],
+        [2.0 - overlap, 3.0],
         atol=1e-12,
         rtol=0,
     )
@@ -1108,7 +1108,7 @@ def test_cross_sections_do_not_interpolate_between_pipes_overlapping_within_tole
 
     # These points are away from the overlap and lie in exactly one pipe.
     # Each cylindrical pipe must retain its constant circular cross-section.
-    sections = aperture.get_cross_sections_at_s([0.5, 1.5, 3.5]).cross_section
+    sections = aperture.get_cross_sections_at_s([0.5, 1.5, 2.5]).cross_section
     radii = np.linalg.norm(sections, axis=2)
     xo.assert_allclose(np.mean(radii, axis=1), [0.1, 1.0, 0.1], atol=1e-12, rtol=0)
 
