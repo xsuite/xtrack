@@ -389,3 +389,14 @@ def test_acceleration_transverse_shrink(test_context):
     # plt.plot(std_y_smooth, label='smooth')
     # plt.plot(std_y_expected, label='expected')
     # plt.show()
+
+
+def test_remove_energy_program():
+    line = xt.Line(elements=[xt.Drift(length=1.)])
+    line.particle_ref = xt.Particles(p0c=20e9, mass0=xt.ELECTRON_MASS_EV)
+    line.energy_program = xt.EnergyProgram(t_s=[0., 1.], p0c=[20e9, 21e9])
+    line.vars['t_turn_s'] = .5
+    p0c = line.particle_ref.p0c[0]
+    line.energy_program = None
+    line.vars['t_turn_s'] = .6
+    assert line.particle_ref.p0c[0] == p0c

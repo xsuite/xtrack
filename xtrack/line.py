@@ -7343,6 +7343,8 @@ class Line:
     def energy_program(self, value):
         if value is None:
             if 'energy_program' in self._element_dict:
+                if self.env.ref_manager is not None:
+                    self.env._unregister_object('energy_program')
                 del self._element_dict['energy_program']
             return
         self.env.elements['energy_program'] = value
