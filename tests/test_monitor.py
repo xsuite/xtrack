@@ -696,3 +696,43 @@ def test_multi_element_monitor(with_progress_bar, iscollective):
                     mon.data[turn,particle_id - mon.part_id_start,4,:], atol=1e-14)
     xo.assert_allclose(mon.get('delta', particle_id=particle_id, turn=turn),
                     mon.data[turn,particle_id - mon.part_id_start,5,:], atol=1e-14)
+
+
+def test_particles_monitor_subclass_clear():
+    class PostprocessMonitor(xt.ParticlesMonitor):
+        def __init__(self):
+            super().__init__(start_at_turn=0, stop_at_turn=1, num_particles=1)
+            self.cache = []
+
+        def clear(self):
+            self.cache.clear()
+            super().clear()
+
+    monitor = PostprocessMonitor()
+    monitor.cache.append(1)
+    monitor.clear()
+    assert not monitor.cache
+
+
+@for_all_test_contexts
+def test_particles_monitor_clear(test_context):
+    monitor = xt.ParticlesMonitor(
+        _context=test_context, start_at_turn=0, stop_at_turn=2,
+        num_particles=1, n_repetitions=2, repetition_period=3,
+    )
+    line = xt.Line(elements=[monitor, xt.Drift(length=1.)])
+    tracker = line.build_tracker(_context=test_context)
+    particles = xt.Particles(_context=test_context, p0c=7e9, at_turn=3, y=1e-3)
+    line.track(particles.copy())
+    assert monitor.y[1, 0, 0] == 1e-3
+    assert monitor.state[1, 0, 0] == 1
+
+    monitor.clear()
+    assert not monitor.y.any()
+    assert not monitor.state.any()
+
+    particles.y[:] = 2e-3
+    line.track(particles)
+    assert monitor.y[1, 0, 0] == 2e-3
+    assert monitor.state[1, 0, 0] == 1
+    assert line.tracker is tracker
