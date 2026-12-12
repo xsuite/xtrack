@@ -210,27 +210,42 @@ void BeamStatsMonitor_track_local_particle(
                 if (line_length <= 0.0) {
                     accepted = 0;
                 } else {
-                    // The tracker supplies accumulated reference revolutions at time_s,
-                    // including fractional turns and the EnergyProgram's integral of beta0*c/C.
-                    double const reference_turns = part->reference_turns;
-                    // Express arrival relative to the monitor on the fixed-zeta grid
-                    // in turn units. A particle with zeta=0 records at reference_turns,
-                    // regardless of the monitor's position in the line.
-                    // During a ramp this differs from evaluating the integrated
-                    // reference-turn map at the particle's arrival time.
-                    double const arrival_turns = reference_turns - record_zeta/line_length;
-                    // Choose the integer turn bin, then its offset in [-0.5, 0.5).
-                    record_turn = (int64_t)floor(arrival_turns + 0.5);
-                    double arrival_turn_offset =
-                        arrival_turns - (double)record_turn;
+                    // Take the accumulated reference revolutions at time_s,
+                    // including the EnergyProgram integral during a ramp.
+                    double const reference_revolutions = part->reference_turns;
+
+                    // On the fixed-zeta grid, -zeta/line_length is the arrival
+                    // shift in turns. Apply it to the reference fraction to
+                    // retain small arrival shifts at large turn counts.
+                    double const whole_reference_turns = floor(reference_revolutions);
+                    double const reference_fraction =
+                        reference_revolutions - whole_reference_turns;
+                    double const arrival_from_whole_turn =
+                        reference_fraction - record_zeta / line_length;
+
+                    // Select the nearest turn, with exact half-turns going
+                    // to the later bin. Compare the fraction directly so a
+                    // rounded addition of 0.5 cannot cross the boundary.
+                    double const arrival_floor = floor(arrival_from_whole_turn);
+                    double const turn_shift = arrival_floor
+                        + (arrival_from_whole_turn - arrival_floor >= 0.5);
+                    record_turn = (int64_t)whole_reference_turns + (int64_t)turn_shift;
+
+                    // Slice the residual within the chosen turn, in [-0.5, 0.5).
+                    double const offset_from_bin_center =
+                        arrival_from_whole_turn - turn_shift;
                     double slice_position =
-                        (arrival_turn_offset + 0.5) * (double)n_slices;
+                        (offset_from_bin_center + 0.5) * (double)n_slices;
                     coasting_slice_index = (int64_t)floor(slice_position);
 
+                    // Roundoff just below the upper edge can yield n_slices.
+                    if (coasting_slice_index == n_slices) {
+                        coasting_slice_index = n_slices - 1;
+                    }
                     if (coasting_slice_index < 0 || coasting_slice_index >= n_slices) {
                         accepted = 0;
                     }
-                    record_zeta = -arrival_turn_offset * line_length;
+                    record_zeta = -offset_from_bin_center * line_length;
                 }
             }
 

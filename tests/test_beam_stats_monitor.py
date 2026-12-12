@@ -1182,11 +1182,36 @@ def test_beam_stats_monitor_coasting_slice_stats(test_context):
         monitor.slice_index(9., slot=0, line_length=8.)
 
 
+@pytest.mark.parametrize('fraction, counts, mean_zeta', [
+    (0., [[0, 1, 1, 0], [0, 0, 0, 0]], [1e-8, -1e-8]),
+    (.5, [[0, 0, 0, 1], [1, 0, 0, 0]], [-4. + 1e-8, 4. - 1e-8]),
+])
+@for_all_test_contexts
+def test_beam_stats_monitor_coasting_resolves_local_arrival(
+        test_context, fraction, counts, mean_zeta):
+    turn = 10**9
+    monitor = xt.BeamStatsMonitor(
+        _context=test_context, start_at_turn=turn, stop_at_turn=turn + 2,
+        coasting=True, num_slices=4, stats=['num_particles', 'mean_zeta'])
+    line = xt.Line(elements=[monitor, xt.Drift(length=8.)])
+    particles = xt.Particles(_context=test_context, p0c=1e9, at_turn=turn,
+                             zeta=[1e-8, -1e-8])
+    beta0 = float(_to_numpy(test_context, particles.beta0)[0])
+    particles.time_s = (turn + fraction) * 8. / (beta0 * 299792458.)
+    particles.reference_turns = turn + fraction
+    line.track(particles, num_turns=1)
+
+    assert_equal(monitor.num_particles, counts)
+    assert_allclose(monitor.mean_zeta[np.asarray(counts) > 0], mean_zeta,
+                    rtol=0, atol=1e-15)
+
+
 @for_all_test_contexts
 def test_beam_stats_monitor_coasting_folds_particles_to_effective_turn(
         test_context):
     line_length = 8.
-    eps = 1e-12
+    half_turn_edge = -0.5 * line_length
+    last_in_turn = np.nextafter(half_turn_edge, np.inf)
     monitor = xt.BeamStatsMonitor(
         _context=test_context,
         start_at_turn=0,
@@ -1208,9 +1233,9 @@ def test_beam_stats_monitor_coasting_folds_particles_to_effective_turn(
         zeta=[
             line_length + 1.,
             0.5 * line_length,
-            -0.5 * line_length + eps,
-            -0.5 * line_length,
-            -0.5 * line_length - eps,
+            last_in_turn,
+            half_turn_edge,
+            np.nextafter(half_turn_edge, -np.inf),
             -line_length - 1.,
         ],
         delta=[0., 0., 0., 0., 0., 0.],
@@ -1221,6 +1246,7 @@ def test_beam_stats_monitor_coasting_folds_particles_to_effective_turn(
     # Coasting bins use the particle clock, not at_turn. Setting at_turn
     # does not set time_s, so initialize it to at_turn * C / (beta0*c).
     particles.time_s = 8. / (float(particles._xobject.beta0[0]) * 299792458.)
+    particles.reference_turns = 1.
     line.track(particles, num_turns=1)
 
     assert_allclose(
@@ -1236,6 +1262,7 @@ def test_beam_stats_monitor_coasting_folds_particles_to_effective_turn(
     assert_allclose(
         monitor.get('num_particles', level='beam'),
         [1., 2., 3.])
+    assert monitor.slice_index(last_in_turn, line_length=line_length) == 3
 
 
 @for_all_test_contexts
