@@ -2,7 +2,7 @@ import numpy as np
 import xobjects as xo
 
 from ...base_element import BeamElement
-from ..._filling_pattern import _FillingPattern
+from ..._filling_pattern import _FillingPattern, _validate_integer_array
 from .covariance import (
     CANONICAL_COORDS as _CANONICAL_COORDS,
     COVARIANCE_OPTICS_STATS as _COVARIANCE_OPTICS_STATS,
@@ -231,7 +231,7 @@ class BeamStatsMonitor(BeamElement):
         Explicit slot numbers which are filled. Mutually exclusive
         with `num_bunches` and `filling_pattern`.
     selected_slots : array_like, optional
-        Filled slots to record. Output follows this order.
+        Filled slots to record, given as integers. Output follows this order.
     coasting : bool, optional
         If True, slice the full turn periodically for a coasting beam.
         Requires `num_slices` and rejects bunched-beam filling inputs.
@@ -331,10 +331,17 @@ class BeamStatsMonitor(BeamElement):
         if (not coasting) and (zeta_range is None) != (num_slices is None):
             raise ValueError(
                 '`zeta_range` and `num_slices` must be provided together')
+        start_at_turn = _as_int(start_at_turn, 'start_at_turn')
         if stop_at_turn is None:
             stop_at_turn = start_at_turn + 1
+        stop_at_turn = _as_int(stop_at_turn, 'stop_at_turn')
+        every_n_turns = _as_int(every_n_turns, 'every_n_turns')
         if every_n_turns <= 0:
             raise ValueError('`every_n_turns` must be positive')
+        if num_slices is not None:
+            num_slices = _as_int(num_slices, 'num_slices')
+            if num_slices <= 0:
+                raise ValueError('`num_slices` must be positive')
         particle_id_start, particle_id_stop = _validate_particle_id_range(
             particle_id_range)
 
@@ -374,7 +381,8 @@ class BeamStatsMonitor(BeamElement):
             if filling is not None:
                 filled_slots = filling.filled_slots
             elif num_bunches_provided:
-                filled_slots = np.arange(int(num_bunches), dtype=np.int64)
+                filled_slots = np.arange(
+                    _as_int(num_bunches, 'num_bunches'), dtype=np.int64)
             else:
                 filled_slots = np.array([0], dtype=np.int64)
 
@@ -383,7 +391,8 @@ class BeamStatsMonitor(BeamElement):
             if selected_slots is None:
                 selected_slots = filled_slots.copy()
             else:
-                selected_slots = np.asarray(selected_slots, dtype=np.int64)
+                selected_slots = _validate_integer_array(
+                    selected_slots, argument_name='selected_slots')
             if len(np.unique(selected_slots)) != len(selected_slots):
                 raise ValueError('`selected_slots` cannot contain duplicates')
 
@@ -403,9 +412,11 @@ class BeamStatsMonitor(BeamElement):
                 raise ValueError(
                     '`bunch_spacing_zeta` is required unless the monitor uses '
                     'only physical slot 0')
-            if (bunch_spacing_zeta is not None
-                    and float(bunch_spacing_zeta) <= 0):
-                raise ValueError('`bunch_spacing_zeta` must be positive')
+            if bunch_spacing_zeta is not None:
+                bunch_spacing_zeta = float(bunch_spacing_zeta)
+                if not np.isfinite(bunch_spacing_zeta) or bunch_spacing_zeta <= 0:
+                    raise ValueError(
+                        '`bunch_spacing_zeta` must be finite and positive')
         else:
             filled_slots = np.array([], dtype=np.int64)
             selected_slots = np.array([], dtype=np.int64)
@@ -446,6 +457,10 @@ class BeamStatsMonitor(BeamElement):
             zeta_range = tuple(float(vv) for vv in zeta_range)
             z_min_edge = zeta_range[0]
             dzeta = (zeta_range[1] - zeta_range[0]) / num_slices_int
+            if not np.isfinite(dzeta) or dzeta <= 0:
+                raise ValueError(
+                    '`zeta_range` must be increasing with a finite '
+                    'positive slice width')
             data_shape = (num_records, num_selected_slots, num_slices_int)
             available_levels = ('beam', 'bunch', 'slice')
             default_level = 'slice'
@@ -469,11 +484,6 @@ class BeamStatsMonitor(BeamElement):
             data_shape = (num_records,)
             available_levels = ('beam',)
             default_level = 'beam'
-
-        if (slice_mode or coasting) and num_slices_int <= 0:
-            raise ValueError('`num_slices` must be positive')
-        if slice_mode and dzeta <= 0:
-            raise ValueError('`zeta_range` must be increasing')
 
         flat_size = int(np.prod(data_shape, dtype=np.int64))
         moment_names = ('num_particles', *_moments_for_stats(stats))
@@ -1469,12 +1479,14 @@ def _validate_profiles(profiles):
         if len(profile_range) != 2:
             raise ValueError(
                 f'Profile `{coord}` range must have two entries')
-        if profile_range[1] <= profile_range[0]:
-            raise ValueError(f'Profile `{coord}` range must be increasing')
-
         num_bins = _as_int(config['num_bins'], f'profiles[{coord}].num_bins')
         if num_bins <= 0:
             raise ValueError(f'Profile `{coord}` num_bins must be positive')
+        width = (profile_range[1] - profile_range[0]) / num_bins
+        if not np.isfinite(width) or width <= 0:
+            raise ValueError(
+                f'Profile `{coord}` range must be increasing with a finite '
+                'positive bin width')
 
         out[coord] = {
             'range': profile_range,

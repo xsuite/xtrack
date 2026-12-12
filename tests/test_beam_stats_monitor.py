@@ -1010,6 +1010,28 @@ def test_beam_stats_monitor_mixed_turns_and_lost_particle_zero(test_context):
                     [5. / 3., 0., 10.])
 
 
+@pytest.mark.parametrize('parameter, kwargs', [
+    ('start_at_turn', {'start_at_turn': .5}),
+    ('stop_at_turn', {'stop_at_turn': 1.5}),
+    ('every_n_turns', {'every_n_turns': 1.5}),
+    ('num_bunches', {'num_bunches': 1.5}),
+    ('num_slices', {'zeta_range': (-1., 1.), 'num_slices': 1.5}),
+    ('num_slices', {'zeta_range': (-1., 1.), 'num_slices': 0}),
+    ('bunch_spacing_zeta', {'num_bunches': 1, 'bunch_spacing_zeta': np.nan}),
+    ('zeta_range', {'zeta_range': (-1e308, 1e308), 'num_slices': 2}),
+])
+def test_beam_stats_monitor_rejects_invalid_grid(parameter, kwargs):
+    with pytest.raises(ValueError, match=parameter):
+        xt.BeamStatsMonitor(**kwargs)
+
+
+@pytest.mark.parametrize('slots', [[.5], [2., 0.]])
+def test_beam_stats_monitor_requires_integer_selected_slots(slots):
+    with pytest.raises(ValueError, match='selected_slots.*integers'):
+        xt.BeamStatsMonitor(filled_slots=[0, 2], selected_slots=slots,
+                            bunch_spacing_zeta=4.)
+
+
 def test_beam_stats_monitor_requires_spacing_for_non_default_slots():
     with pytest.raises(ValueError, match='bunch_spacing_zeta'):
         xt.BeamStatsMonitor(
@@ -1512,6 +1534,11 @@ def test_beam_stats_monitor_profiles_validation():
             start_at_turn=0,
             stop_at_turn=1,
             profiles={'x': {'range': (1., -1.), 'num_bins': 4}},
+        )
+
+    with pytest.raises(ValueError, match='range.*finite'):
+        xt.BeamStatsMonitor(
+            profiles={'x': {'range': (-1e308, 1e308), 'num_bins': 4}},
         )
 
     with pytest.raises(ValueError, match='unsupported keys'):
