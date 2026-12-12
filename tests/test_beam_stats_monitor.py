@@ -2038,3 +2038,27 @@ def test_beam_stats_monitor_to_dict_stores_configuration_only(test_context):
     assert monitor_from_dict.profile_coordinates == ('x',)
     assert_allclose(monitor_from_dict.profiles['x'],
                     np.zeros((2, 1, 2, 4)))
+
+
+@for_all_test_contexts
+def test_beam_stats_monitor_physical_selectors(test_context):
+    monitor = xt.BeamStatsMonitor(
+        _context=test_context, start_at_turn=10, stop_at_turn=20,
+        every_n_turns=2, filled_slots=[0, 7], selected_slots=[7, 0],
+        bunch_spacing_zeta=4., stats=['num_particles'])
+    monitor.data.num_particles[:] = _to_context_array(test_context, np.arange(10.))
+
+    assert monitor.record_index(18) == 4
+    assert monitor.slot_index(0) == 1
+    assert_equal(monitor.get('num_particles', turn=[18, 10, 18], slot=[0, 7]),
+                 [[9., 8.], [1., 0.], [9., 8.]])
+    with pytest.raises(ValueError):
+        monitor.record_index(11)
+    with pytest.raises(ValueError):
+        monitor.slot_index(2)
+
+    monitor.start_new_frame(21)
+    assert monitor.record_index(21) == 0
+    assert_equal(monitor.get('num_particles', turn=21), [0., 0.])
+    with pytest.raises(ValueError):
+        monitor.record_index(18)

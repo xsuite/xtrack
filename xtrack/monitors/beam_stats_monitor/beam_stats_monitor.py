@@ -557,9 +557,11 @@ class BeamStatsMonitor(BeamElement):
         """
         Machine turns corresponding to the first axis of recorded arrays.
         """
-        return np.arange(
-            int(self.start_at_turn), int(self.stop_at_turn),
-            int(self.every_n_turns), dtype=np.int64)
+        turns = self._turn_range()
+        return np.arange(turns.start, turns.stop, turns.step, dtype=np.int64)
+
+    def _turn_range(self):
+        return range(self.start_at_turn, self.stop_at_turn, self.every_n_turns)
 
     @property
     def selected_slots(self):
@@ -885,7 +887,7 @@ class BeamStatsMonitor(BeamElement):
             turn_selector, turn_is_scalar = slice(None), False
         else:
             turn_selector, turn_is_scalar = _value_indices(
-                self.turns, turn, 'turn')
+                self._turn_range(), turn, 'turn')
         out = self._apply_selector(out, turn_selector, axis=0)
 
         slot_is_scalar = False
@@ -893,10 +895,16 @@ class BeamStatsMonitor(BeamElement):
 
         if level in ('bunch', 'slice') and not self.coasting:
             if slot is None:
-                slot_selector, slot_is_scalar = slice(None), False
+                slot_selector = slice(None)
             else:
-                slot_selector, slot_is_scalar = _value_indices(
-                    self.selected_slots, slot, 'slot')
+                slots = np.asarray(slot)
+                slot_is_scalar = slots.ndim == 0
+                if slot_is_scalar:
+                    slot_selector = self.slot_index(slots.item())
+                else:
+                    # Read the selected slots once for the whole selection.
+                    slot_selector, _ = _value_indices(
+                        self.selected_slots, slots, 'slot')
             out = self._apply_selector(out, slot_selector, axis=1)
 
         if level == 'slice':
@@ -926,13 +934,20 @@ class BeamStatsMonitor(BeamElement):
         """
         Return the recorded-array index corresponding to a machine turn.
         """
-        return _value_index(self.turns, turn, 'turn')
+        return _value_index(self._turn_range(), turn, 'turn')
 
     def slot_index(self, slot):
         """
         Return the selected-slot axis index for a physical slot number.
         """
-        return _value_index(self.selected_slots, slot, 'slot')
+        slot = _as_int(slot, 'slot')
+        lookup = self._slot_to_selected
+        if 0 <= slot < len(lookup):
+            # Transfer only the requested entry from device storage.
+            index = int(_to_nparray(lookup[slot:slot + 1])[0])
+            if index >= 0:
+                return index
+        raise ValueError(f'`slot`={slot} is not recorded')
 
     def slice_index(self, zeta, slot=None, line_length=None):
         """
@@ -1301,13 +1316,20 @@ class BeamStatsMonitor(BeamElement):
 
 def _value_index(values, value, name):
     """
-    Return the index of a scalar value in a one-dimensional array.
+    Return the index of a scalar value in a range or one-dimensional array.
     """
     value = _as_int(value, name)
-    matches = np.nonzero(values == value)[0]
-    if len(matches) == 0:
-        raise ValueError(f'`{name}`={value} is not recorded')
-    return int(matches[0])
+    if isinstance(values, range):
+        # range.index resolves turns with integer arithmetic.
+        try:
+            return values.index(value)
+        except ValueError:
+            pass
+    else:
+        matches = np.nonzero(values == value)[0]
+        if len(matches):
+            return int(matches[0])
+    raise ValueError(f'`{name}`={value} is not recorded')
 
 
 def _value_indices(values, value, name):
