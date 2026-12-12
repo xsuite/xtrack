@@ -2,7 +2,7 @@ import numpy as np
 import xobjects as xo
 
 from ...base_element import BeamElement
-from ..._filling_pattern import _FillingPattern
+from ..._filling_pattern import _FillingPattern, _validate_integer_array
 from .covariance import (
     CANONICAL_COORDS as _CANONICAL_COORDS,
     COVARIANCE_OPTICS_STATS as _COVARIANCE_OPTICS_STATS,
@@ -231,7 +231,7 @@ class BeamStatsMonitor(BeamElement):
         Explicit slot numbers which are filled. Mutually exclusive
         with `num_bunches` and `filling_pattern`.
     selected_slots : array_like, optional
-        Filled slots to record. Output follows this order.
+        Filled slots to record, given as integers. Output follows this order.
     coasting : bool, optional
         If True, slice the full turn periodically for a coasting beam.
         Requires `num_slices` and rejects bunched-beam filling inputs.
@@ -391,7 +391,8 @@ class BeamStatsMonitor(BeamElement):
             if selected_slots is None:
                 selected_slots = filled_slots.copy()
             else:
-                selected_slots = np.asarray(selected_slots, dtype=np.int64)
+                selected_slots = _validate_integer_array(
+                    selected_slots, argument_name='selected_slots')
             if len(np.unique(selected_slots)) != len(selected_slots):
                 raise ValueError('`selected_slots` cannot contain duplicates')
 

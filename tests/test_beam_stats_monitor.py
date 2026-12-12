@@ -1025,6 +1025,13 @@ def test_beam_stats_monitor_rejects_invalid_grid(parameter, kwargs):
         xt.BeamStatsMonitor(**kwargs)
 
 
+@pytest.mark.parametrize('slots', [[.5], [2., 0.]])
+def test_beam_stats_monitor_requires_integer_selected_slots(slots):
+    with pytest.raises(ValueError, match='selected_slots.*integers'):
+        xt.BeamStatsMonitor(filled_slots=[0, 2], selected_slots=slots,
+                            bunch_spacing_zeta=4.)
+
+
 def test_beam_stats_monitor_requires_spacing_for_non_default_slots():
     with pytest.raises(ValueError, match='bunch_spacing_zeta'):
         xt.BeamStatsMonitor(
