@@ -2151,10 +2151,13 @@ class LineAperture:
             ax=None,
             with_progress: bool = True,
             twiss_options: dict | None = None,
+            show_envelope: bool = True,
     ):
         """Display transverse aperture cross-sections and beam envelopes.
 
-        If ``sigmas`` is given, plots the interpolated aperture cross-sections
+        With ``show_envelope=False``, plot the aperture cross-sections using
+        :meth:`get_cross_sections_at_s` without computing optics. Otherwise,
+        if ``sigmas`` is given, plot the interpolated aperture cross-sections
         obtained with :meth:`get_cross_sections_at_s`, and the beam envelope
         as calculated with :meth:`get_envelope_at_s`. If ``sigmas`` is not given,
         the plot visualises the cross-sections and the envelope at the maximum
@@ -2183,7 +2186,8 @@ class LineAperture:
             aperture-sigma calculations.
         middle
             Whether the plot should be centred around the ``aperture`` middle,
-            or ``beam`` reference.
+            or ``beam`` reference. With ``show_envelope=False``, ``beam``
+            uses the local survey origin.
         ax
             Axes object to plot on. If not given, the current axes are used.
         with_progress
@@ -2194,6 +2198,10 @@ class LineAperture:
             ``{'method': '4d', 'delta0': 1e-3}``. The aperture calculation
             requires ``reverse=False``. Provide initial conditions through
             either ``twiss_init`` or ``twiss_options['init']``, not both.
+        show_envelope
+            Plot the beam envelope (default). If False, show only the
+            aperture cross-sections. ``sigmas``, ``method``, ``twiss_init``
+            and ``twiss_options`` apply only when the envelope is shown.
 
         Returns
         -------
@@ -2213,7 +2221,10 @@ class LineAperture:
             s_positions = np.asarray(s_positions, dtype=FloatType._dtype)
             title_location = 'requested s positions'
 
-        if sigmas is None:
+        if not show_envelope:
+            polygons = self.get_cross_sections_at_s(s_positions).cross_section
+            beam_tols = beam_no_tols = None
+        elif sigmas is None:
             n1_tab, _ = self.get_aperture_sigmas_at_s(
                 s_positions=s_positions,
                 twiss_init=twiss_init,
@@ -2273,11 +2284,12 @@ class LineAperture:
             ax.plot(pt[:, 0] - mid[0], pt[:, 1] - mid[1], c='gray', linestyle='--', label=label)
             seen = True
 
-        seen = False
-        for pt, mid in zip(beam_tols, middle):
-            label = beam_label if not seen else ''
-            ax.plot(pt[:, 0] - mid[0], pt[:, 1] - mid[1], c='royalblue', linestyle='-', label=label)
-            seen = True
+        if beam_tols is not None:
+            seen = False
+            for pt, mid in zip(beam_tols, middle):
+                label = beam_label if not seen else ''
+                ax.plot(pt[:, 0] - mid[0], pt[:, 1] - mid[1], c='royalblue', linestyle='-', label=label)
+                seen = True
 
         if beam_no_tols is not None:
             seen = False
@@ -2286,13 +2298,18 @@ class LineAperture:
                 ax.plot(pt[:, 0] - mid[0], pt[:, 1] - mid[1], c='skyblue', linestyle=':', label=label)
                 seen = True
 
-        gemitt_x, gemitt_y = self._resolve_halo_emittances()
         ax.set_aspect('equal')
-        ax.set_title(
+        title = (
             fr"Transverse aperture at {title_location}, "
-            fr"s $\in$ [{s_positions[0]:.2f}, {s_positions[-1]:.2f}], {title_sigma}," + "\n"
-            fr"$\varepsilon_{{g,x}}$ = {gemitt_x:.3e}, $\varepsilon_{{g,y}}$ = {gemitt_y:.3e}"
+            fr"s $\in$ [{s_positions[0]:.2f}, {s_positions[-1]:.2f}]"
         )
+        if show_envelope:
+            gemitt_x, gemitt_y = self._resolve_halo_emittances()
+            title += (
+                f", {title_sigma},\n"
+                fr"$\varepsilon_{{g,x}}$ = {gemitt_x:.3e}, $\varepsilon_{{g,y}}$ = {gemitt_y:.3e}"
+            )
+        ax.set_title(title)
         ax.legend()
         return ax
 
