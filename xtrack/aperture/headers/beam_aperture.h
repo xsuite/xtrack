@@ -36,25 +36,6 @@ typedef struct {
     float_type halo_primary;      // n sigma of primary halo
 } BeamLocalData;
 
-#ifdef XO_CONTEXT_CPU
-static inline void report_progress(const char* label, const int completed, const int total, int* reported_percent)
-{
-    const int percent = 100 * completed / total;
-    const int previous_percent = 100 * (completed - 1) / total;
-    if (percent == previous_percent && completed != total)
-        return;
-
-    IF_OMP_PRAGMA("omp critical(aperture_progress)")
-    {
-        if (percent > *reported_percent) {
-            *reported_percent = percent;
-            printf("%s: %d%%\r", label, percent);
-            fflush(stdout);
-        }
-    }
-}
-#endif
-
 
 static inline Racetrack_s halo_racetrack(
     const TwissLocalData *twiss,
