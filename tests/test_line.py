@@ -1035,8 +1035,6 @@ def test_pickle_after_line_attr(access, pickle_environment):
     line['quad'].k1 = line.vars['kq']
     env = xt.Environment(lines={'line': line})
     line = env['line']
-    line.build_tracker()
-
     if access == 'attr':
         xo.assert_allclose(line.attr['length'], [1., 2., 0.5])
         xo.assert_allclose(line.attr['k1l'], [0., 0., 0.1])
@@ -1824,3 +1822,18 @@ def test_extend_knl_rel_ksl_rel():
                        0., 0., 0., 0., 0., 0., 0., 0.], rtol=0, atol=1e-15)
     xo.assert_allclose(line['o1'].ksl_rel, [4., 5., 200., 0.,
                        0., 0., 0., 0., 0., 0., 0., 0.], rtol=0, atol=1e-15)
+
+
+def test_build_tracker_warms_tracker_after_survey():
+    line = xt.Line(elements=[xt.Drift(length=1.)])
+    line.survey()
+    tracker = line.tracker
+
+    assert line.build_tracker(compile=False) is tracker
+    assert not tracker.track_kernel
+    assert line.build_tracker(compile=True) is tracker
+    assert tracker.track_kernel
+
+    particles = xt.Particles(p0c=1e9, px=1e-4)
+    line.track(particles)
+    xo.assert_allclose(particles.x, [1e-4], atol=1e-14)
