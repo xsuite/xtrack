@@ -274,7 +274,7 @@ def test_misalign_vs_madng(angle, tilt):
     local misalign = {
         dx=dx,
         dy=dy,
-        ds=ds,
+        dz=ds,
         dtheta=theta,
         dphi=phi,
         dpsi=psi,
