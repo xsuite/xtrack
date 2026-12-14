@@ -464,8 +464,9 @@ class _HasKnlKsl:
     def to_dict(self, copy_to_cpu=True):
         out = super().to_dict(copy_to_cpu=copy_to_cpu)
 
+        # Test atol directly against zero, avoiding allclose's general comparison.
         for name in ('knl', 'ksl'):
-            if name in out and np.allclose(out[name], 0, atol=1e-16):
+            if name in out and np.all(np.abs(out[name]) <= 1e-16):
                 out.pop(name)
 
         # Unlike knl/ksl, whose allocation is restored from order, the relative
@@ -474,7 +475,7 @@ class _HasKnlKsl:
         for name in ('knl_rel', 'ksl_rel'):
             if (name in out
                     and len(out[name]) == DEFAULT_RELATIVE_MULTIPOLE_LENGTH
-                    and np.allclose(out[name], 0, atol=1e-16)):
+                    and np.all(np.abs(out[name]) <= 1e-16)):
                 out.pop(name)
 
         if self.order != 0 and 'knl' not in out and 'ksl' not in out:
