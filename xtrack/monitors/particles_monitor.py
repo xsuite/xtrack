@@ -99,9 +99,7 @@ def _monitor_init(
                                                   _no_reorganize=True)
         self.auto_to_numpy = auto_to_numpy
 
-        with self.data._bypass_linked_vars():
-            for tt, nn in self._ParticlesClass.per_particle_vars:
-                getattr(self.data, nn)[:] = 0
+        ParticlesMonitor.clear(self)
 
 def monitor_to_dict(self, **kwargs):
     out = BeamElement.to_dict(self, **kwargs)
@@ -200,6 +198,13 @@ class ParticlesMonitor(BeamElement):
     has_backtrack = True
     allow_loss_refinement = True
     _ParticlesClass = xt.Particles
+
+    def clear(self):
+        """Clear records in place, preserving the monitor configuration."""
+        # Reset stored values without triggering linked coordinate updates.
+        with self.data._bypass_linked_vars():
+            for _, name in self._ParticlesClass.per_particle_vars:
+                getattr(self.data, name)[:] = 0
 
 
 ParticlesMonitor.__init__ = _monitor_init
