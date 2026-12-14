@@ -39,7 +39,7 @@ tests = [
   "PyHEADTAIL",
   "pytest",
   "pytest-mock",
-  "pymadng",
+  "pymadng>=1.0.0",  # MAD-NG >=1.2.0
   "requests-mock",
   "tfs-pandas",
 ]
