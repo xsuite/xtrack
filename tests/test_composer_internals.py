@@ -258,6 +258,24 @@ def test_ordering_tolerance_boundary(offset, expected):
     assert np.array_equal(sorted_table.name, expected)
 
 
+def test_ordering_preserves_position_residuals():
+    table = _placement_table(
+        name=['later', 'earlier'],
+        env_name=['later', 'earlier'],
+        s_start=[20000., 20000.],
+        _s_start_error=[1e-12, 0.],
+        length=[0., 0.],
+        isthick=[False, False],
+        from_=[None, None],
+        from_anchor=[None, None],
+    )
+
+    sorted_table = _sort_places(table, s_tol=1e-13)
+
+    assert np.array_equal(sorted_table.name, ['earlier', 'later'])
+    assert sorted_table.ds_upstream[1] == 1e-12
+
+
 def test_ordering_does_not_group_thin_element_after_thick_element():
     table = _placement_table(
         name=['thick', 'thin'],

@@ -40,6 +40,30 @@ def test_internal_record_getter_source_is_not_inherited():
     assert 'ParentElementData_getp_internal_record' not in getter_sources[0].source
 
 
+def test_tracker_init_io_buffer():
+    line = xt.Line(elements={'d1': xt.Drift(length=1.), 'd2': xt.Drift(length=1.)},
+                   element_names=['d1', 'd2'])
+    line.build_tracker(compile=False)
+    tracker = line.tracker
+    buf = tracker.io_buffer
+    other = xt.new_io_buffer(_context=tracker._context)
+
+    line.get('d1').io_buffer = buf
+    tracker._init_io_buffer()
+    assert tracker.io_buffer is buf
+
+    line.get('d2').io_buffer = buf
+    tracker._init_io_buffer()
+    assert tracker.io_buffer is buf
+
+    line.get('d2').io_buffer = other
+    with pytest.raises(ValueError, match='Different io buffers'):
+        tracker._init_io_buffer()
+
+    tracker._init_io_buffer(io_buffer=other)
+    assert tracker.io_buffer is other
+
+
 @for_all_test_contexts
 @allow_kernel_compilation
 def test_record_single_table(test_context):

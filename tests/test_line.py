@@ -496,6 +496,7 @@ def test_table_retains_element_lengths(with_tracker):
             table.length, [20000., 0.11, 0.7, 0., 0.11, 0.11, 0.])
         np.testing.assert_array_equal(
             table.isthick, [True, True, False, False, True, True, False])
+        assert table['parent_type', 'replica'] == 'Quadrupole'
         assert table['s', 'thin'] == table['s', 'marker']
         assert table['s', 'marker'] == table['s', 'replica']
         assert table['s_start', 'thin'] == table['s_end', 'thin']
@@ -524,6 +525,7 @@ def test_table_retains_slice_lengths(with_tracker, mode):
     table = line.get_table()
     assert table['length', 'q..0'] == 0.055
     assert table['length', 'q..1'] == 0.055
+    assert table['parent_type', 'q..0'] == 'Quadrupole'
     assert table['isthick', 'q..0'] == (mode == 'thick')
     np.testing.assert_array_equal(table.length[:-1], line.attr['length'])
     np.testing.assert_array_equal(table.length, line.get_table(attr=True).length)
@@ -1349,6 +1351,65 @@ def test_elements_intersecting_s():
     result = line._elements_intersecting_s(cuts)
     for kk in expected.keys() | result.keys():
         xo.assert_allclose(expected[kk], result[kk], atol=1e-14)
+
+
+@pytest.mark.parametrize('with_tracker', [False, True])
+def test_elements_intersecting_s_with_replicas(with_tracker):
+    env = xt.Environment()
+    env.new('d', xt.Drift, length=1.)
+    env.new('thin', xt.Multipole, length=0.7, isthick=False)
+    env.new('replica', 'd', mode='replica')
+    line = env.new_line(['d', 'thin', 'replica', 'd'])
+    if with_tracker:
+        line.build_tracker(compile=False)
+
+    table = line.get_table()
+    cuts = [2.5, 1.5, 0.5, 0.5, 1., 1. + 0.5e-6, 2., 3., 4.]
+    result = line._elements_intersecting_s(cuts)
+    assert list(result) == list(table.name[[0, 2, 3]])
+    for offsets in result.values():
+        np.testing.assert_allclose(offsets, [0.5], rtol=0, atol=1e-14)
+    assert not line._elements_intersecting_s([])
+    assert not line._elements_intersecting_s([4.])
+
+
+def test_elements_intersecting_s_tolerance_boundary():
+    line = xt.Line(elements={'d': xt.Drift(length=1.)}, element_names=['d'])
+    tol = 2.**-20
+    cuts = [tol/2, tol, 2*tol, 1-2*tol, 1-tol, 1-tol/2]
+
+    result = line._elements_intersecting_s(cuts, s_tol=tol)
+
+    assert list(result) == ['d']
+    np.testing.assert_array_equal(result['d'], [2*tol, 1-2*tol])
+
+
+def test_cut_at_s_reuses_table(monkeypatch):
+    line = xt.Line(elements={'d': xt.Drift(length=2.)}, element_names=['d'])
+    line.build_tracker(compile=False)
+    get_table = line.get_table
+    calls = []
+
+    def counted_get_table(self, *args, **kwargs):
+        assert self is line
+        calls.append(None)
+        return get_table(*args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(xt.Line, 'get_table', counted_get_table)
+        slices = line.cut_at_s([0.5, 1.5], return_slices=True, with_progress=False)
+
+    assert len(calls) == 1
+    assert slices['d'] == line.element_names
+    np.testing.assert_allclose(line.get_table().s, [0., 0.5, 1.5, 2.])
+
+
+def test_remove_repeated_thin_elements():
+    line = xt.Line(elements={'d': xt.Drift(length=1.), 'm': xt.Marker()},
+                   element_names=['m', 'd', 'm', 'd', 'm'])
+    line.remove('m')
+    assert line.element_names == ['d', 'd']
+    np.testing.assert_array_equal(line.get_table().s, [0., 1., 2.])
 
 
 def test_slicing_at_custom_s():
