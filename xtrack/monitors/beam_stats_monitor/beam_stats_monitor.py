@@ -1242,8 +1242,13 @@ class BeamStatsMonitor(BeamElement):
         """
         Clear all primitive moment arrays in the current frame.
         """
+        data = self.data._xobject
         for field in self._RAW_FIELDS:
-            getattr(self.data, field)[...] = 0.0
+            array = getattr(data, field)
+            # Avoid creating context-array views for empty allocations.
+            if 0 in array._shape:
+                continue
+            array.to_nplike()[...] = 0.0
         self._profile_data.counts[...] = 0.0
 
     def _reset_touched_records(self):
