@@ -50,9 +50,10 @@ def _hard_edge(magnet, ell):
     )
 
 
-def _check(name, reference, model, power, degree, rate=None, gain=1e-4, tol=0.1):
+def _check(name, reference, model, power, degree, rate=None, gain=1e-4, tol=0.1, rtol=1e-13):
     """rate: power of ell of the residual (within tol); None: exact. gain: the
-    residual with the fringe, relative to the error without it."""
+    residual with the fringe, relative to the error without it.
+    rtol: relative tolerance when the model is exact (rate=None)."""
     errs = []
     for ell in ELLS:
         ref = fe.strength_part(reference(ell), power, degree)
@@ -61,7 +62,7 @@ def _check(name, reference, model, power, degree, rate=None, gain=1e-4, tol=0.1)
     print(f'{name}: without {none:.1e}, with', ', '.join(f'{ee:.1e}' for ee in errs))
     assert errs[-1] < gain * none
     if rate is None:
-        assert max(errs) < 1e-13
+        assert max(errs) < rtol
     else:
         assert abs(fe.slope(ELLS, errs) - rate) < tol
 
@@ -142,7 +143,9 @@ def test_quad_lw_fringe_vs_field_expansion():
         return build
 
     reference = _reference(lambda shape, k: {'knc': fe.pure_multipole_rows(1, k * shape)})
-    _check('quad_lw', reference, model, power=1, degree=1)
+    # Native TPSA sincoshq uses the zero expansion point below 1e-12,
+    # giving a relative residual of about 7e-13 in this comparison.
+    _check('quad_lw', reference, model, power=1, degree=1, rtol=1e-12)
 
 
 def test_bend_fringe_gap_vs_field_expansion():

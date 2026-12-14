@@ -8027,6 +8027,9 @@ def _is_inactive_edge(el):
     if isinstance(parent, xt.RBend) and parent.rbend_model == 'straight-body':
         # The edges also transform between the curved and straight frames
         return False
+    # Solenoid faces update the vector potential even with suppressed fringe maps.
+    if getattr(parent, 'ks', 0):
+        return False
     if getattr(parent, f'edge_{side}_model', None) == 'suppressed':
         return True
 

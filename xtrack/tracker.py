@@ -2133,9 +2133,10 @@ class Tracker:
         if not isinstance(self._context, xo.ContextCpu):
             raise TypeError("Only CPU trackers can be pickled.")
 
-        # Remove the compiled kernels from the state
+        # Compiled kernels and prepared plans are rebuilt after unpickling.
         state = self.__dict__.copy()
-        state['_track_kernel'].clear()
+        state['_track_kernel'] = {}
+        state['_magnet_plans'] = None
         return state
 
     def check_compatibility_with_prebuilt_kernels(self):
