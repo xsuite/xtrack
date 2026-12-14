@@ -159,6 +159,9 @@ def test_madng_survey():
     SURVEY_COLS = ['X', 'Y', 'Z', 'theta', 'phi', 'psi', 'name', 's', 'length', 'slc',
                    'turn', 'tdir', 'eidx', 'ename', 'element_type', 'angle', 'tilt']
     assert isinstance(survey, xt.survey.SurveyTable)
+    # Some MAD-NG versions also return the sequence index.
+    if "sidx" in survey.cols:
+        SURVEY_COLS.append("sidx")
     assert len(survey.cols) == len(SURVEY_COLS)
     for col in SURVEY_COLS:
         assert col in survey.cols, f"Column '{col}' not found in survey"
