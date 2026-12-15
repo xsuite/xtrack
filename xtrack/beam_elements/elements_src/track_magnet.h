@@ -271,70 +271,6 @@ void magnet_body_spin_radiation(
 #endif
 
 
-GPUFUN XT_INLINE
-void track_magnet_body_single_particle(
-    LocalParticle* part,
-    const MagnetBody body,
-    const MagnetField field,
-    double taper,  // factor of the strengths (tapering, 1 otherwise)
-    double* dp_record_exit,
-    double* dpx_record_exit,
-    double* dpy_record_exit
-) {
-    const double length = MagnetBody_get_length(body);
-
-    // The maps for RUN_INTEGRATOR
-    #define MAGNET_KICK(part, weight) \
-        do { \
-            if (!MagnetBody_get_kick_is_noop(body)) \
-                MagnetKick_apply(part, MagnetBody_getp_kick(body), field, (weight), taper); \
-        } while (0)
-    #define MAGNET_DRIFT(part, dlength) \
-        MagnetDrift_apply(part, MagnetBody_getp_drift(body), (dlength), taper)
-
-    #if defined(XTRACK_TPSA_TRACK) || defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-        #define WITH_RADIATION(step_length, code) \
-            {                                     \
-                code;                             \
-            }
-    #else
-        // Spin and radiation of a step, after it: one shared copy (not
-        // inlined), not one per integrator step and magnet class
-        #define WITH_RADIATION(step_length, code) \
-        { \
-            double const old_x = LocalParticle_get_x(part); \
-            double const old_y = LocalParticle_get_y(part); \
-            double const old_zeta = LocalParticle_get_zeta(part); \
-            double const old_kin_px = LocalParticle_get_px(part) - LocalParticle_get_ax(part); \
-            double const old_kin_py = LocalParticle_get_py(part) - LocalParticle_get_ay(part); \
-            code; \
-            if (length > 0) { /* spin always, radiation if radiation_flag */ \
-                magnet_body_spin_radiation( \
-                    part, body, field, taper, (step_length), old_x, old_y, old_zeta, old_kin_px, \
-                    old_kin_py, dp_record_exit, dpx_record_exit, dpy_record_exit \
-                ); \
-            } \
-        }
-    #endif
-
-    if (MagnetBody_get_drift_only(body)) {
-        WITH_RADIATION(length,
-            MAGNET_DRIFT(part, length);
-        )
-    }
-    else {
-        RUN_INTEGRATOR(
-            MagnetBody_get_integrator(body), length, MagnetBody_get_num_kicks(body), part,
-            MAGNET_DRIFT, MAGNET_KICK, WITH_RADIATION
-        );
-    }
-
-    #undef MAGNET_KICK
-    #undef MAGNET_DRIFT
-    #undef WITH_RADIATION
-}
-
-
 // Straight-body RBend: the body is a straight line and the curvature is in
 // the patches of the faces. At the entry face the reference orbit makes the
 // angle theta_entry = (angle - angle_diff) / 2 with the body and is offset by
@@ -941,9 +877,8 @@ int8_t magnet_transform(LocalParticle* part0, const MagnetTransform tr, int8_t a
 }
 
 
-// The factor of the strengths of a magnet for a particle: 1, or while
-// compensating the radiation energy loss 1 + delta of the particle at the
-// entrance of the magnet (the plan then holds the nominal strengths)
+// Automatic tapering follows the particle momentum at each face and body slice;
+// the plan then holds the nominal strengths.
 GPUFUN XT_INLINE
 double magnet_taper_factor(LocalParticle* part, const MagnetPlan plan) {
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
@@ -970,32 +905,87 @@ void track_magnet_particles(LocalParticle* part0, const MagnetPlan plan) {
     const MagnetFace second_face = MagnetPlan_getp_second_face(plan);
     const uint8_t first_active = MagnetPlan_get_first_active(plan);
     const uint8_t second_active = MagnetPlan_get_second_active(plan);
-    if (MagnetPlan_get_body_active(plan)) {
-        const MagnetBody body = MagnetPlan_getp_body(plan);
-        const uint8_t correct_s = MagnetPlan_get_correct_s(plan);
-        const double ds_curved = MagnetPlan_get_ds_curved(plan);
+    const uint8_t body_active = MagnetPlan_get_body_active(plan);
+    const MagnetBody body = MagnetPlan_getp_body(plan);
+    const uint8_t correct_s = body_active && MagnetPlan_get_correct_s(plan);
+    const double ds_curved = MagnetPlan_get_ds_curved(plan);
+
+    START_PER_PARTICLE_BLOCK(part0, part);
+        const double taper = magnet_taper_factor(part, plan);
+        if (first_active) MagnetFace_enter_single_particle(part, first_face, field, taper);
+    END_PER_PARTICLE_BLOCK;
+
+    if (body_active) {
+        const double length = MagnetBody_get_length(body);
         double dp_record_exit, dpx_record_exit, dpy_record_exit;
-        START_PER_PARTICLE_BLOCK(part0, part);
-            const double taper = magnet_taper_factor(part, plan);
-            if (first_active) MagnetFace_enter_single_particle(part, first_face, field, taper);
-            track_magnet_body_single_particle(
-                part, body, field, taper, &dp_record_exit, &dpx_record_exit, &dpy_record_exit
-            );
-            if (correct_s) {
-                LocalParticle_add_to_s(part, ds_curved);
-                LocalParticle_add_to_zeta(part, ds_curved);
+        // The integrator advances all particles through each slice before the next one.
+        #define MAGNET_SLICE(step_length, code) \
+            START_PER_PARTICLE_BLOCK(part0, part); \
+                const double taper = magnet_taper_factor(part, plan); \
+                WITH_RADIATION(step_length, code) \
+            END_PER_PARTICLE_BLOCK;
+
+        // The maps for RUN_INTEGRATOR
+        #define MAGNET_KICK(part, weight) \
+            do { \
+                if (!MagnetBody_get_kick_is_noop(body)) \
+                    MagnetKick_apply(part, MagnetBody_getp_kick(body), field, (weight), taper); \
+            } while (0)
+        #define MAGNET_DRIFT(part, dlength) \
+            MagnetDrift_apply(part, MagnetBody_getp_drift(body), (dlength), taper)
+
+        #if defined(XTRACK_TPSA_TRACK) || defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+            #define WITH_RADIATION(step_length, code) \
+                {                                     \
+                    code;                             \
+                }
+        #else
+            // Spin and radiation of a step, after it: one shared copy (not
+            // inlined), not one per integrator step and magnet class
+            #define WITH_RADIATION(step_length, code) \
+            { \
+                double const old_x = LocalParticle_get_x(part); \
+                double const old_y = LocalParticle_get_y(part); \
+                double const old_zeta = LocalParticle_get_zeta(part); \
+                double const old_kin_px = LocalParticle_get_px(part) - LocalParticle_get_ax(part); \
+                double const old_kin_py = LocalParticle_get_py(part) - LocalParticle_get_ay(part); \
+                code; \
+                if (length > 0) { /* spin always, radiation if radiation_flag */ \
+                    magnet_body_spin_radiation( \
+                        part, body, field, taper, (step_length), old_x, old_y, old_zeta, \
+                        old_kin_px, old_kin_py, &dp_record_exit, \
+                        &dpx_record_exit, &dpy_record_exit \
+                    ); \
+                } \
             }
-            if (second_active) MagnetFace_leave_single_particle(part, second_face, field, taper);
-        END_PER_PARTICLE_BLOCK;
+        #endif
+
+        if (MagnetBody_get_drift_only(body)) {
+            MAGNET_SLICE(length,
+                MAGNET_DRIFT(part, length);
+            )
+        }
+        else {
+            RUN_INTEGRATOR(
+                MagnetBody_get_integrator(body), length, MagnetBody_get_num_kicks(body), part,
+                MAGNET_DRIFT, MAGNET_KICK, MAGNET_SLICE
+            );
+        }
+
+        #undef MAGNET_KICK
+        #undef MAGNET_DRIFT
+        #undef WITH_RADIATION
+        #undef MAGNET_SLICE
     }
-    else {
-        // Faces only (edge slices)
-        START_PER_PARTICLE_BLOCK(part0, part);
-            const double taper = magnet_taper_factor(part, plan);
-            if (first_active) MagnetFace_enter_single_particle(part, first_face, field, taper);
-            if (second_active) MagnetFace_leave_single_particle(part, second_face, field, taper);
-        END_PER_PARTICLE_BLOCK;
-    }
+
+    START_PER_PARTICLE_BLOCK(part0, part);
+        const double taper = magnet_taper_factor(part, plan);
+        if (correct_s) {
+            LocalParticle_add_to_s(part, ds_curved);
+            LocalParticle_add_to_zeta(part, ds_curved);
+        }
+        if (second_active) MagnetFace_leave_single_particle(part, second_face, field, taper);
+    END_PER_PARTICLE_BLOCK;
 
     if (transform_active) {
         magnet_transform(part0, transform, 1);

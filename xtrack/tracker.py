@@ -353,6 +353,12 @@ class Tracker:
                 self.time_last_track = None
             return out
 
+        if (self.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST
+                or self.config.get('XTRACK_SYNRAD_SCALE_SAME_AS_FIRST', False)):
+            if not isinstance(self._context, xo.ContextCpu) or self._context.openmp_enabled:
+                raise ValueError(
+                    'kick_as_co and scale_as_co radiation modes require a serial CPU context')
+
         if not isinstance(self._context, xo.ContextCpu):
             tpsa_enabled = self.line.attr['_tpsa_enabled']
             if np.any(tpsa_enabled):
