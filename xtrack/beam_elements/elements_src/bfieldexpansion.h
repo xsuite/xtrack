@@ -4,6 +4,12 @@
 #include "xtrack/headers/particle_states.h"
 #include "track_bfieldexpansion_straight.h"
 #include "track_bfieldexpansion_bent.h"
+#ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+GPUFUN uint32_t RandomUniformUInt32_generate(LocalParticle* part);
+GPUFUN double RandomUniform_generate(LocalParticle* part);
+GPUFUN double RandomExponential_generate(LocalParticle* part);
+#include "xtrack/beam_elements/elements_src/track_magnet_radiation.h"
+#endif
 
 #define BFIELDEXPANSION_FIELD_VALUE_SIZE 13
 
@@ -91,22 +97,32 @@ void BFieldExpansion_get_field(
 GPUFUN
 void BFieldExpansion_track_interval(BFieldExpansionData el,
                                     LocalParticle* part0,
-                                    double length, double s_start, int64_t nstep) {
+                                    double length, double s_start, int64_t nstep,
+                                    int64_t radiation_flag,
+                                    SynchrotronRadiationRecordData radiation_record) {
     if (BFieldExpansionData_get_straight(el)) {
-        BFieldExpansion_track_straight(el, part0, length, s_start, nstep);
+        BFieldExpansion_track_straight(el, part0, length, s_start, nstep,
+                                       radiation_flag, radiation_record);
     }
     else {
-        BFieldExpansion_track_bent(el, part0, length, s_start, nstep);
+        BFieldExpansion_track_bent(el, part0, length, s_start, nstep,
+                                   radiation_flag, radiation_record);
     }
 }
 
 GPUFUN
 void BFieldExpansion_track_local_particle(BFieldExpansionData el,
                                           LocalParticle* part0) {
+    const int64_t radiation_flag =
+        BFieldExpansionData_get_radiation_flag(el);
+    SynchrotronRadiationRecordData radiation_record =
+        (SynchrotronRadiationRecordData)
+            BFieldExpansionData_getp_internal_record(el, part0);
     BFieldExpansion_track_interval(el, part0,
         BFieldExpansionData_get_length(el),
         BFieldExpansionData_get_s_start(el),
-        BFieldExpansionData_get_num_integration_steps(el));
+        BFieldExpansionData_get_num_integration_steps(el),
+        radiation_flag, radiation_record);
 }
 
 #endif
