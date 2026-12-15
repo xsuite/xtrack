@@ -14,7 +14,8 @@ from scipy.constants import c as clight
 
 import xtrack as xt
 
-from .base_element import _handle_per_particle_blocks
+from .base_element import (_handle_per_particle_blocks, _tpsa_field_owners,
+                           _validate_tpsa_descriptor)
 from .beam_elements import Drift
 from .general import DEPRECATION_INFO_PREP_1_0, _pkg_root
 from .internal_record import new_io_buffer
@@ -516,6 +517,10 @@ class Tracker:
             num_turns=num_turns,
         )
 
+        self._validate_tpsa_track_descriptors(
+            particles.descriptor, ele_start, num_elements_first_turn,
+            num_middle_turns, num_elements_last_turn)
+
         track_kernel, tracker_data = self.get_track_kernel_and_data_for_present_config()
         track_kernel.description.n_threads = 1
 
@@ -605,6 +610,30 @@ class Tracker:
             name = self.line.element_names[at] if at < len(self.line.element_names) else "?"
             raise RuntimeError(f"TPSA map lost at element index {at} ('{name}')")
         return particles
+
+    def _validate_tpsa_track_descriptors(self, descriptor, ele_start,
+                                        first_count, middle_turns, last_count):
+        # The frozen tracker fixes element identities (including replica targets
+        # and slice parents). Cache only the potential owners, not their current
+        # enabled state or descriptor, which can change during knob propagation.
+        # This cache and validation are never used by the scalar tracking path.
+        tracker_data = self._tracker_data_base
+        if not hasattr(tracker_data, "_tpsa_field_owners"):
+            tracker_data._tpsa_field_owners = tuple(
+                (index, name, owner)
+                for index, (name, element) in enumerate(
+                    zip(tracker_data.element_names, tracker_data.elements, strict=True))
+                for owner in _tpsa_field_owners(element)
+            )
+        seen = set()
+        for index, name, owner in tracker_data._tpsa_field_owners:
+            if not (middle_turns or ele_start <= index < ele_start + first_count
+                    or index < last_count):
+                continue
+            key = id(owner)
+            if key not in seen:
+                _validate_tpsa_descriptor(owner, descriptor, name)
+                seen.add(key)
 
     def _split_track_range(self, ele_start, ele_stop, num_elements, num_turns):
         # Logic to split the tracking turns:

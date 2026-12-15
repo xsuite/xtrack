@@ -161,19 +161,23 @@ class _FieldOfBeamElement:
                     "TPSA-enabled beam elements are only supported on CPU contexts")
             if not getattr(element._xobject, "_tpsa_enabled", 0):
                 element.enable_tpsa(value.descriptor)
-            _set_tpsa_handle(element, self.name, value)
-            self._write(element, value)
-            element._xobject._tpsa_enabled = 1
+            elif _get_tpsa_descriptor(element) is not value.descriptor:
+                raise ValueError("All TPSA fields on an element need to use the same descriptor")
+            # The element owns its series. Assignment copies coefficients, not
+            # pointers, and subsequent updates retain its native allocation.
+            self.__get__(element).copy_from(value)
+            _mark_tpsa_fields_changed(element)
             return
 
         if getattr(element._xobject, "_tpsa_enabled", 0):
-            descriptor = _get_tpsa_descriptor(element)
-            value = descriptor.constant(float(np.asarray(value).item()))
-            _set_tpsa_handle(element, self.name, value)
-            self._write(element, value)
+            self.__get__(element).copy_from(float(np.asarray(value).item()))
+            _mark_tpsa_fields_changed(element)
             return
 
-        _get_tpsa_handles(element).pop(self.name, None)
+        # The scalar path neither creates a TPSA nor accesses its native API.
+        handles = element.__dict__.get("_tpsa_handles")
+        if handles is not None:
+            handles.pop(self.name, None)
         self._write(element, float(np.asarray(value).item()))
 
     def _read(self, element):
@@ -204,13 +208,33 @@ def _get_tpsa_descriptor(element):
     return descriptor
 
 
-def _set_tpsa_handle(element, name, value):
-    descriptor = element.__dict__.get("_tpsa_descriptor")
-    if descriptor is None:
-        element.__dict__["_tpsa_descriptor"] = value.descriptor
-    elif descriptor is not value.descriptor:
-        raise ValueError("All TPSA fields on an element need to use the same descriptor")
-    _get_tpsa_handles(element)[name] = value
+def _mark_tpsa_fields_changed(element):
+    # Used by KnobParameters to detect assignments while an affine cache is
+    # active. Native/scalar coefficient edits through a borrowed field object
+    # cannot be intercepted here; those are not supported during an affine match.
+    element._tpsa_field_revision = element.__dict__.get("_tpsa_field_revision", 0) + 1
+
+
+def _tpsa_field_owners(element):
+    """Elements whose fields can be read by the element's tracking kernel.
+
+    Slices use their parent's strengths. TrackerData resolves replicas and
+    installs the actual parent objects before tracking.
+    """
+    while element is not None:
+        if getattr(element, "_float_or_tpsa_fields", ()):
+            yield element
+        element = getattr(element, "_parent", None)
+
+
+def _validate_tpsa_descriptor(element, descriptor, name=None):
+    if getattr(element._xobject, "_tpsa_enabled", 0):
+        if _get_tpsa_descriptor(element) is not descriptor:
+            label = name if name is not None else type(element).__name__
+            raise ValueError(
+                f"TPSA descriptor mismatch for element {label!r}: "
+                f"expected {descriptor}, got {_get_tpsa_descriptor(element)}")
+
 
 def _handle_per_particle_blocks(sources):
 
@@ -632,8 +656,16 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
             self.__dict__.setdefault("_tpsa_descriptor", None)
 
     def enable_tpsa(self, descriptor_or_proto, reuse_cached=False):
-        """With ``reuse_cached``, restore the series kept by ``disable_tpsa(keep_series=True)``
-        and move their constant parts to the current field values."""
+        """Enable independently owned, pointer-stable real TPSA fields.
+
+        Each field has the descriptor's full allocation order so later
+        assignments can represent any polynomial on it. Assigning a TPSA
+        copies its coefficients; assigning a scalar clears the nonconstant
+        terms. Use ``field.const_part`` to retain higher-order coefficients.
+
+        With ``reuse_cached``, restore the allocations kept by
+        ``disable_tpsa(keep_series=True)`` and refresh their constant parts.
+        """
         if not isinstance(self._buffer.context, xo.ContextCpu):
             raise NotImplementedError(
                 "TPSA-enabled beam elements are only supported on CPU contexts")
@@ -641,34 +673,47 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
             descriptor = descriptor_or_proto.descriptor
         else:
             descriptor = descriptor_or_proto
+        if not self._float_or_tpsa_fields:
+            raise ValueError("Element has no TPSA-capable fields")
+        if self._xobject._tpsa_enabled:
+            if reuse_cached:
+                raise ValueError("reuse_cached needs a TPSA-disabled element")
+            if _get_tpsa_descriptor(self) is not descriptor:
+                raise ValueError("Element already enabled with another descriptor")
+            return
+
         cached = None
         if reuse_cached:
-            if self._xobject._tpsa_enabled:
-                raise ValueError("reuse_cached needs a TPSA-disabled element")
             cached_descriptor, cached = self.__dict__.get("_tpsa_cached_handles", (None, None))
             if cached is None:
                 raise ValueError("No cached TPSA series to reuse")
             if cached_descriptor != descriptor:
                 raise ValueError("Cached TPSA series belong to another descriptor")
-            del self.__dict__["_tpsa_cached_handles"]
-        self.__dict__["_tpsa_descriptor"] = descriptor
-        handles = {}
-        for name in self._float_or_tpsa_fields:
-            if self._xobject._tpsa_enabled:
-                value = getattr(self, name)
-            elif cached is not None:
-                value = cached[name]
-                value.const_part = getattr(self, name)
-            else:
-                value = descriptor.constant(getattr(self, name))
-            handles[name] = value
+
+        # Read all scalars before publishing pointers. Keep the entire set of
+        # new allocations alive before setting the enabled flag.
+        scalars = {name: getattr(self, name) for name in self._float_or_tpsa_fields}
+        if cached is None:
+            handles = {name: descriptor.constant(value) for name, value in scalars.items()}
+        else:
+            handles = cached
+            for name, value in scalars.items():
+                handles[name].const_part = value
+
+        for name, value in handles.items():
             setattr(self._xobject, name, value)
+        self.__dict__["_tpsa_descriptor"] = descriptor
         self.__dict__["_tpsa_handles"] = handles
+        self.__dict__.pop("_tpsa_cached_handles", None)
         self._xobject._tpsa_enabled = 1
+        _mark_tpsa_fields_changed(self)
 
     def disable_tpsa(self, keep_series=False):
-        """Put the constant parts back as doubles. ``keep_series`` keeps the series for
-        ``enable_tpsa(reuse_cached=True)``, otherwise any kept series are dropped."""
+        """Put the constant parts back as doubles.
+
+        ``keep_series`` retains owned allocations for
+        ``enable_tpsa(reuse_cached=True)``; otherwise they are released.
+        """
         if not getattr(self._xobject, "_tpsa_enabled", 0):
             if not keep_series:
                 self.__dict__.pop("_tpsa_cached_handles", None)
@@ -678,12 +723,12 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
             setattr(self._xobject, name, float(value.const_part))
         self._xobject._tpsa_enabled = 0
         if keep_series:
-            # The kept series own the memory the fields pointed to until now.
             self.__dict__["_tpsa_cached_handles"] = (self.__dict__["_tpsa_descriptor"], handles)
         else:
             self.__dict__.pop("_tpsa_cached_handles", None)
         self.__dict__["_tpsa_handles"] = {}
         self.__dict__["_tpsa_descriptor"] = None
+        _mark_tpsa_fields_changed(self)
 
     @property
     def isthick(self):
@@ -796,6 +841,8 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
             from xtrack.tpsa import ParticlesTpsa
             if not isinstance(particles, ParticlesTpsa):
                 raise TypeError(f"Cannot track particles of type {type(particles)}")
+            for owner in _tpsa_field_owners(self):
+                _validate_tpsa_descriptor(owner, particles.descriptor)
             context = self._buffer.context
             if self._track_kernel_name_tpsa not in context.kernels:
                 self.compile_tpsa_kernels()

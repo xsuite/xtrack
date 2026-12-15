@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Sequence, Self
 if TYPE_CHECKING:
-    from madng_tpsa._typing import Scalar, TpsaSeriesT
+    from madng_tpsa._typing import TpsaSeriesT
     from .optics import TpsaOptics
 
 import inspect
@@ -109,6 +109,14 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
     Read the result with ``.const_part`` (orbit) and ``.jacobian()`` (transfer matrix R),
     or per-coordinate ``.x`` etc.
 
+    Canonical assignment (including named indexing) updates existing native
+    allocations. Assigning a number replaces the full polynomial; use
+    ``m.x.const_part = value`` to preserve higher-order terms. Basic slices
+    and ``select`` share these allocations, and advanced indexing copies.
+    With ``copy=False``, supplied coordinates are borrowed, but their native
+    addresses must be distinct. All auxiliary coordinates use the actual map
+    truncation order, even when the descriptor admits higher orders.
+
     For parametric tracking, pass a descriptor with GTPSA parameters and assign
     descriptor parameters directly to participating element fields or line variables.
     """
@@ -128,6 +136,7 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
         param_order: int = 1,
         line_length: float = 0.0,
         track_flags: int = 0,
+        copy: bool = True,
         **kwargs: Any,
     ) -> None:
         # Allow initialisation from TPSAs
@@ -190,6 +199,8 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
             raise ValueError("param_names differ from the supplied descriptor")
         if descriptor_from_coords is not None and descriptor_from_coords != descriptor:
             raise ValueError("Coordinate TPSAs must use the supplied descriptor")
+        # A truncated input already owns a new allocation; don't copy it again.
+        truncated = set()
         for name, tt in coords.items():
             if tt.truncation_order < truncation_order:
                 raise ValueError(
@@ -198,17 +209,26 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
                 )
             if tt.truncation_order > truncation_order:
                 coords[name] = tt.truncate(truncation_order)
+                truncated.add(name)
 
         # Initialise the canonical coordinates and a TpsaMap
         components = []
         for i, c in enumerate(COORDS):
             if c in coords:
-                components.append(coords[c])
+                val = coords[c].copy() if copy and c not in truncated else coords[c]
             else:
-                val = descriptor.var(i + 1, _get_attr_from_particle(particle, c),
-                                     order=truncation_order)
-                components.append(val)
-        super().__init__(components, descriptor=descriptor)
+                val = descriptor.var(
+                    i + 1,
+                    _get_attr_from_particle(particle, c),
+                    order=truncation_order,
+                )
+            components.append(val)
+        # Unlike a general tensor, different particle coordinates must never
+        # share a native allocation: the tracking kernel updates them independently.
+        addresses = {int(ffi.cast("uintptr_t", tt.ptr)) for tt in components}
+        if len(addresses) != len(COORDS):
+            raise ValueError("ParticlesTpsa canonical coordinates must have distinct native addresses")
+        super().__init__(components, descriptor=descriptor, copy=False)
 
         # Initialize derived coordinates
         assert _DERIVED_COORDS == ('delta', 'rvv', 'rpp')
@@ -216,16 +236,24 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
         beta0 = _get_attr_from_particle(particle, 'beta0')
         ptau = beta0 * pzeta
         one_plus_delta = np.sqrt(ptau * ptau + 2 * pzeta + 1)
-        self._extra_coords = {
+        derived = {
             'delta': one_plus_delta - 1,
             'rpp': 1 / one_plus_delta,
             'rvv': one_plus_delta / (1 + beta0 * ptau),
         }
+        # Arithmetic can promote a reduced-order series to the descriptor's
+        # full order. The C-linked destinations must use the actual map order.
+        self._extra_coords = {
+            name: (series if series.truncation_order == truncation_order
+                   else series.truncate(truncation_order))
+            for name, series in derived.items()
+        }
 
-        # Initialize extra coordinates as Tpsa objects
+        # Initialize independent auxiliary coordinates at the same order.
         for name in _EXTRA_COORDS:
-            val = _get_attr_from_particle(particle, name)
-            self._extra_coords[name] = descriptor.constant(val)
+            series = descriptor.zero(order=truncation_order)
+            series.const_part = _get_attr_from_particle(particle, name)
+            self._extra_coords[name] = series
 
         # Initialise C storage
         bp = TpsaParticleData()
@@ -258,11 +286,13 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
                        if name in _EXTRA_COORDS})
         return kwargs
 
-    def _new_like(self, values: Sequence[TpsaSeriesT]) -> Self:
+    def _new_like(self, values: Sequence[TpsaSeriesT], *, auxiliary=None) -> Self:
         """Preserve the trackable subclass and rebind its six TPSA handles.
 
-        Derived quantities are rebuilt from pzeta by the constructor; other
-        auxiliary TPSAs are copied into the new object's own C-linked storage.
+        Derived quantities are rebuilt from pzeta. Independent auxiliary
+        series retain their coefficients, adapting to the result descriptor.
+        Explicit descriptor conversions can supply already-converted auxiliary
+        series, including any requested label renaming.
         """
         if len(values) != len(COORDS):
             raise ValueError("ParticlesTpsa operations must produce six components")
@@ -270,16 +300,39 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
             raise TypeError("ParticlesTpsa only supports real TPSA components")
         if any(tt.descriptor.var_names != COORDS for tt in values):
             raise ValueError("Result has incompatible canonical variables")
+        # Internal operations normally produce fresh components. If an operation
+        # returned one of our original handles, isolate the independent result.
+        original = {int(ffi.cast("uintptr_t", tt.ptr)) for tt in self.components}
+        components = [tt.copy() if int(ffi.cast("uintptr_t", tt.ptr)) in original else tt
+                      for tt in values]
         kwargs = self._particle_kwargs()
-        kwargs.update(dict(zip(COORDS, values, strict=True)))
+        kwargs.update(dict(zip(COORDS, components, strict=True)))
         result = type(self)(line_length=float(self._xobject.line_length),
-                            track_flags=int(self._xobject.track_flags), **kwargs)
+                            track_flags=int(self._xobject.track_flags),
+                            copy=False, **kwargs)
         for name in _EXTRA_COORDS:
-            old = self._extra_coords[name]
+            old = self._extra_coords[name] if auxiliary is None else auxiliary[name]
             target = result._extra_coords[name]
-            if old.descriptor is target.descriptor:
-                lib.mad_tpsa_copy(old.ptr, target.ptr)
+            # truncate() changes the allocation order of all coordinates.
+            # Do not silently drop dependencies on removed descriptor labels.
+            truncate = (old.descriptor is target.descriptor
+                        and target.truncation_order < old.truncation_order)
+            target.copy_from(old, truncate=truncate)
         return result
+
+    def change_descriptor(
+        self, descriptor, *, var_name_map=None, param_name_map=None,
+        truncate=False, truncation_order=None,
+    ) -> Self:
+        """Convert canonical and auxiliary coordinates with the same label mapping."""
+        kwargs = dict(var_name_map=var_name_map, param_name_map=param_name_map,
+                      truncate=truncate, truncation_order=truncation_order)
+        converted = self.to_map().change_descriptor(descriptor, **kwargs)
+        auxiliary = {
+            name: self._extra_coords[name].change_descriptor(descriptor, **kwargs)
+            for name in _EXTRA_COORDS
+        }
+        return self._new_like(converted.components, auxiliary=auxiliary)
 
     @classmethod
     def _parse_dict(cls, dct: dict[str, Any]) -> dict[str, Any]:
@@ -295,7 +348,7 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
     def from_dict(cls, dct) -> Self:
         particle_data = cls._parse_dict(dct)
         extra_tpsa = particle_data.pop('_extra_tpsa', {})
-        result = cls(**particle_data)
+        result = cls(copy=False, **particle_data)
         for name, series_dict in extra_tpsa.items():
             if name not in _EXTRA_COORDS:
                 raise ValueError(f"Unknown auxiliary TPSA: {name}")
@@ -317,19 +370,8 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
         }
         return dct
 
-    # Indexing is inherited from TpsaMap: precisely six components, with
-    # standard negative indices. Derived quantities are named properties only.
-
-    def __setitem__(self, key: object, value: Any) -> None:
-        """Reject handle replacement on a map wired to the tracking ABI.
-
-        Mutating a TPSA *in place* (e.g. via ``set_coefficient``) is fine; replacing
-        an entire series would leave the C xobject pointing at freed/stale storage.
-        """
-        raise TypeError(
-            "Cannot replace TPSA components in a ParticlesTpsa;"
-            "modify their coefficients in place instead."
-        )
+    # Canonical component indexing and polynomial assignment are inherited.
+    # Assignment preserves the native addresses stored in TpsaParticleData.
 
     def __getattr__(self, name: str) -> Tpsa | float:
         # TpsaMap native TPSAs
@@ -379,32 +421,27 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
             lib.mad_tpsa_copy(series.ptr, self._extra_coords[name].ptr)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        # Let Python handle properties and other data descriptors first.
+        # Canonical coordinates, including augmented assignments, use the
+        # pointer-stable value assignment inherited from TpsaVector.
         descriptor = inspect.getattr_static(type(self), name, None)
-        if hasattr(descriptor, "__set__"):
+        if name in COORDS or hasattr(descriptor, "__set__"):
             super().__setattr__(name, value)
             return
 
         try:
-            components = self.named_components
+            extra = object.__getattribute__(self, '_extra_coords')
         except AttributeError:
-            components = {}
+            extra = {}
         try:
-            components = components | self._extra_coords
-        except AttributeError:
-            pass
-        try:
-            fields = self._fields
-        except AttributeError:
-            fields = {}
-        try:
-            xobject = self._xobject
+            xobject = object.__getattribute__(self, '_xobject')
         except AttributeError:
             xobject = None
 
-        if name in components:
-            if name == 'delta' and isinstance(value, (int, float)):
-                beta0 = float(self._xobject.beta0)
+        if name in extra:
+            # Delta is a derived coordinate: retain the existing convenience
+            # setter for changing the reference momentum offset.
+            if name == 'delta' and np.isscalar(value) and np.isrealobj(value):
+                beta0 = float(xobject.beta0)
                 db = float(value) * beta0
                 self.pzeta.const_part = (
                     np.sqrt(1 + 2 * beta0 * db + db**2) - 1
@@ -412,11 +449,8 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
                 return
             if name in _DERIVED_COORDS:
                 raise AttributeError(f"{name} is derived from pzeta; assign pzeta or delta")
-            if isinstance(value, (int, float)):
-                components[name].const_part = value
-            else:
-                raise TypeError(f"Cannot assign {type(value)} to coordinate {name}")
-        elif name in fields and xobject is not None:
+            extra[name].copy_from(value)
+        elif name in self._fields and xobject is not None:
             setattr(xobject, name, value)
         else:
             super().__setattr__(name, value)
@@ -430,9 +464,9 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
         if extend:
             # TODO: this loses the names of the extra coordinates.. Can we do better?
             self._sync_derived_coordinates()
-            return TpsaTensor([*self.components, *self._extra_coords.values()])
+            return TpsaTensor([*self.components, *self._extra_coords.values()], copy=False)
         else:
-            return TpsaMap(self.components)
+            return TpsaMap(self.components, copy=False)
 
     def to_particles(self) -> xt.Particles:
         """A fresh single ``xt.Particles`` at the current const part (validation use)."""
@@ -452,92 +486,21 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
         self._xobject.time_s_error = 0.
         self._xobject.reference_turns = np.nan
 
-    # Convenience methods for optics and matching
-    # ===========================================
-
-    def optics(self) -> TpsaOptics:
-        """Uncoupled optics (betx, alfx, mux, dx, ...) + parameter gradients."""
-        from .optics import TpsaOptics
-
-        return TpsaOptics(self)
-
-    def sensitivity(self, coord: str | int, knob: str | int) -> float:
-        """First-order d coordinate/d parameter, by label or 0-based index."""
-        ic = self._component_index(coord)
-        if isinstance(knob, str):
-            try:
-                ip = self.descriptor.param_names.index(knob)
-            except ValueError:
-                raise KeyError(knob) from None
-        elif isinstance(knob, int) and not isinstance(knob, bool):
-            ip = knob
-        else:
-            raise TypeError("Parameter must be its name or 0-based index")
-        if not 0 <= ip < self.num_params:
-            raise IndexError("Parameter index out of range")
-        return self.components[ic].param_grad()[ip]
-
-    def set_jacobian(self, jacobian: Sequence[Sequence[Scalar]] | np.ndarray) -> None:
-        """Replace all first-order coefficients for descriptor variables."""
-        matrix = np.asarray(jacobian)
-        expected_shape = (len(self), self.num_vars)
-        if matrix.shape != expected_shape:
-            err_mess = f'Jacobian must have shape {expected_shape}, got {matrix.shape}'
-            raise ValueError(err_mess)
-        if not self.is_complex and np.any(np.imag(matrix) != 0):
-            err_mess = 'Cannot assign complex coefficients to a real map'
-            raise TypeError(err_mess)
-        for row_idx, row in enumerate(matrix):
-            for variable, value in enumerate(row):
-                mono = [0] * self.descriptor.monomial_length
-                mono[variable] = 1
-                self.set_coefficient(row_idx, mono, value)
-
-    def set_param_jacobian(self, jacobian: Sequence[Sequence[Scalar]] | np.ndarray) -> None:
-        """Replace all first-order coefficients for descriptor parameters."""
-        matrix = np.asarray(jacobian)
-        expected_shape = (len(self), self.num_params)
-        if matrix.shape != expected_shape:
-            err_mess = f'Parameter Jacobian must have shape {expected_shape}, got {matrix.shape}'
-            raise ValueError(err_mess)
-        if not self.is_complex and np.any(np.imag(matrix) != 0):
-            err_mess = 'Cannot assign complex coefficients to a real map'
-            raise TypeError(err_mess)
-        for row_idx, row in enumerate(matrix):
-            for parameter, value in enumerate(row):
-                mono = [0] * self.descriptor.monomial_length
-                mono[self.num_vars + parameter] = 1
-                self.set_coefficient(row_idx, mono, value)
-
     def substitute(self, var_subs=None, param_subs=None, /, **substitutions) -> Self:
         # Derived coordinates will be recalculated,
         # so we only substitute independent quantities.
         names = (*COORDS, *_EXTRA_COORDS)
         components = [*self.components, *(self._extra_coords[name] for name in _EXTRA_COORDS),]
-        tensor = TpsaTensor(components)
+        tensor = TpsaTensor(components, copy=False)
         substituted = tensor.substitute(var_subs, param_subs, **substitutions)
         if substituted.is_complex:
             raise TypeError("ParticlesTpsa does not support complex coordinates")
         values = dict(zip(names, substituted.flat, strict=True))
 
-        # Construct a new trackable particle with the
-        # substituted canonical coordinates.
-        kwargs = self._particle_kwargs()
-        kwargs.update({name: values[name] for name in COORDS})
-
-        result = type(self)(
-            descriptor=substituted.descriptor,
-            line_length=float(self._xobject.line_length),
-            track_flags=int(self._xobject.track_flags),
-            **kwargs,
+        return self._new_like(
+            [values[name] for name in COORDS],
+            auxiliary={name: values[name] for name in _EXTRA_COORDS},
         )
-
-        # Update independent auxiliary TPSAs in place,
-        # retaining the C-linked handles.
-        for name in _EXTRA_COORDS:
-            lib.mad_tpsa_copy(values[name].ptr, result._extra_coords[name].ptr)
-
-        return result
 
     def translate(self, offsets) -> Self:
         offsets = tuple(offsets)

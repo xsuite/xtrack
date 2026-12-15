@@ -37,9 +37,11 @@ class KnobParameters:
     With ``affine=True`` the driven fields must be affine in the knobs, and their
     expressions, including the variables in their coefficients, must not change while
     the object lives. One xdeps pass builds the series, later switches only move the
-    constant parts and the knob variables stay floats. A series replaced while the
-    parameters are in raises at the next ``apply`` or ``apply_doubles``. This flag is
-    only to increase performance, and is thus optional.
+    constant parts and the knob variables stay floats. Assigning to an enabled
+    field (including indirectly through a knob) invalidates the cache and raises
+    at the next ``apply`` or ``apply_doubles``. Direct edits through borrowed TPSA
+    objects are also unsupported while affine parameters are active. This flag
+    is only to increase performance, and is thus optional.
     """
 
     def __init__(self, line: Any, descriptor: Descriptor, affine: bool = False) -> None:
@@ -57,6 +59,7 @@ class KnobParameters:
         if enabled:
             raise ValueError(f"Elements reached by the knobs are already TPSA-enabled: {enabled}")
         self._kept_series = None
+        self._kept_revisions = {}
 
     def _reached_elements(self) -> list[str]:
         element_refs = self.line.element_refs
@@ -88,13 +91,20 @@ class KnobParameters:
                 name: {field: getattr(elements[name], field)
                        for field in elements[name]._float_or_tpsa_fields}
                 for name in self._reached}
-            # Floats in while enabled: a field driven by several knobs would get a Tpsa
-            # in between, which enables a disabled element again.
+            # Field assignment now mutates the owned series. Save independent
+            # polynomial values before restoring float knobs; restoring one knob
+            # at a time can still produce TPSAs in fields driven by other knobs.
+            # Keep all elements enabled during this transition.
+            saved = {
+                name: {field: series.copy() for field, series in kept.items()}
+                for name, kept in self._kept_series.items()
+            }
             for name, value in zip(self.names, values, strict=True):
                 self.line.vars[name] = _scalar_value(value)
             for name, kept in self._kept_series.items():
                 for field, series in kept.items():
-                    setattr(elements[name], field, series)
+                    series.copy_from(saved[name][field])
+            self._remember_field_revisions()
             self._keep_and_disable_series()
         elif self._applied:
             self._keep_and_disable_series()
@@ -102,6 +112,7 @@ class KnobParameters:
             self.line.vars[name] = _scalar_value(value)
         for name in self._reached:
             elements[name].enable_tpsa(self.descriptor, reuse_cached=True)
+        self._remember_field_revisions()
         self._applied = True
 
     def _apply_parameters(self, values: list[float]) -> None:
@@ -114,13 +125,19 @@ class KnobParameters:
             raise
         self._applied = True
 
+    def _remember_field_revisions(self) -> None:
+        elements = self.line.element_dict
+        self._kept_revisions = {
+            name: elements[name]._tpsa_field_revision for name in self._reached
+        }
+
     def _keep_and_disable_series(self) -> None:
         elements = self.line.element_dict
-        replaced = [(name, field) for name, kept in self._kept_series.items()
-                    for field, series in kept.items() if getattr(elements[name], field) is not series]
-        if replaced:
-            raise RuntimeError("Series replaced while the parameters were in, e.g. by "
-                               f"assigning a knob outside apply: {replaced}")
+        changed = [name for name, revision in self._kept_revisions.items()
+                   if elements[name]._tpsa_field_revision != revision]
+        if changed:
+            raise RuntimeError("Series changed while the parameters were in, e.g. by "
+                               f"assigning a knob outside apply: {changed}")
         for name in self._reached:
             elements[name].disable_tpsa(keep_series=True)
         self._applied = False
@@ -131,6 +148,7 @@ class KnobParameters:
             for name in self._reached:
                 self.line.element_dict[name].disable_tpsa()
             self._kept_series = None
+            self._kept_revisions.clear()
             self._applied = False
             return
         if not self._applied:

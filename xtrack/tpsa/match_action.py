@@ -6,17 +6,20 @@ analytic Jacobian d(target)/d(knob), read off the tracked map's optics.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, Sequence
+if TYPE_CHECKING:
+    from madng_tpsa._typing import Scalar
 
 import numpy as np
 
 from madng_tpsa import Descriptor
 import xtrack as xt
 
-from ..match import Action, TargetRelPhaseAdvance
-from ..twiss.twiss_init import _6d_w_matrix
+from .optics import TpsaOptics
 from .knobs import KnobParameters, _scalar_value
 from .particles import ParticlesTpsa, COORDS
+from ..match import Action, TargetRelPhaseAdvance
+from ..twiss.twiss_init import _6d_w_matrix
 
 # Optics quantities served by TpsaOptics, orbit quantities by the map's param_jacobian.
 _OPTICS_QTYS = ("betx", "bety", "alfx", "alfy", "mux", "muy", "dx", "dpx", "dy", "dpy")
@@ -187,7 +190,7 @@ class ActionTpsaTrack(Action):
             descriptor=self._descriptor if parametric else self._plain_descriptor,
             mass0=float(pref.mass0), q0=float(pref.q0), p0c=float(pref.p0c[0]),
             x=at("x"), px=at("px"), y=at("y"), py=at("py"),
-            zeta=at("zeta"), pzeta=at("pzeta"),
+            zeta=at("zeta"), pzeta=at("pzeta")
         )
         try:
             W = np.asarray(init["W_matrix", self._seed_name], dtype=float)
@@ -199,7 +202,7 @@ class ActionTpsaTrack(Action):
                 at("dx"), at("dpx"), at("dy"), at("dpy"),
             )
             W[:4, 5] *= (1 + m.pzeta.const_part * m.beta0**2) / (1 + m.delta.const_part)
-        m.set_jacobian(W)
+        set_jacobian(m, W)
         return m
 
     def run(self):
@@ -218,7 +221,7 @@ class ActionTpsaTrack(Action):
 
         try:
             m = self._seed_map(parametric)
-            self._seed_optics = m.optics()
+            self._seed_optics = TpsaOptics(m)
             # The endpoint is returned by the tracked map. All other locations
             # are observed at their true element, not aliased to the last element.
             obs = [loc for loc in self.optics_target_locations
@@ -239,7 +242,7 @@ class ActionTpsaTrack(Action):
                     self._views[loc] = self._monitor.map_at(
                         loc, turn=self._monitor.start_at_turn + self._obs_turn[loc])
             self._optics = {
-                loc: (m.optics() if loc == self._final_loc else self._monitor.optics_at(
+                loc: (TpsaOptics(m) if loc == self._final_loc else self._monitor.optics_at(
                     loc, turn=self._monitor.start_at_turn + self._obs_turn[loc]))
                 for loc in self._views
             }
@@ -310,3 +313,29 @@ class ActionTpsaTrack(Action):
                 else:
                     jac[i, :] = self._optics[loc].gradient(qty)
         return jac
+
+
+def set_jacobian(part: ParticlesTpsa, jacobian: Sequence[Sequence[Scalar]] | np.ndarray) -> None:
+    """Replace all first-order coefficients for descriptor variables."""
+    matrix = np.asarray(jacobian)
+    expected_shape = (len(part), part.num_vars)
+    if matrix.shape != expected_shape:
+        err_mess = f'Jacobian must have shape {expected_shape}, got {matrix.shape}'
+        raise ValueError(err_mess)
+    if not part.is_complex and np.any(np.imag(matrix) != 0):
+        err_mess = 'Cannot assign complex coefficients to a real map'
+        raise TypeError(err_mess)
+    part.linear_coefficients = matrix
+
+
+def set_param_jacobian(part: ParticlesTpsa, jacobian: Sequence[Sequence[Scalar]] | np.ndarray) -> None:
+    """Replace all first-order coefficients for descriptor parameters."""
+    matrix = np.asarray(jacobian)
+    expected_shape = (len(part), part.num_params)
+    if matrix.shape != expected_shape:
+        err_mess = f'Parameter Jacobian must have shape {expected_shape}, got {matrix.shape}'
+        raise ValueError(err_mess)
+    if not part.is_complex and np.any(np.imag(matrix) != 0):
+        err_mess = 'Cannot assign complex coefficients to a real map'
+        raise TypeError(err_mess)
+    part.linear_param_coefficients = matrix

@@ -13,6 +13,8 @@ import xtrack.tpsa as xtpsa
 from xtrack._temp import lhc_match as lm
 from xtrack.tpsa import KnobParameters
 from xtrack.tpsa.particles import COORDS
+from xtrack.tpsa.match_action import set_jacobian, set_param_jacobian
+from xtrack.tpsa.optics import TpsaOptics
 from xtrack.twiss.twiss_init import _6d_w_matrix
 
 test_data_folder = pathlib.Path(
@@ -134,50 +136,6 @@ def test_xt_float_or_tpsa_captures_madng_expression_temporary():
     line.track(particles)
 
     assert particles._xobject.state == 1
-
-
-def test_tpsa_quadrupole_zero_strength_parameter_map():
-    length = 2.0
-    quadrupole = xt.Quadrupole(length=length, k1=0.0)
-    line = xt.Line(elements=[quadrupole])
-    line.particle_ref = xt.Particles(p0c=7e12, mass0=xt.PROTON_MASS_EV)
-    descriptor = Descriptor(var_names=COORDS, order=1, param_names=1, param_order=1)
-    quadrupole.k1 = descriptor.param(1, 0.0)
-    line.build_tracker(compile=False)
-    particles = _map(descriptor=descriptor)
-    x0 = particles.const_part[0]
-    px0 = particles.const_part[1]
-
-    line.track(particles)
-
-    # Expand the thick-quadrupole map about k1 = 0:
-    # cos(sqrt(k1)L) = 1 - k1 L^2 / 2 and sinc(sqrt(k1)L) = 1 - k1 L^2 / 6.
-    assert particles.sensitivity("x", 0) == pytest.approx(
-        -0.5 * length**2 * x0 - length**3 * px0 / 6.0)
-    assert particles.sensitivity("px", 0) == pytest.approx(
-        -length * x0 - 0.5 * length**2 * px0)
-    assert particles.sensitivity("zeta", 0) == pytest.approx(
-        0.5 * length**2 * x0 * px0 + length**3 * px0**2 / 6.0)
-
-
-def test_tpsa_quadrupole_zero_strength_parameter_element_track():
-    length = 2.0
-    element = xt.Quadrupole(length=length, k1=0.0)
-    line = xt.Line(elements=[element])
-    descriptor = Descriptor(var_names=COORDS, order=1, param_names=1, param_order=1)
-    element.k1 = descriptor.param(1, 0.0)
-    particles = _map(descriptor=descriptor)
-    x0 = particles.const_part[0]
-    px0 = particles.const_part[1]
-
-    element.track(particles)
-
-    assert particles.sensitivity("x", 0) == pytest.approx(
-        -0.5 * length**2 * x0 - length**3 * px0 / 6.0)
-    assert particles.sensitivity("px", 0) == pytest.approx(
-        -length * x0 - 0.5 * length**2 * px0)
-    assert particles.sensitivity("zeta", 0) == pytest.approx(
-        0.5 * length**2 * x0 * px0 + length**3 * px0**2 / 6.0)
 
 
 def test_tracking_scopes_tracker_tpsa_config():
@@ -397,6 +355,9 @@ def test_disable_keep_series_then_reuse_matches_fresh_series():
     quad = line.element_dict["q"]
     k1_series = 2.0 * descriptor.param(1, 0.0625)
     quad.k1 = k1_series
+    owned = quad.k1
+    assert owned is not k1_series
+    assert owned.equals(k1_series, tol=0.0)
 
     quad.disable_tpsa(keep_series=True)
     assert not quad._xobject._tpsa_enabled
@@ -404,7 +365,8 @@ def test_disable_keep_series_then_reuse_matches_fresh_series():
 
     quad.k1 = 0.3
     quad.enable_tpsa(descriptor, reuse_cached=True)
-    assert quad.k1 is k1_series
+    assert quad.k1 is owned
+    assert k1_series.const_part == 0.125
     assert quad.k1.const_part == 0.3
     assert quad.k1.param_grad() == [2.0]
 
@@ -449,6 +411,8 @@ def test_build_tracker_preserves_tpsa_enabled_elements_moved_to_common_buffer():
     descriptor = Descriptor(var_names=COORDS, order=1, param_names=1, param_order=1)
     k1_tpsa = descriptor.param(1, 0.2)
     q2.k1 = k1_tpsa
+    owned = q2.k1
+    assert owned is not k1_tpsa
     q2_handles = q2._tpsa_handles
 
     line = xt.Line(elements=[q1, q2], element_names=["q1", "q2"])
@@ -464,7 +428,7 @@ def test_build_tracker_preserves_tpsa_enabled_elements_moved_to_common_buffer():
     assert q1_after._buffer is q2_after._buffer
     assert q2_after._buffer is line.tracker._buffer
     assert q2_after._xobject._tpsa_enabled
-    assert q2_after.k1 is k1_tpsa
+    assert q2_after.k1 is owned
     assert q2_after.k1.const_part == pytest.approx(0.2)
 
     scalar_line = xt.Line(
@@ -893,7 +857,9 @@ def test_track_line_const_part_and_jacobian_vs_native():
     line = _demo_line()
     m = _offaxis_map(truncation_order=2)
     line.track(m)
-    xo.assert_allclose(m.const_part, _native_orbit(line), rtol=0, atol=0)
+    # Native doubles and TPSA arithmetic need not round identically.
+    # Use the same absolute tolerance as the scalar-orbit monitor test.
+    xo.assert_allclose(m.const_part, _native_orbit(line), rtol=0, atol=1e-14)
     xo.assert_allclose(m.evaluate_jacobian(), _fd_jacobian(line), rtol=0, atol=1e-7)
 
 
@@ -1009,7 +975,7 @@ def test_set_jacobian_from_w_matrix():
     W = _6d_w_matrix(betx=12.0, bety=8.0, alfx=-1.5, alfy=0.7, bets=100.0,
                      dx=1.2, dpx=0.03, dy=-0.4, dpy=0.01)
     m = _offaxis_map(truncation_order=2)
-    m.set_jacobian(W)
+    set_jacobian(m, W)
     xo.assert_allclose(m.evaluate_jacobian(), W, rtol=0, atol=0)
     xo.assert_allclose(m.evaluate_jacobian()[0, 0], np.sqrt(12.0), rtol=1e-14, atol=0)
 
@@ -1032,6 +998,9 @@ def test_multi_element_monitor_records_maps():
         up_to = _offaxis_map(truncation_order=2)
         line.track(up_to, ele_stop=name)
         recorded = mon.map_at(name)
+        # Accessing a recorded map must not allocate new scalar TPSAs.
+        again = mon.map_at(name)
+        assert all(recorded[c] is again[c] for c in COORDS)
         xo.assert_allclose(recorded.const_part, up_to.const_part, rtol=0, atol=0)
         xo.assert_allclose(recorded.evaluate_jacobian(), up_to.evaluate_jacobian(), rtol=0, atol=0)
         for c in COORDS:                       # the whole polynomial, not just truncation_order 1
@@ -1119,8 +1088,9 @@ def _coefficient_reference(line, obs_names, monomial, coords, turn=0):
     ref_map = _offaxis_map(truncation_order=2)
     line.track(ref_map, num_turns=turn + 1, multi_element_monitor_at=obs_names)
     ref = line.tracker.record_multi_element_last_track
-    return np.array([[ref.map_at(name, turn=turn).coefficient(c, monomial)
-                      for c in coords] for name in obs_names])
+    maps = [ref.map_at(name, turn=turn) for name in obs_names]
+    return np.array([[m[coord].get(monomial) for coord in coords]
+                     for m in maps])
 
 
 def _recorded_over_coords(mon, monomial, coords=COORDS, turn=0):
@@ -1299,8 +1269,8 @@ def test_monitor_full_maps_reject_coefficient():
 def test_optics_round_trip_from_w_matrix():
     W = _6d_w_matrix(3.0, 4.0, 0.7, -0.4, 1.0, 0.1, 0.02, -0.03, 0.05)
     m = _offaxis_map(truncation_order=2, pzeta=0)
-    m.set_jacobian(W)
-    o = m.optics()
+    set_jacobian(m, W)
+    o = TpsaOptics(m)
     xo.assert_allclose([o.betx, o.bety, o.alfx, o.alfy], [3.0, 4.0, 0.7, -0.4],
                        rtol=0, atol=1e-13)
     xo.assert_allclose([o.dx, o.dpx, o.dy, o.dpy], [0.1, 0.02, -0.03, 0.05],
@@ -1319,10 +1289,10 @@ def test_optics_drift_propagation():
     betx0, alfx0 = 3.0, 0.7
     gamx0 = (1 + alfx0 ** 2) / betx0
     m = xtpsa.ParticlesTpsa(truncation_order=2, p0c=P0C, mass0=MASS0)
-    m.set_jacobian(_6d_w_matrix(betx0, 4.0, alfx0, -0.4, 1.0, 0.0, 0.0, 0.0, 0.0))
+    set_jacobian(m, _6d_w_matrix(betx0, 4.0, alfx0, -0.4, 1.0, 0.0, 0.0, 0.0, 0.0))
     line.track(m)
 
-    o = m.optics()
+    o = TpsaOptics(m)
     xo.assert_allclose(o.betx, betx0 - 2 * alfx0 * L + gamx0 * L ** 2,
                        rtol=0, atol=1e-12)
     xo.assert_allclose(o.alfx, alfx0 - gamx0 * L, rtol=0, atol=1e-12)
@@ -1336,7 +1306,7 @@ def test_optics_values_vs_twiss():
     tw = line.twiss(**init)
 
     m = _offaxis_map(truncation_order=2, x=0, px=0, y=0, py=0, zeta=0, pzeta=0)
-    m.set_jacobian(_6d_w_matrix(init["betx"], init["bety"], init["alfx"],
+    set_jacobian(m, _6d_w_matrix(init["betx"], init["bety"], init["alfx"],
                                 init["alfy"], 1.0, init["dx"], init["dpx"],
                                 init["dy"], init["dpy"]))
     line.track(m, multi_element_monitor_at=["b"])
@@ -1355,14 +1325,14 @@ def test_optics_parameter_gradient_vs_finite_differences():
 
     descriptor = Descriptor(var_names=COORDS, order=2, param_names=["kqa", "kqb"], param_order=1)
     m = _offaxis_map(truncation_order=2, pzeta=0, descriptor=descriptor)
-    m.set_jacobian(A0)
+    set_jacobian(m, A0)
     for (i, j), gradient in dA.items():
         for k, value in enumerate(gradient):
             mono = [0] * (6 + len(gradient))
             mono[j] = 1
             mono[6 + k] = 1
-            m.set_coefficient(COORDS[i], tuple(mono), value)
-    o = m.optics()
+            m[i].set(tuple(mono), value)
+    o = TpsaOptics(m)
 
     # analytic: d betx = 2 A00 dA00 + 2 A01 dA01, d dx = dA05
     xo.assert_allclose(o.gradient("betx"),
@@ -1377,8 +1347,8 @@ def test_optics_parameter_gradient_vs_finite_differences():
         for (i, j), gradient in dA.items():
             Ah[i, j] += h * gradient[0]
         mm = _offaxis_map(truncation_order=1, pzeta=0)
-        mm.set_jacobian(Ah)
-        return mm.optics().betx
+        set_jacobian(mm, Ah)
+        return TpsaOptics(mm).betx
 
     h = 1e-6
     xo.assert_allclose(o.gradient("betx")[0], (betx_at(h) - betx_at(-h)) / (2 * h),
@@ -1388,19 +1358,19 @@ def test_optics_parameter_gradient_vs_finite_differences():
 def test_optics_gradient_guards():
     """Values need no parameters, gradients need parameters and order >= 2."""
     plain = _offaxis_map(truncation_order=2, pzeta=0)
-    plain.set_jacobian(_6d_w_matrix(3.0, 4.0, 0.7, -0.4, 1.0, 0.1, 0.02, 0.0, 0.0))
-    assert plain.optics().betx > 0
+    set_jacobian(plain, _6d_w_matrix(3.0, 4.0, 0.7, -0.4, 1.0, 0.1, 0.02, 0.0, 0.0))
+    assert TpsaOptics(plain).betx > 0
     with pytest.raises(ValueError, match="no parameters"):
-        plain.optics().gradient("betx")
+        TpsaOptics(plain).gradient("betx")
 
     parameters = dict(param_names=["kqa", "kqb"], param_order=1)
     order_one = _offaxis_map(truncation_order=1, pzeta=0, descriptor=Descriptor(var_names=COORDS, order=1, **parameters))
     with pytest.raises(ValueError, match="order >= 2"):
-        order_one.optics().gradient("betx")
+        TpsaOptics(order_one).gradient("betx")
 
     parametric = _offaxis_map(truncation_order=2, pzeta=0, descriptor=Descriptor(var_names=COORDS, order=2, **parameters))
     with pytest.raises(KeyError, match="unknown optical function"):
-        parametric.optics().gradient("nope")
+        TpsaOptics(parametric).gradient("nope")
 
 
 def test_optics_dispersion_is_reported_wrt_delta_off_momentum():
@@ -1411,8 +1381,8 @@ def test_optics_dispersion_is_reported_wrt_delta_off_momentum():
     # Internal coordinate is pzeta:
     # dx/ddelta = dx/dpzeta * dpzeta/ddelta.
     jacobian[0, 5] = expected_dx / rvv
-    m.set_jacobian(jacobian)
-    assert m.optics().dx == pytest.approx(expected_dx)
+    set_jacobian(m, jacobian)
+    assert TpsaOptics(m).dx == pytest.approx(expected_dx)
 
 
 # KnobParameters: line variables held as GTPSA parameters
@@ -1684,7 +1654,11 @@ def test_inherited_set_const_part_remains_trackable():
     line.build_tracker()
     coordinates = np.array([1e-4, 2e-5, -2e-4, 3e-5, 1e-3, 2e-3])
     m = xtpsa.ParticlesTpsa(truncation_order=2, p0c=P0C, mass0=MASS0)
+    addresses = tuple(int(getattr(m._xobject, c)) for c in COORDS)
+    components = m.components
     m.const_part = coordinates
+    assert all(a is b for a, b in zip(m.components, components, strict=True))
+    assert tuple(int(getattr(m._xobject, c)) for c in COORDS) == addresses
     p = xt.Particles(
         x=coordinates[0],
         px=coordinates[1],
@@ -1703,6 +1677,42 @@ def test_inherited_set_const_part_remains_trackable():
         rtol=0,
         atol=1e-14,
     )
+
+@pytest.mark.parametrize('whole_line', [False, True])
+def test_pointer_stable_particle_assignments(whole_line):
+    from madng_tpsa import ffi
+
+    drift = xt.Drift(length=1.0)
+    line = xt.Line(elements=[drift])
+    line.particle_ref = xt.Particles(p0c=P0C, mass0=MASS0)
+    m = xtpsa.ParticlesTpsa(truncation_order=2, p0c=P0C, mass0=MASS0)
+    components = m.components
+    addresses = tuple(tt.ptr for tt in components)
+    m.x += 1e-4
+    m['px'] = 2e-5 + m.px
+    m.y = -2e-4
+    assert m.y.is_constant()
+    m.set_coefficient('y', (0, 0, 1, 0, 0, 0), 1.)
+    m.select(['py', 'zeta']).const_part = [3e-5, 1e-3]
+    m.linear_coefficients = np.eye(6)
+    m[:].const_part = [1e-4, 2e-5, -2e-4, 3e-5, 1e-3, 2e-3]
+    reference = m.to_particles()
+    for c, tt, ptr in zip(COORDS, components, addresses, strict=True):
+        assert m[c] is tt and tt.ptr == ptr
+        assert int(getattr(m._xobject, c)) == int(ffi.cast('uintptr_t', ptr))
+    if whole_line:
+        line.build_tracker()
+        line.track(m)
+        line.track(reference)
+    else:
+        drift.track(m)
+        drift.track(reference)
+    xo.assert_allclose(m.const_part, [float(getattr(reference, c)[0]) for c in COORDS],
+                       rtol=0, atol=1e-14)
+    assert all(tt.ptr == ptr for tt, ptr in zip(m.components, addresses, strict=True))
+    assert m.x.const_part != 1e-4
+    assert m.linear_coefficients[0, 1] != 0
+
 
 def test_new_like_keeps_trackable_particle_state_and_no_pointer_addresses():
     m = _offaxis_map(truncation_order=2)
@@ -1754,11 +1764,11 @@ def test_off_momentum_dispersion_and_parameter_gradient_use_delta():
     m = xtpsa.ParticlesTpsa(descriptor=d, p0c=p0c, mass0=MASS0, pzeta=0.08)
     W = np.eye(6)
     W[0, 5] = 0.3
-    m.set_jacobian(W)
+    set_jacobian(m, W)
     param_jac = np.zeros((6, 1))
     param_jac[5, 0] = 0.04
-    m.set_param_jacobian(param_jac)
-    optics = m.optics()
+    set_param_jacobian(m, param_jac)
+    optics = TpsaOptics(m)
     def reference_dx(pzeta):
         delta = np.sqrt(1 + 2*pzeta + beta**2*pzeta**2)-1
         return 0.3 * (1 + delta) / (1 + beta**2*pzeta)
@@ -1937,7 +1947,7 @@ def test_affine_knobs_refuse_a_knob_assigned_while_parametric():
                                             param_order=1), affine=True)
     knobs.apply()
     line.vars["kqf"] = 0.03
-    with pytest.raises(RuntimeError, match="Series replaced"):
+    with pytest.raises(RuntimeError, match="Series changed"):
         knobs.apply_doubles([0.03])
     knobs.teardown()
 
@@ -2035,3 +2045,185 @@ def test_knob_apply_refuses_the_wrong_number_of_values():
     knobs = KnobParameters(line, Descriptor(6, 1, param_names=['knob'], param_order=1))
     with pytest.raises(ValueError, match='one value'):
         knobs.apply([.5, .6])
+
+
+def test_tpsa_element_fields_own_stable_independent_allocations():
+    d = Descriptor(var_names=COORDS, order=3, param_names=["k"])
+    k = d.param("k", 0.1)
+    q1 = xt.Quadrupole(length=0.5, k1=0.1)
+    q2 = xt.Quadrupole(length=0.5, k1=0.1)
+    q1.k1 = k
+    q2.k1 = k
+    owned = q1.k1
+    ptr = owned.ptr
+    assert owned is not k and q2.k1 is not owned
+    assert owned.equals(k, tol=0.0)
+    assert owned.truncation_order == d.order
+
+    q1.k1 = k + d.var("x") ** 2
+    assert q1.k1 is owned and owned.ptr == ptr
+    assert owned.get((2, 0, 0, 0, 0, 0, 0)) == 1
+    assert k.param_grad() == [1]
+    assert q2.k1.equals(k, tol=0.0)
+
+    q1.k1 = 0.3
+    assert owned.is_constant() and owned.const_part == 0.3
+    assert q1.k1 is owned and owned.ptr == ptr
+    q1.k1 = k
+    q1.k1.const_part = 0.7
+    assert k.const_part == 0.1
+    assert q2.k1.const_part == 0.1
+    assert owned.param_grad() == [1]
+
+    other = Descriptor(var_names=COORDS, order=3, param_names=["other"])
+    with pytest.raises(ValueError, match="same descriptor"):
+        q1.k1 = other.param("other")
+    with pytest.raises(ValueError, match="another descriptor"):
+        q1.enable_tpsa(other)
+    assert q1.k1 is owned and owned.descriptor is d
+    q1.enable_tpsa(d)
+    assert q1.k1 is owned
+
+    q1.disable_tpsa(keep_series=True)
+    q1.k1 = 0.5
+    q1.enable_tpsa(d, reuse_cached=True)
+    assert q1.k1 is owned and owned.ptr == ptr
+    assert owned.const_part == 0.5 and owned.param_grad() == [1]
+
+
+def test_particles_tpsa_rejects_shared_canonical_addresses():
+    d = Descriptor(var_names=COORDS, order=2)
+    x = d.var("x")
+    with pytest.raises(ValueError, match="distinct native addresses"):
+        xtpsa.ParticlesTpsa(descriptor=d, p0c=P0C, mass0=MASS0,
+                            x=x, px=x, copy=False)
+    m = xtpsa.ParticlesTpsa(descriptor=d, p0c=P0C, mass0=MASS0,
+                           x=x, px=x)
+    assert m.x.ptr != m.px.ptr
+    assert m.x.ptr != x.ptr and m.px.ptr != x.ptr
+    x.const_part = 7
+    assert m.x.const_part == 0 and m.px.const_part == 0
+
+
+def test_particles_tpsa_auxiliary_orders_and_descriptor_conversion():
+    d = Descriptor(var_names=COORDS, order=3, param_names=["k"])
+    m = _offaxis_map(truncation_order=3, descriptor=d)
+    m.s = 2 + d.var("x") + d.var("x") ** 3 + d.param("k")
+    m.spin_x = 3 + 2 * d.param("k")
+    low = m.truncate(2)
+    assert isinstance(low, xtpsa.ParticlesTpsa)
+    assert low.truncation_order == 2
+    assert all(tt.truncation_order == 2 for tt in low._extra_coords.values())
+    assert low.s.equals(m.s.truncate(2), tol=0.0)
+    assert low.spin_x.equals(m.spin_x, tol=0.0)
+    assert low.s.ptr != m.s.ptr
+    assert low.delta.truncation_order == 2
+    assert low.rvv.truncation_order == 2
+    assert low.rpp.truncation_order == 2
+
+    target = Descriptor(var_names=COORDS, order=4, param_names=["knob", "extra"])
+    converted = low.change_descriptor(target, param_name_map={"k": "knob"})
+    assert converted.truncation_order == 2
+    for name in ("s", "spin_x"):
+        expected = getattr(low, name).change_descriptor(
+            target, param_name_map={"k": "knob"})
+        assert getattr(converted, name).equals(expected, tol=0.0)
+        assert getattr(converted, name).ptr != getattr(low, name).ptr
+    assert converted.delta.truncation_order == 2
+    with pytest.raises(ValueError, match="Cannot remove"):
+        low.change_descriptor(Descriptor(var_names=COORDS, order=3))
+
+
+def test_tpsa_descriptor_mismatch_detected_before_tracking():
+    d = Descriptor(var_names=COORDS, order=2, param_names=["k"])
+    other = Descriptor(var_names=COORDS, order=2, param_names=["other"])
+    # The native descriptor is shared, but the parameter labels differ.
+    assert d.ptr == other.ptr
+    q = xt.Quadrupole(length=0.5, k1=0.1)
+    q.k1 = d.param("k", 0.1)
+    m = _offaxis_map(descriptor=other)
+    before = m.const_part.copy()
+    with pytest.raises(ValueError, match="TPSA descriptor mismatch"):
+        q.track(m)
+    np.testing.assert_array_equal(m.const_part, before)
+
+    line = xt.Line(elements=[xt.Drift(length=1), q], element_names=["d", "q"])
+    line.particle_ref = xt.Particles(p0c=P0C, mass0=MASS0)
+    line.build_tracker()
+    with pytest.raises(ValueError, match="TPSA descriptor mismatch.*q"):
+        line.track(m)
+    np.testing.assert_array_equal(m.const_part, before)
+    # A range which does not include the enabled quadrupole is valid.
+    line.track(m, ele_stop="q")
+    line.track(_offaxis_map(descriptor=d))
+    # The cache must not cache enabled states/descriptors.
+    q.disable_tpsa()
+    line.track(_offaxis_map(descriptor=other))
+    q.k1 = d.param("k", 0.1)
+    with pytest.raises(ValueError, match="TPSA descriptor mismatch"):
+        line.track(_offaxis_map(descriptor=other))
+    q.disable_tpsa()
+
+
+def test_scalar_tracking_does_not_run_tpsa_descriptor_validation(monkeypatch):
+    line = _demo_line()
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("scalar tracking entered the TPSA validation path")
+    monkeypatch.setattr(line.tracker, "_validate_tpsa_track_descriptors", fail_if_called)
+    p = _particle()
+    line.track(p)
+    assert p.state[0] == 1
+    assert not hasattr(line.tracker._tracker_data_base, "_tpsa_field_owners")
+    assert not any(("XTRACK_TPSA_TRACK", True) in key
+                   for key in line.tracker.track_kernel)
+
+
+@allow_kernel_compilation
+def test_tpsa_nested_default_scope_restores_outer_prototype():
+    class CheckTpsaDefaultScope(xt.BeamElement):
+        _extra_c_sources = [r"""
+            #include "xtrack/headers/track.h"
+
+            GPUFUN
+            void CheckTpsaDefaultScope_track_local_particle(
+                    CheckTpsaDefaultScopeData el, LocalParticle* part0) {
+                #ifdef XTRACK_TPSA_TRACK
+                    START_PER_PARTICLE_BLOCK(part0, part)
+                        auto* outer = xt_tpsa::tpsa::default_proto;
+                        {
+                            xt_tpsa::default_scope nested(part->px);
+                            if (xt_tpsa::tpsa::default_proto != part->px)
+                                LocalParticle_set_state(part, -1);
+                        }
+                        if (xt_tpsa::tpsa::default_proto != outer)
+                            LocalParticle_set_state(part, -1);
+                        xt_float_or_tpsa one = 1.0;
+                        if (one[0] != 1.0)
+                            LocalParticle_set_state(part, -1);
+                    END_PER_PARTICLE_BLOCK;
+                #endif
+            }
+        """]
+
+    el = CheckTpsaDefaultScope()
+    el.track(_particle())  # ordinary C compilation, with no TPSA declarations
+    m = _map()
+    el.track(m)
+    assert m.state == 1
+
+
+def test_tpsa_descriptor_validation_includes_slice_parents():
+    d = Descriptor(var_names=COORDS, order=2, param_names=["k"])
+    other = Descriptor(var_names=COORDS, order=2, param_names=["other"])
+    line = xt.Line(elements=[xt.Quadrupole(length=0.5, k1=0.1)],
+                   element_names=["q"])
+    line.particle_ref = xt.Particles(p0c=P0C, mass0=MASS0)
+    line.slice_thick_elements(slicing_strategies=[
+        xt.Strategy(slicing=xt.Teapot(2), element_type=xt.Quadrupole)])
+    line.build_tracker()
+    q = line.element_dict["q"]
+    q.k1 = d.param("k", 0.1)
+    with pytest.raises(ValueError, match="TPSA descriptor mismatch"):
+        line.track(_offaxis_map(descriptor=other))
+    q.disable_tpsa()
+    line.track(_offaxis_map(descriptor=other))

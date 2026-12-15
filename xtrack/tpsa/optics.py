@@ -61,7 +61,7 @@ class TpsaOptics:
             monos[:, j] = 1
             for k in range(self._num_params):
                 monos[k, self._num_vars + k] += 1
-            v = np.atleast_1d(self._map.coefficient(i, monos))
+            v = np.atleast_1d([self._map[i].get(mono) for mono in monos])
             self._dJ[(i, j)] = v
         return v
 

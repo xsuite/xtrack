@@ -111,12 +111,19 @@ namespace xt_tpsa {
 // Keep this scope alive for the full lifetime of TPSA tracking, or for any
 // other operation that may construct xt_tpsa::tpsa values from scalar constants.
 struct default_scope {
-    default_scope(tpsa_t* proto) {
+    explicit default_scope(tpsa_t* proto)
+        : previous_proto(tpsa::default_proto) {
         tpsa::default_proto = proto;
     }
     ~default_scope() {
-        tpsa::default_proto = nullptr;
+        tpsa::default_proto = previous_proto;
     }
+
+    default_scope(const default_scope&) = delete;
+    default_scope& operator=(const default_scope&) = delete;
+
+private:
+    tpsa_t* previous_proto;
 };
 }
 

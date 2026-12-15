@@ -199,7 +199,7 @@ class MultiElementMonitor(xt.BeamElement):
 
     def map_at(self, obs_name, turn=None):
         """The full TPSA map recorded at a location, sharing the series."""
-        return TpsaMap(self._recorded_maps(turn)[self._obs_index(obs_name)])
+        return TpsaMap(self._recorded_maps(turn)[self._obs_index(obs_name)], copy=False)
 
     def optics_at(self, obs_name, turn=None):
         """Twiss observables of a recorded map, with the beta0 recorded there."""
