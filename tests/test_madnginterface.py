@@ -155,11 +155,10 @@ def test_madng_survey():
                             'hllhc15_thick/lhc_thick_with_knobs.json')
     survey = line.madng_survey()
 
-    # Check that columns exist:
+    # Check required columns and allow additional MAD-NG metadata.
     SURVEY_COLS = ['X', 'Y', 'Z', 'theta', 'phi', 'psi', 'name', 's', 'length', 'slc',
-                   'turn', 'tdir', 'eidx', 'ename', 'element_type', 'angle', 'tilt']
+                   'turn', 'tdir', 'eidx', 'sidx', 'ename', 'element_type', 'angle', 'tilt']
     assert isinstance(survey, xt.survey.SurveyTable)
-    assert len(survey.cols) == len(SURVEY_COLS)
     for col in SURVEY_COLS:
         assert col in survey.cols, f"Column '{col}' not found in survey"
 

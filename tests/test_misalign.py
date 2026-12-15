@@ -254,7 +254,7 @@ def test_misalign_vs_madng(angle, tilt):
     mng['length'] = length
     mng['dx'] = dx
     mng['dy'] = dy
-    mng['ds'] = ds
+    mng['dz'] = ds
     mng['theta'] = theta
     mng['phi'] = phi
     mng['psi'] = psi
@@ -274,7 +274,7 @@ def test_misalign_vs_madng(angle, tilt):
     local misalign = {
         dx=dx,
         dy=dy,
-        ds=ds,
+        dz=dz,
         dtheta=theta,
         dphi=phi,
         dpsi=psi,
