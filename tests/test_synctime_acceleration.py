@@ -920,6 +920,7 @@ def test_synctime_frame_precision_at_large_reference_time(test_context):
 @pytest.mark.parametrize('element_type, voltage_attr', [
     (xt.Cavity, 'voltage'),
     (xt.CrabCavity, 'crab_voltage'),
+    (xt.MagnetOverlappedCavity, 'voltage'),
 ])
 def test_synctime_sliced_rf_cavity_on_ramp(mode, element_type, voltage_attr):
     results = []
@@ -953,3 +954,26 @@ def test_synctime_sliced_rf_cavity_on_ramp(mode, element_type, voltage_attr):
     assert results[1][1] < 0
     assert results[1][2] == 1
     xo.assert_allclose(results[0], results[1], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('element_type, kwargs', [
+    (xt.Cavity, dict(model='_phase-resolved')),
+    (xt.Cavity, dict(model='adaptive')),
+    (xt.MagnetOverlappedCavity, dict(model='_phase-resolved')),
+    (xt.FieldExpansionCavity, dict(wave_numbers=[20.], amplitudes=[1.])),
+])
+def test_synctime_installation_before_rf_field_models(element_type, kwargs):
+    line = xt.Line(elements={
+        'd0': xt.Drift(length=1.),
+        'rf': element_type(length=.3, frequency=1e9, voltage=1e6, **kwargs),
+        'd1': xt.Drift(length=1.),
+    })
+    sliced = line.copy()
+    sliced.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'),
+                                              element_type=element_type)],
+                                with_progress=False)
+    for layout, names in ((line, ['rf']), (sliced, ['rf..0', 'rf..1'])):
+        st.install_sync_time_at_collective_elements(layout, with_progress=False)
+        for name in names:
+            before = layout.element_names[layout.element_names.index(name) - 1]
+            assert isinstance(layout[before], st.SyncTime)

@@ -8,7 +8,9 @@ from ..general import DEPRECATION_INFO_PREP_1_0
 from warnings import warn
 import xobjects as xo
 import xtrack as xt
+from ..random import RandomExponential, RandomUniformAccurate
 from ._common import (
+    SynchrotronRadiationRecord,
     _HasIntegrator,
     _HasModelRF,
     _NOEXPR_FIELDS,
@@ -48,6 +50,10 @@ class CrabCavity(_HasModelRF, _HasIntegrator, BeamElement):
             'num_multipole_kicks', 'num_kicks').replace('multipole kicks', 'kicks'),
         _for_docstring_alignment, '\n',
         _docstring_general_notes, '\n\n'])
+
+    # The RF code's radiation: its random numbers and record.
+    _depends_on = [RandomUniformAccurate, RandomExponential]
+    _internal_record_class = SynchrotronRadiationRecord
 
     isthick = True
     has_backtrack = True

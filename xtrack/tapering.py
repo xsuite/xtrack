@@ -2,6 +2,7 @@ import numpy as np
 from scipy.constants import c as clight
 
 from .general import _print
+from .beam_elements.cavity import _PHASE_RESOLVED
 
 import xtrack as xt
 import xobjects as xo
@@ -23,7 +24,8 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
     ele_type = line.tracker._tracker_data_base._line_table.element_type
     ele_type_set = set(ele_type)
     for et in ele_type_set:
-        if 'SliceCavity' in et:
+        if any(f'Slice{name}' in et for name in ('Cavity', 'MagnetOverlappedCavity',
+                                                 'FieldExpansionCavity')):
             raise ValueError(
                 f"Element type '{et}' is not supported for radiation energy "
                 "loss compensation.")
@@ -67,6 +69,10 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
     voltage = cache['_own_voltage'].multisetter.get_values()
     cav_active = voltage != 0
     cavity_mask = cache['_own_voltage'].mask
+    reclose_rf = taper_all and any(
+        getattr(cavity, '_model', 0) >= _PHASE_RESOLVED
+        or isinstance(cavity, xt.FieldExpansionCavity)
+        for cavity in line.get(np.array(line.element_names)[cavity_mask][cav_active]))
     phase_setter = cache['_own_phase_taper'].multisetter
     phase_original = phase_setter.get_values().copy()
     base_phase = (cache['_own_phase'].multisetter.get_values()
@@ -127,7 +133,12 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
             particle_on_co_guess = particle_on_co_no_rad.copy()
 
             for i_iter in range(max_iter):
-                if taper_all:
+                if reclose_rf:
+                    # The transverse RF forces depend on the RF phase.
+                    particle_on_co = line.find_closed_orbit(
+                        method='4d', delta0=delta_start, zeta0=0,
+                        co_guess=particle_on_co_guess)
+                elif taper_all:
                     # Automatic tapering follows the tracked momentum without
                     # repeating the transverse closed-orbit search.
                     particle_on_co = particle_on_co_no_rad.copy()
@@ -150,6 +161,8 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
                 energy_change = np.diff(mon.ptau[0]) * p0c
                 current_rf_energy_gain = energy_change[cavity_mask]
                 current_total_energy_loss = -energy_change[~cavity_mask].sum()
+                current_total_energy_loss -= current_rf_energy_gain[~cav_active].sum()
+                current_rf_energy_gain[~cav_active] = 0.
                 target_rf_energy_gain = current_total_energy_loss * partition
                 delta_mean = xt.twiss.trapz(mon.delta[0], mon.s[0]) / line_length
                 energy_error = (mon.ptau[0, -1] - mon.ptau[0, 0]) * p0c

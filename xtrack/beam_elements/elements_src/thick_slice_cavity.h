@@ -12,6 +12,12 @@
 #include "xtrack/beam_elements/elements_src/track_rf.h"
 
 GPUFUN
+double ThickSliceCavityData_get_slice_offset(ThickSliceCavityData el) {
+    return ThickSliceCavityData_get__slice_offset_fraction(el)
+        * ThickSliceCavityData_get__parent_length(el);
+}
+
+GPUFUN
 void ThickSliceCavity_track_local_particle(ThickSliceCavityData el, LocalParticle* part0)
 {
     track_rf_particles(
@@ -39,13 +45,20 @@ void ThickSliceCavity_track_local_particle(ThickSliceCavityData el, LocalParticl
         /*default_model*/         6, // drift-kick-drift-expanded
         /*integrator*/            ThickSliceCavityData_get__parent_integrator(el),
         /*default_integrator*/    3, // Uniform
-        /*radiation_flag*/        0, // not used here
-        /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_flag*/        ThickSliceCavityData_get_radiation_flag(el),
+        /*radiation_flag_parent*/ ThickSliceCavityData_get__parent_radiation_flag(el),
+        /*radiation_record*/      (SynchrotronRadiationRecordData) ThickSliceCavityData_getp_internal_record(el, part0),
         /*lag_taper*/             ThickSliceCavityData_get__parent_lag_taper(el),
         /*phase_taper*/           ThickSliceCavityData_get__parent_phase_taper(el),
         /*body_active*/           1,
-        /*edge_entry_active*/     0, // not used here
-        /*edge_exit_active*/      0  // not used here
+        /*edge_entry_active*/     ThickSliceCavityData_get__parent__rf_edge_entry_active(el),
+        /*edge_exit_active*/      ThickSliceCavityData_get__parent__rf_edge_exit_active(el),
+        /*counter_amplitude*/     ThickSliceCavityData_get__parent_counter_wave_amplitude(el),
+        /*counter_phase*/         ThickSliceCavityData_get__parent_counter_wave_phase(el),
+        /*n_cells*/               ThickSliceCavityData_get__parent_n_cells(el),
+        /*radial_order*/          ThickSliceCavityData_get__parent_radial_order(el),
+        /*rf_reversed*/           ThickSliceCavityData_get__parent__rf_reversed(el),
+        /*slice_offset*/          ThickSliceCavityData_get_slice_offset(el)
     );
 
 }

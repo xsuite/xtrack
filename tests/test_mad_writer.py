@@ -236,3 +236,13 @@ def test_mad_writer_rfmultipole_not_supported():
     with pytest.raises(NotImplementedError,
                        match='Conversion of xtrack RFMultipole to mad-x not supported'):
         line.to_madx_sequence('seq')
+
+
+@pytest.mark.parametrize('sliced', [False, True])
+def test_mad_writer_cavity_field_model_not_supported(sliced):
+    line = xt.Line(elements={'rf': xt.Cavity(length=.3, frequency=1e9, voltage=1e6,
+                    model='_phase-resolved', n_cells=2, counter_wave_amplitude=.4)})
+    if sliced:
+        line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))])
+    with pytest.raises(NotImplementedError, match='Conversion of Cavity model'):
+        line.to_madx_sequence('seq')

@@ -66,6 +66,9 @@ def _extract_sr_distribution_properties(twiss_res):
 
     ptau_co = twiss_res['ptau']
     dl = twiss_res['length'] * (twiss_res['radiation_flag'] == 1)
+    excluded = twiss_res._data.get('_radiation_diffusion_excluded')
+    if excluded is not None:
+        dl[excluded] = 0.
 
     pco = twiss_res['particle_on_co']
     mass0 = pco.mass0

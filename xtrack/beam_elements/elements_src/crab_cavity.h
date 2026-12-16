@@ -38,11 +38,18 @@ void CrabCavity_track_local_particle(CrabCavityData el, LocalParticle* part0)
         /*default_integrator*/    3, // Uniform
         /*radiation_flag*/        0, // not used here
         /*radiation_flag_parent*/ 0, // not used here
+        /*radiation_record*/      NULL,
         /*lag_taper*/             CrabCavityData_get_lag_taper(el),
         /*phase_taper*/           CrabCavityData_get_phase_taper(el),
         /*body_active*/           1,
         /*edge_entry_active*/     0, // not used here
-        /*edge_exit_active*/      0  // not used here
+        /*edge_exit_active*/      0, // not used here
+        /*counter_wave_amplitude*/ 0., // not used here
+        /*counter_wave_phase*/    0., // not used here
+        /*n_cells*/               0, // not used here
+        /*radial_order*/          0, // not used here
+        /*rf_reversed*/           0, // not used here
+        /*slice_offset*/          0.
     );
 
 }

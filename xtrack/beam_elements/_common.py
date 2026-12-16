@@ -47,6 +47,8 @@ _INDEX_TO_INTEGRATOR = {
     3: 'uniform',
     4: 'yoshida-4',
     5: 'yoshida-8',
+    6: '_gauss-4',
+    7: '_gauss-6',
 }
 
 _INTEGRATOR_TO_INDEX = {k: v for v, k in _INDEX_TO_INTEGRATOR.items()}
@@ -210,6 +212,9 @@ class _HasIntegrator:
     """
     ).strip()
 
+    _available_integrators = ('adaptive', 'teapot', 'yoshida-6', 'uniform',
+                              'yoshida-4', 'yoshida-8')
+
     @property
     def integrator(self):
         return _INDEX_TO_INTEGRATOR[self._integrator]
@@ -225,15 +230,14 @@ class _HasIntegrator:
                 FutureWarning,
             )
             value = 'yoshida-6'
-        try:
-            self._integrator = _INTEGRATOR_TO_INDEX[value]
-        except KeyError:
+        if value not in self._available_integrators:
             raise ValueError(f'Invalid integrator: {value}')
+        self._integrator = _INTEGRATOR_TO_INDEX[value]
 
     _default_integrator = _INDEX_TO_INTEGRATOR[0]
 
-    @staticmethod
-    def get_available_integrators():
+    @classmethod
+    def get_available_integrators(cls):
         """Get list of available integrators for this element.
 
         Returns
@@ -241,8 +245,7 @@ class _HasIntegrator:
         List[str]
             List of available integrators.
         """
-        out = [kk for kk in _INTEGRATOR_TO_INDEX]
-        return out
+        return list(cls._available_integrators)
 
 class _HasModelDrift:
 
