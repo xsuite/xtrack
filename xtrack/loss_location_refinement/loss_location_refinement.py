@@ -130,6 +130,7 @@ class LossLocationRefinement:
         if i_apertures is None:
             i_apertures = self.i_apertures
 
+        skipped_elements = []
         for i_ap in i_apertures:
             if np.any((particles.at_element==i_ap) & (particles.state==0)):
 
@@ -144,10 +145,13 @@ class LossLocationRefinement:
                 i_aper_0 = self.i_apertures[self.i_apertures.index(i_ap) - 1]
                 logger.debug(f'i_aper_1={i_aper_1}, i_aper_0={i_aper_0}')
 
-                for ii in range(i_aper_0, i_aper_1):
-                    ee = self._original_line[ii]
-                    if _skip_in_loss_location_refinement(ee, self._original_line):
-                        return
+                names = self._original_line.element_names
+                skipped = [nn for nn in names[i_aper_0:i_aper_1]
+                           if _skip_in_loss_location_refinement(
+                               self._original_line[nn], self._original_line)]
+                if skipped:
+                    skipped_elements.append(skipped[0])
+                    continue
 
                 s0, s1, _ = generate_interp_aperture_locations(self.line,
                                                    i_aper_0, i_aper_1, self.ds)
@@ -209,6 +213,13 @@ class LossLocationRefinement:
                         oo = self.line.env._element_dict[nn]._xobject._offset
                         self.line._buffer.free(oo, sz)
                         del self.line.env._element_dict[nn]
+
+        if skipped_elements:
+            shown = ', '.join(skipped_elements[:5])
+            if len(skipped_elements) > 5:
+                shown += ', ...'
+            logger.info(f'Losses at {len(skipped_elements)} apertures not refined')
+            logger.info(f'Elements skipped in loss location refinement: {shown}')
 
 
 def check_for_active_shifts_and_rotations(line, i_aper_0, i_aper_1):
