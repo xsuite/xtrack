@@ -568,9 +568,14 @@ def plot_pipe_3d(
         ring_plot = np.vstack([ring_plot, ring_plot[0]])
         ax.plot(ring_plot[:, 0], ring_plot[:, 1], ring_plot[:, 2], color=colour, linewidth=1.0)
 
-    for line in solid.longitudinal_lines:
-        line_plot = line[:, [2, 0, 1]]
-        ax.plot(line_plot[:, 0], line_plot[:, 1], line_plot[:, 2], color=colour, linewidth=0.35, alpha=0.6)
+    if solid.longitudinal_lines:
+        # NaNs keep the guides separate within a single Line3D artist.
+        gap = np.full((1, 3), np.nan)
+        guides = np.concatenate([
+            points for line in solid.longitudinal_lines for points in (line, gap)
+        ])
+        x, y, z = guides.T
+        ax.plot(z, x, y, color=colour, linewidth=0.35, alpha=0.6)
 
     axis_plot = solid.axis[:, [2, 0, 1]]
     ax.plot(axis_plot[:, 0], axis_plot[:, 1], axis_plot[:, 2], color=colour, linestyle='--', label='pipe axis')
