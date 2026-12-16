@@ -973,6 +973,21 @@ def test_get_pipe_table_handles_regular_and_wrapped_pipes(test_context):
     assert wrapped.s_span_start > wrapped.s_span_end
 
 
+@pytest.mark.parametrize('is_ring, expected', [
+    (False, [[1], [1, 3], [1], [0, 1], [0], []]),
+    (True, [[1, 2], [1, 2, 3], [1], [0, 1], [0], [2]]),
+])
+def test_covering_pipe_spans(is_ring, expected):
+    from xtrack.aperture.aperture import _pipe_rows_covering_s
+
+    # Overlapping and nested spans, plus one spanning the ring seam.
+    starts = np.array([3., 0., 9., 1.])
+    ends = np.array([5., 4., 1., 2.])
+    positions = [0., 1., 2.5, 4., 5., 9.5]
+    rows = _pipe_rows_covering_s(starts, ends, positions, is_ring=is_ring, tol=1e-10)
+    assert [row.tolist() for row in rows] == expected
+
+
 @requires_context('ContextCpu')
 def test_installed_pipe_names_at_ring_transitions():
     line, model = _make_pipe_table_test_ring(

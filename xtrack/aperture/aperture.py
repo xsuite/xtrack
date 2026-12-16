@@ -107,6 +107,36 @@ def _split_wrapped_s_interval(
     return [(start, end)]
 
 
+def _pipe_rows_covering_s(starts, ends, positions, *, is_ring, tol):
+    """
+    Yield pipe table rows whose spans contain each requested s.
+    """
+    lower = starts - tol
+    upper = ends + tol
+    forward = starts <= ends
+    forward_rows = np.flatnonzero(forward)
+    forward_rows = forward_rows[np.argsort(starts[forward_rows], kind='stable')]
+    other_rows = np.flatnonzero(~forward)
+
+    # Exclude spans ending before s or starting after s. The running maximum
+    # is needed because ends need not be sorted when starts are sorted.
+    max_ends = np.maximum.accumulate(upper[forward_rows])
+    first_possible = np.searchsorted(max_ends, positions, side='left')
+    past_last_possible = np.searchsorted(lower[forward_rows], positions, side='right')
+
+    for s, first, stop in zip(positions, first_possible, past_last_possible):
+        # Non-forward spans (including ring wraps) still use the original test.
+        rows = np.concatenate((forward_rows[first:stop], other_rows))
+        starts_before = lower[rows] <= s
+        ends_after = s <= upper[rows]
+        inside = starts_before & ends_after
+        if is_ring:
+            wrapped = starts[rows] > ends[rows]
+            inside |= wrapped & (starts_before | ends_after)
+        # Return the original pipe table order, not the search order.
+        yield np.sort(rows[inside])
+
+
 _aperture_doc_groups = GroupedAPICollector([
     "Construction",
     "Loading and Serialization",
@@ -1931,22 +1961,22 @@ class LineAperture:
         # The pipe table is ordered by longitudinal start, including on rings.
         ordered_starts = table.s_start
         period = self.line.get_length() if self.is_ring else None
-        tol = 1e-10
-        for s in positions:
-            if self._aperture_bounds.count == 1:
-                # The section kernel projects the only bound onto any requested plane.
+        if self._aperture_bounds.count == 1:
+            # The section kernel projects the only bound onto any requested plane.
+            for _ in positions:
                 yield [int(self._aperture_bounds.pipe_position_indices[0])]
-                continue
-            if period:
-                s %= period
-            inside = (starts - tol <= s) & (s <= ends + tol)
-            if self.is_ring:
-                inside |= ((starts > ends) & ((s >= starts - tol) | (s <= ends + tol)))
-            if inside.any():
-                covered = indices[inside]
+            return
+
+        tol = 1e-10
+        positions = [s % period for s in positions] if period else list(positions)
+        covering_rows = _pipe_rows_covering_s(
+            starts, ends, positions, is_ring=self.is_ring, tol=tol)
+        for s, rows in zip(positions, covering_rows):
+            if len(rows):
+                covered = indices[rows]
                 if self.is_ring and len(covered) > 1:
                     # A pipe crossing s=0 comes before one starting on this lap.
-                    wrapped = starts[inside] > s + tol
+                    wrapped = starts[rows] > s + tol
                     covered = np.r_[covered[wrapped], covered[~wrapped]]
                 yield list(covered)
                 continue
