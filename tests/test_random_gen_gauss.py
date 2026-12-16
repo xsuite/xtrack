@@ -97,3 +97,34 @@ def test_reproducibility(test_context):
         results2 = ran.generate(n_samples=n_samples_per_seed*n_seeds, particles=part2)
         results2 = test_context.nparray_from_context_array(results2)
         assert np.all(results1 == results2)
+
+
+@for_all_test_contexts
+@allow_kernel_compilation
+def test_unseeded_particles_do_not_hang(test_context):
+    part = xp.Particles(_context=test_context, p0c=6.5e12, x=[0.0, 0.0])
+    assert not part._has_valid_rng_state()
+
+    class UnseededNormalElement(xt.BeamElement):
+        _xofields = {'dummy': xo.Float64}
+        _depends_on = [xt.RandomNormal]
+        _extra_c_sources = [
+            '''
+                #include "xtrack/headers/track.h"
+
+                GPUFUN
+                void UnseededNormalElement_track_local_particle(
+                        UnseededNormalElementData el, LocalParticle* part0){
+                    START_PER_PARTICLE_BLOCK(part0, part);
+                        double rr = RandomNormal_generate(part);
+                        LocalParticle_set_x(part, rr);
+                    END_PER_PARTICLE_BLOCK;
+                }
+            '''
+        ]
+
+    telem = UnseededNormalElement(_context=test_context)
+    telem.track(part)
+
+    state = test_context.nparray_from_context_array(part.state)
+    assert np.all(state == -20)  # RNG_ERR_SEEDS_NOT_SET
