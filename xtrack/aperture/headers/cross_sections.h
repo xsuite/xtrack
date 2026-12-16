@@ -623,24 +623,26 @@ int64_t cross_section_at_s(
         projection).
     */
     if (num_bounds < 2) {
+        if (!poly_at_s && !out_min_x && !out_max_x && !out_min_y && !out_max_y) {
+            return active_idx;
+        }
+
         const Point2D* poly_here = NULL;
         Pose pose_here;
         get_aperture_polygon_and_pose(model, aperture_env, profile_polys, bounds,
             survey, bound_idx, world_in_pipe, &poly_here, &pose_here);
 
-        if (poly_at_s) {
-            project_3d_polygon_to_plane(poly_here, pose_here, pipe_in_plane, len_points,
-                poly_at_s);
-        }
-        for (uint32_t j = 0; j + 1 < len_points; j++) {
-            update_axis_extents_for_segment(
-                poly_at_s ? poly_at_s[j] : (Point2D){NAN, NAN},
-                poly_at_s ? poly_at_s[j + 1] : (Point2D){NAN, NAN},
-                out_min_x,
-                out_max_x,
-                out_min_y,
-                out_max_y
-            );
+        // Extents need the projected vertices even without polygon output.
+        Point2D previous;
+        for (uint32_t j = 0; j < len_points; j++) {
+            Point2D point;
+            project_3d_polygon_to_plane(&poly_here[j], pose_here, pipe_in_plane, 1, &point);
+            if (poly_at_s) poly_at_s[j] = point;
+            if (j > 0) {
+                update_axis_extents_for_segment(previous, point,
+                    out_min_x, out_max_x, out_min_y, out_max_y);
+            }
+            previous = point;
         }
         if (out_is_convex && poly_at_s)
             *out_is_convex = polygon_is_convex(poly_at_s, len_points);

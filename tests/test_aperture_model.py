@@ -2926,7 +2926,8 @@ def test_cross_sections_at_s_curved_type_preserves_profile_shape(test_context):
 
 
 @for_all_test_contexts(excluding=('ContextPyopencl', 'ContextCupy'))
-def test_cross_sections_at_s_returns_axis_extents(test_context):
+@pytest.mark.parametrize('profile_positions', [(0.0,), (0.0, 1.0)], ids=['single', 'two'])
+def test_cross_sections_at_s_returns_axis_extents(test_context, profile_positions):
     env = xt.Environment()
     line = env.new_line(name='line', components=[env.new('drift', xt.Drift, length=1.0)])
     sv = line.survey()
@@ -2945,8 +2946,7 @@ def test_cross_sections_at_s_returns_axis_extents(test_context):
             Pipe(
                 curvature=0.0,
                 positions=[
-                    ProfilePosition(profile_index=0, shift_s=0.0),
-                    ProfilePosition(profile_index=0, shift_s=1.0),
+                    ProfilePosition(profile_index=0, shift_s=s) for s in profile_positions
                 ],
             ),
         ],
