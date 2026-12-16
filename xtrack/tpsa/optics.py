@@ -82,6 +82,16 @@ class TpsaOptics:
         self._init_coefficients(jacobian, mixed, pzeta, pzeta_grad, beta0,
                                 map.descriptor.param_names, map.truncation_order, names)
 
+    @classmethod
+    def from_coefficients(cls, jacobian, mixed, pzeta, pzeta_grad, beta0,
+                          param_names, order, quantities=None):
+        """Construct an optics snapshot from selected numerical coefficients."""
+        names = cls._NAMES if quantities is None else tuple(quantities)
+        result = cls.__new__(cls)
+        result._init_coefficients(jacobian, mixed, pzeta, pzeta_grad, beta0,
+                                  param_names, order, names)
+        return result
+
     def _init_coefficients(self, jacobian, mixed, pzeta, pzeta_grad, beta0,
                            param_names, order, names):
         self.param_names = tuple(param_names)

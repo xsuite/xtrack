@@ -15,7 +15,7 @@ import numpy as np
 from madng_tpsa import Descriptor, lib
 import xtrack as xt
 
-from .optics import TpsaOptics
+from .optics import TpsaOptics, _optics_entries
 from .knobs import KnobParameters, _scalar_value
 from .particles import ParticlesTpsa, COORDS
 from ..match import Action, TargetRelPhaseAdvance
@@ -33,7 +33,7 @@ class ActionTpsaTrack(Action):
 
     ``vary_names`` are held as parametric maps (``KnobParameters``). The dependencies are
     resolved by propagating through xdeps into the element strengths. The map is tracked once through
-    the range, recording the full map at every target location.
+    the range, recording only the coefficients needed by the targets.
     Values come from ``TpsaOptics``, from which the Jacobian is read.
     This propagates a fixed initial orbit and W-matrix from the reference Twiss
     solution, not a new periodic closed orbit or periodic W-matrix at each
@@ -66,6 +66,9 @@ class ActionTpsaTrack(Action):
         self._seeds = {}
         self._working_maps = {}
         self._seed_phases = {}
+        self._monitors = {}
+        self._monitor_requests = {}
+        self._param_monomials = {}
         # The value-only map carries no parameters and can be one order less
         # as derivatives are not required.
         self.plain_order = max(1, truncation_order - 1)
@@ -182,6 +185,9 @@ class ActionTpsaTrack(Action):
         self._seeds.clear()
         self._working_maps.clear()
         self._seed_phases.clear()
+        self._monitors.clear()
+        self._monitor_requests.clear()
+        self._param_monomials.clear()
         self._monitor = None
         self._last_res = None
         self._last_parametric = None
@@ -237,6 +243,37 @@ class ActionTpsaTrack(Action):
                 setattr(m._xobject, name, getattr(seed._xobject, name))
         return m
 
+    def _monitor_request(self, descriptor):
+        """Only the first-order and mixed coefficients needed by the result table."""
+        if descriptor not in self._monitor_requests:
+            nv, np_ = descriptor.num_vars, descriptor.num_params
+            eye = np.eye(nv + np_, dtype=int)
+            requested = {}
+            def add(i, rows):
+                requested.setdefault(COORDS[i], set()).update(map(tuple, rows))
+            names = self._col_names & set(_OPTICS_QTYS)
+            for i, j in _optics_entries(names):
+                add(i, [eye[j]])
+                if np_ and self.truncation_order >= 2:
+                    add(i, eye[nv:] + eye[j])
+            for qty in self._col_names & set(_ORBIT_QTYS):
+                if np_:
+                    add(COORDS.index("pzeta" if qty == "delta" else qty), eye[nv:])
+            if np_ and names & {"dx", "dpx", "dy", "dpy"}:
+                add(5, eye[nv:])
+            # Orbit-only, value-only tracking needs just the monitor's scalar
+            # buffer. A single constant slot opts out of full-map recording.
+            if not requested:
+                requested["x"] = {(0,) * (nv + np_)}
+            result = {}
+            for coord, rows in requested.items():
+                rows = np.asarray(sorted(rows), dtype=int)
+                indices = descriptor.monomial_index(rows)
+                result[coord] = rows[np.argsort(indices)]
+            self._monitor_requests[descriptor] = result
+            self._param_monomials[descriptor] = eye[nv:]
+        return self._monitor_requests[descriptor]
+
     def run(self):
         if not self._already_prepared:
             self.prepare()
@@ -265,32 +302,55 @@ class ActionTpsaTrack(Action):
             # are observed at their true element, not aliased to the last element.
             obs = [loc for loc in self.optics_target_locations
                    if loc != self._final_loc]
+            monitor = self._monitors.get(parametric)
+            monitor_kwargs = {}
+            if obs:
+                monitor_kwargs["multi_element_monitor_at"] = (
+                    monitor if monitor is not None else obs)
+                if monitor is None:
+                    monitor_kwargs["monitor_monomials"] = self._monitor_request(m.descriptor)
             self.line.track(
                 m,
                 ele_start=self.tw_kwargs.get("start", 0),
                 ele_stop=self._track_stop,
-                multi_element_monitor_at=obs,
+                **monitor_kwargs,
             )
             self._monitor = self.line.tracker.record_multi_element_last_track
-            self._views = {}
-            for loc in self.optics_target_locations:
-                if loc == self._final_loc:
-                    self._views[loc] = m
-                else:
-                    self._views[loc] = self._monitor.map_at(
-                        loc, turn=self._monitor.start_at_turn + self._obs_turn[loc])
+            if self._monitor is not None:
+                self._monitors[parametric] = self._monitor
             optics_names = self._col_names & set(_OPTICS_QTYS)
+            orbit_names = self._col_names & set(_ORBIT_QTYS)
+            orbit_coords = {"pzeta" if qty == "delta" else qty for qty in orbit_names}
             self._beta0 = {}
             self._optics = {}
-            for loc, view in self._views.items():
-                beta0 = (float(m.beta0) if loc == self._final_loc else
-                         float(np.asarray(self._monitor.get(
-                             "beta0", loc, turn=self._monitor.start_at_turn
-                             + self._obs_turn[loc])).reshape(-1)[0]))
-                self._beta0[loc] = beta0
-                if optics_names:
-                    self._optics[loc] = TpsaOptics(view, beta0=beta0,
-                                                   quantities=optics_names)
+            self._orbit_values = {}
+            self._orbit_gradients = {}
+            for loc in self.optics_target_locations:
+                if loc == self._final_loc:
+                    self._beta0[loc] = float(m.beta0)
+                    self._orbit_values[loc] = {c: float(m[c].const_part)
+                                               for c in orbit_coords}
+                    if parametric:
+                        self._orbit_gradients[loc] = {
+                            c: m[c].linear_param_coefficients for c in orbit_coords}
+                    if optics_names:
+                        self._optics[loc] = TpsaOptics(
+                            m, beta0=self._beta0[loc], quantities=optics_names)
+                else:
+                    turn = self._monitor.start_at_turn + self._obs_turn[loc]
+                    def recorded(coord):
+                        return float(np.asarray(self._monitor.get(
+                            coord, loc, turn=turn)).reshape(-1)[0])
+                    self._beta0[loc] = recorded("beta0")
+                    self._orbit_values[loc] = {c: recorded(c) for c in orbit_coords}
+                    if parametric:
+                        self._orbit_gradients[loc] = {
+                            c: self._monitor.coefficient_block(
+                                c, self._param_monomials[m.descriptor], loc, turn)
+                            for c in orbit_coords}
+                    if optics_names:
+                        self._optics[loc] = self._monitor.optics_at(
+                            loc, turn=turn, quantities=optics_names)
             self._phase_cont = self._continuous_phases()
 
             # Result table: fill every requested column at every observed location.
@@ -330,11 +390,11 @@ class ActionTpsaTrack(Action):
         if qty in _PHASE_QTYS:
             return self._phase_cont[qty][loc]
         if qty == 'delta':
-            pzeta = float(self._views[loc].components[5].const_part)
+            pzeta = self._orbit_values[loc]["pzeta"]
             beta0 = self._beta0[loc]
             return np.sqrt(1 + 2 * pzeta + beta0**2 * pzeta**2) - 1
         if qty in COORDS:
-            return self._views[loc][qty].const_part
+            return self._orbit_values[loc][qty]
         return getattr(self._optics[loc], qty)
 
     def acquire_jacobian(self):
@@ -354,14 +414,14 @@ class ActionTpsaTrack(Action):
             else:
                 _, qty, loc = meta
                 if qty == 'delta':
-                    pzeta = float(self._views[loc].components[5].const_part)
+                    pzeta = self._orbit_values[loc]["pzeta"]
                     beta0 = self._beta0[loc]
                     delta = self._value(loc, 'delta')
                     ddelta_dpzeta = (1 + beta0**2 * pzeta) / (1 + delta)
                     jac[i, :] = (ddelta_dpzeta *
-                        self._views[loc][5].linear_param_coefficients)
+                        self._orbit_gradients[loc]["pzeta"])
                 elif qty in COORDS:
-                    jac[i, :] = self._views[loc][qty].linear_param_coefficients
+                    jac[i, :] = self._orbit_gradients[loc][qty]
                 else:
                     jac[i, :] = self._optics[loc].gradient(qty)
         return jac

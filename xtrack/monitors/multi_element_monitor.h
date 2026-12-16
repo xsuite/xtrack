@@ -27,7 +27,7 @@ void MultiElementMonitor_track_local_particle(MultiElementMonitorData el,
             int64_t const at_element = LocalParticle_get_at_element(part);
 
             int64_t store_at = -1;
-            if (at_element < mapping_len){
+            if (at_element >= 0 && at_element < mapping_len){
                 store_at = MultiElementMonitorData_get_at_element_mapping(el, at_element);
             }
 
@@ -35,16 +35,21 @@ void MultiElementMonitor_track_local_particle(MultiElementMonitorData el,
                 int64_t const turn_index = at_turn - start_at_turn;
                 int64_t const particle_index = particle_id - part_id_start;
 
-                // Truncation constant part of TPSA map or takes scalar directly
-                // if scalar tracking.
-                double const x = xt_float_or_tpsa_const_part(LocalParticle_get_x(part));
-                double const px = xt_float_or_tpsa_const_part(LocalParticle_get_px(part));
-                double const y = xt_float_or_tpsa_const_part(LocalParticle_get_y(part));
-                double const py = xt_float_or_tpsa_const_part(LocalParticle_get_py(part));
-                double const zeta = xt_float_or_tpsa_const_part(LocalParticle_get_zeta(part));
-                double const delta = xt_float_or_tpsa_const_part(LocalParticle_get_delta(part));
-                double const pzeta = xt_float_or_tpsa_const_part(LocalParticle_get_pzeta(part));
-                double const s = xt_float_or_tpsa_const_part(LocalParticle_get_s(part));
+                // Avoid materialising a TPSA just to read coefficient zero.
+#ifdef XTRACK_TPSA_TRACK
+                #define XT_MONITOR_CONST(NAME) mad_tpsa_geti(part->NAME, 0)
+#else
+                #define XT_MONITOR_CONST(NAME) LocalParticle_get_##NAME(part)
+#endif
+                double const x = XT_MONITOR_CONST(x);
+                double const px = XT_MONITOR_CONST(px);
+                double const y = XT_MONITOR_CONST(y);
+                double const py = XT_MONITOR_CONST(py);
+                double const zeta = XT_MONITOR_CONST(zeta);
+                double const delta = XT_MONITOR_CONST(delta);
+                double const pzeta = XT_MONITOR_CONST(pzeta);
+                double const s = XT_MONITOR_CONST(s);
+                #undef XT_MONITOR_CONST
                 double const beta0 = LocalParticle_get_beta0(part);
 
                 MultiElementMonitorData_set_data(
@@ -93,14 +98,23 @@ void MultiElementMonitor_track_local_particle(MultiElementMonitorData el,
                 } else if (num_slots > 0){
                     tpsa_t* const series[6] = {part->x, part->px, part->y,
                                                part->py, part->zeta, part->pzeta};
-                    for (int64_t slot = 0; slot < num_slots; slot++){
+                    for (int64_t slot = 0; slot < num_slots;){
                         int64_t const coord =
                             MultiElementMonitorData_get_coord_indices(el, slot);
                         int64_t const coefficient_index =
                             MultiElementMonitorData_get_monomial_indices(el, slot);
-                        MultiElementMonitorData_set_coefficients(
-                            el, turn_index, store_at, slot,
-                            mad_tpsa_geti(series[coord], coefficient_index));
+                        int64_t const count =
+                            MultiElementMonitorData_get_run_lengths(el, slot);
+                        if (count > 1){
+                            mad_tpsa_getv(series[coord], coefficient_index, count,
+                                MultiElementMonitorData_getp3_coefficients(
+                                    el, turn_index, store_at, slot));
+                        } else {
+                            MultiElementMonitorData_set_coefficients(
+                                el, turn_index, store_at, slot,
+                                mad_tpsa_geti(series[coord], coefficient_index));
+                        }
+                        slot += count;
                     }
                 }
 #endif

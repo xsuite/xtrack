@@ -2075,6 +2075,11 @@ class Line:
             If provided, a multi-element monitor is created and coordinates of the
             tracked particles are recorded at the elements whose names are in the list.
             The recorded data can be retrieved in `line.record_multi_element_last_track`.
+            For TPSA tracking, an existing MultiElementMonitor from a compatible
+            track can be passed instead of the locations. Its contents (including
+            any previously borrowed map views) are overwritten. Descriptor, active
+            order, locations and number of turns must be compatible. Do not pass
+            `monitor_monomials` when reusing a monitor.
         monitor_monomials: list, array or dict, optional
             TPSA tracking only. Record the given map coefficients at the multi-element
             monitor locations instead of the full maps. A monomial is the per-variable

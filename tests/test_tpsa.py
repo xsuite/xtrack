@@ -2282,3 +2282,99 @@ def test_tpsa_match_reuses_seed_and_handles_nonlinear_knobs(monkeypatch):
     assert isinstance(line.vars.val["u"], float)
     assert not action._knobs.applied
     action.teardown()
+
+
+def test_monitor_bulk_runs_preserve_request_order_and_reuse():
+    line = _demo_line()
+    d = Descriptor(var_names=COORDS, order=3)
+    m = _offaxis_map(truncation_order=3, descriptor=d, particle_id=12).truncate(2)
+    first_order = np.eye(6, dtype=int)
+    # Two contiguous runs and an isolated coefficient, in a non-sorted order.
+    rows = first_order[[3, 4, 0, 1, 5]]
+    line.track(m, multi_element_monitor_at=["b", "q"],
+               monitor_monomials={"x": rows})
+    mon = line.tracker.record_multi_element_last_track
+    assert mon.part_id_start == 12
+    assert mon.recorded_monomials == [("x", tuple(row)) for row in rows]
+    assert np.count_nonzero(np.asarray(mon.run_lengths) > 1) == 2
+    first = mon.coefficient_block("x", rows, "b", turn=0)
+    ref = _offaxis_map(truncation_order=3, descriptor=d, particle_id=12).truncate(2)
+    line.track(ref, multi_element_monitor_at=["b", "q"])
+    full = line.tracker.record_multi_element_last_track
+    np.testing.assert_allclose(first, full.map_at("b").x.get_coefficients(rows),
+                               rtol=0, atol=0)
+    assert full.map_at("b").truncation_order == 2
+    assert full.map_at("b") is full.map_at("b")
+
+    # Reuse at a different absolute turn and compare against an independent
+    # allocation. The earlier coefficient_block result must remain independent.
+    ref2 = m.copy()
+    line.track(m, multi_element_monitor_at=mon)
+    assert line.tracker.record_multi_element_last_track is mon
+    assert mon.start_at_turn == 1
+    line.track(ref2, multi_element_monitor_at=["b", "q"])
+    full2 = line.tracker.record_multi_element_last_track
+    np.testing.assert_allclose(mon.coefficient_block("x", rows, "b", turn=1),
+                               full2.map_at("b", turn=1).x.get_coefficients(rows),
+                               rtol=0, atol=0)
+    np.testing.assert_array_equal(first, full.map_at("b", turn=0).x.get_coefficients(rows))
+    with pytest.raises(IndexError, match="Particle ID"):
+        mon.get("x", "b", particle_id=11)
+    with pytest.raises(ValueError, match="incompatible TPSA descriptor or order"):
+        line.track(_offaxis_map(truncation_order=3, descriptor=d),
+                   multi_element_monitor_at=mon)
+
+
+def test_monitor_rejects_duplicate_locations_and_inactive_order():
+    line = _demo_line()
+    d = Descriptor(var_names=COORDS, order=3)
+    m = _offaxis_map(truncation_order=3, descriptor=d).truncate(2)
+    with pytest.raises(ValueError, match="Duplicate"):
+        line.track(m, multi_element_monitor_at=["q", "q"])
+    with pytest.raises(ValueError, match="beyond the order"):
+        line.track(m, multi_element_monitor_at=["q"],
+                   monitor_monomials={"x": (3, 0, 0, 0, 0, 0)})
+
+
+def test_matching_selected_monitor_reuse_and_snapshot():
+    from xtrack.tpsa.match_action import ActionTpsaTrack
+
+    line = _fodo_ring()
+    tw = line.twiss(method="4d")
+    action = ActionTpsaTrack(
+        line, ["kqf", "kqd"],
+        targets=[xt.Target(q, at=at, value=0.)
+                 for q, at in [("betx", "qd2"), ("dx", "qd2"),
+                               ("x", "d3b"), ("delta", "qd2")]],
+        tw_kwargs=dict(init=tw, start="qf0", end="d3b"))
+    first = action.run()
+    mon = action._monitor
+    assert mon._map_series is None
+    assert mon.recorded_monomials is not None
+    jac = action.acquire_jacobian().copy()
+    # Numeric values and gradients extracted from the same tracked map
+    # should agree with a reference full-map recording.
+    action._knobs.apply()
+    try:
+        m = action._seed_map()
+        line.track(m, ele_start="qf0", ele_stop="d3b",
+                   multi_element_monitor_at=["qd2"])
+        ref = line.tracker.record_multi_element_last_track
+        optics = ref.optics_at("qd2")
+        np.testing.assert_allclose(first["betx", "qd2"], optics.betx, atol=1e-13)
+        np.testing.assert_allclose(first["dx", "qd2"], optics.dx, atol=1e-13)
+        np.testing.assert_allclose(jac[0], optics.gradient("betx"), atol=1e-13)
+        np.testing.assert_allclose(jac[1], optics.gradient("dx"), atol=1e-13)
+        np.testing.assert_allclose(jac[2], m.x.linear_param_coefficients, atol=1e-13)
+    finally:
+        action._knobs.teardown()
+    line.vars["kqf"] = line["kqf"] + 0.001
+    action.run()
+    assert action._monitor is mon
+    action.set_build_parametric(False)
+    action.run()
+    assert action._monitor is not mon
+    action.set_build_parametric(True)
+    action.run()
+    assert action._monitor is mon
+    action.teardown()
