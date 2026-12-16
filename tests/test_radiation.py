@@ -271,6 +271,65 @@ def test_weak_mean_radiated_energy(test_context, strength):
 
 @pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
 @allow_kernel_compilation
+def test_reference_radiation_requires_serial_cpu(radiation_method):
+    context = xo.ContextCpu(omp_num_threads=2)
+    line = xt.Line(elements=[xt.Quadrupole(length=1., k1=1.)])
+    line.build_tracker(_context=context, compile=False)
+    line.configure_radiation(model='mean')
+    line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = radiation_method == 'scale_as_co'
+    line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = radiation_method == 'kick_as_co'
+    particles = xt.Particles(_context=context, p0c=45.6e9, x=[1e-3, 1e-3])
+
+    with pytest.raises(ValueError, match='require a serial CPU context'):
+        line.track(particles)
+
+
+@pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
+@allow_kernel_compilation
+def test_reference_radiation_integration_slices(radiation_method):
+    line = xt.Line(elements={
+        'bend': xt.Bend(length=1., angle=.01, edge_entry_angle=.003),
+        'quad': xt.Quadrupole(length=1., k1=1., edge_entry_active=True),
+        'sext': xt.Sextupole(length=1., k2=1000., edge_entry_active=True),
+        'rbend': xt.RBend(length_straight=1., angle=.01, rbend_model='straight-body'),
+        'drift': xt.Quadrupole(length=1., k1=0.),
+    })
+    line.particle_ref = xt.Particles('positron', p0c=45.6e9)
+    line.build_tracker(_context=xo.ContextCpu(), compile=False)
+    line.configure_radiation(model='mean')
+
+    for integrator in ['uniform', 'yoshida-4', 'yoshida-6', 'yoshida-8', 'adaptive', 'teapot']:
+        for element in line.elements:
+            element.integrator = integrator
+            element.num_multipole_kicks = 30
+        for taper_from_delta in [False, True]:
+            line.tracker.track_flags.XS_FLAG_SR_TAPER = taper_from_delta
+            for name in line.element_names:
+                initial = line.build_particles(
+                    x=[1e-3, 1e-3], px=[1e-4, 1e-4], y=[2e-4, 2e-4], delta=[.002, .002])
+                expected = initial.copy()
+                line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = False
+                line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = False
+                line.track(expected, ele_start=name, num_elements=1)
+
+                particles = initial.copy()
+                line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = radiation_method == 'scale_as_co'
+                line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = (
+                    radiation_method == 'kick_as_co')
+                line.track(particles, ele_start=name, num_elements=1)
+
+                assert np.all(particles.state == 1)
+                for coord in ['x', 'px', 'y', 'py', 'zeta', 'delta', 's']:
+                    actual = getattr(particles, coord)
+                    # Identical particles must stay identical. The reference particle
+                    # must also follow the same trajectory as in ordinary radiation.
+                    xo.assert_allclose(actual, actual[0], rtol=1e-12, atol=2e-14)
+                    xo.assert_allclose(actual[0], getattr(expected, coord)[0],
+                                       rtol=1e-12, atol=2e-14)
+
+
+@pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
+@allow_kernel_compilation
 def test_radiated_energy_as_co(radiation_method):
     # Only the first particle accumulates its physical radiation loss.
     line = xt.Line(elements=[

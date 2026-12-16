@@ -36,7 +36,6 @@ from . import json as json_utils
 from .api_categorization import GroupedAPICollector, doc_group, property_with_doc_group
 from .beam_elements import BeamElement, Drift, Marker, Multipole, element_classes
 from .beam_elements._common import (
-    _EDGE_MODEL_TO_INDEX,
     _MODEL_TO_INDEX_CURVED,
     _MODEL_TO_INDEX_DRIFT,
 )
@@ -44,6 +43,7 @@ from .beam_elements.slice_base import ID_RADIATION_FROM_PARENT, _ThinSliceHasKnl
 from .beam_elements.slice_elements_drift import _DriftSliceElementBase
 from .beam_elements.slice_elements_edge import _ThinSliceEdgeBase
 from .beam_elements.slice_elements_thin import _ThinSliceElementBase
+from .beam_elements._edge import BEND_EDGE_MODELS
 from .composer.composer import (
     _all_places,
     _flatten_components,
@@ -4917,7 +4917,7 @@ class Line:
         if core is not None and core not in _MODEL_TO_INDEX_CURVED:
             raise ValueError(f'Unknown bend model {core}')
 
-        if edge is not None and edge not in _EDGE_MODEL_TO_INDEX:
+        if edge is not None and edge not in BEND_EDGE_MODELS:
             raise ValueError(f'Unknown bend edge model {edge}')
 
         for ee in self._element_dict.values():
@@ -8029,6 +8029,9 @@ def _is_inactive_edge(el):
 
     if isinstance(parent, xt.RBend) and parent.rbend_model == 'straight-body':
         # The edges also transform between the curved and straight frames
+        return False
+    # Solenoid faces update the vector potential even with suppressed fringe maps.
+    if getattr(parent, 'ks', 0):
         return False
     if getattr(parent, f'edge_{side}_model', None) == 'suppressed':
         return True

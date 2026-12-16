@@ -2,30 +2,31 @@
 # This file is part of the Xtrack Package.  #
 # Copyright (c) CERN, 2021.                 #
 # ######################################### #
+import logging
+from collections import UserDict, defaultdict
 from time import perf_counter
 from typing import Literal, Union
-import logging
 from warnings import warn
-from collections import UserDict, defaultdict
-
-from scipy.constants import c as clight
 
 import numpy as np
 import xobjects as xo
+from scipy.constants import c as clight
+
 import xtrack as xt
 
 from .base_element import _handle_per_particle_blocks
 from .beam_elements import Drift
-from .general import _pkg_root, DEPRECATION_INFO_PREP_1_0
+from .general import DEPRECATION_INFO_PREP_1_0, _pkg_root
 from .internal_record import new_io_buffer
-from .line import Line, _is_thick, _is_collective
+from .line import Line, _is_collective, _is_thick
 from .line import freeze_longitudinal as _freeze_longitudinal
+from .magnet_plans import MagnetPlanArray, MagnetPlans, plan_source
 from .pipeline import PipelineStatus
 from .progress_indicator import progress
-from .tpsa import ParticlesTpsa
-from .tracker_data import TrackerData, _expand_element_classes_with_slice_classes
-from .track_flags import TrackFlags
 from .synctime import _SyncTimeController
+from .tpsa import ParticlesTpsa
+from .track_flags import TrackFlags
+from .tracker_data import TrackerData, _expand_element_classes_with_slice_classes
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,7 @@ class Tracker:
         self._track_kernel = track_kernel or {}
         self._tracker_data_cache = {}
         self._tracker_data_cache[None] = tracker_data_base
+        self._magnet_plans = None  # MagnetPlans, built at the first track call
 
         self._get_twiss_mask_markers() # to cache it
 
@@ -350,6 +352,12 @@ class Tracker:
             else:
                 self.time_last_track = None
             return out
+
+        if (self.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST
+                or self.config.get('XTRACK_SYNRAD_SCALE_SAME_AS_FIRST', False)):
+            if not isinstance(self._context, xo.ContextCpu) or self._context.openmp_enabled:
+                raise ValueError(
+                    'kick_as_co and scale_as_co radiation modes require a serial CPU context')
 
         if not isinstance(self._context, xo.ContextCpu):
             tpsa_enabled = self.line.attr['_tpsa_enabled']
@@ -715,8 +723,8 @@ class Tracker:
         if use_prebuilt_kernels:
             try:
                 from xsuite import (
-                    get_suitable_kernel,
                     PREBUILT_KERNELS_LOCATION,
+                    get_suitable_kernel,
                 )
             except ImportError as err:
                 requested_classes = (
@@ -741,11 +749,16 @@ class Tracker:
                 )
 
             if kernel_info:
+                kernel_element_classes = [
+                    cc if issubclass(cc, xo.Struct) else cc._XoStruct
+                    for cc in kernel_info['tracker_element_classes']
+                ]
                 particle_data_class = None
                 include_auxiliary_kernels = True
                 if self.config.XTRACK_TPSA_TRACK:
-                    from xtrack.tpsa.particles import TpsaParticleData
                     from madng_tpsa.paths import core_library
+
+                    from xtrack.tpsa.particles import TpsaParticleData
 
                     particle_data_class = TpsaParticleData
                     include_auxiliary_kernels = False
@@ -753,14 +766,14 @@ class Tracker:
                 else:
                     preload_libraries = ()
                 kernel_description = self.get_kernel_descriptions(
-                    kernel_element_classes=kernel_info['tracker_element_classes'],
+                    kernel_element_classes=kernel_element_classes,
                     particle_data_class=particle_data_class,
                     include_auxiliary_kernels=include_auxiliary_kernels,
                 )
                 if self.config.XTRACK_TPSA_TRACK:
                     kernel_description.update(
                         self._tpsa_element_kernel_descriptions(
-                            kernel_info['tracker_element_classes']))
+                            kernel_element_classes))
                 kernels = self._context.kernels_from_file(
                     module_name=kernel_info['module_name'],
                     containing_dir=PREBUILT_KERNELS_LOCATION,
@@ -768,7 +781,9 @@ class Tracker:
                     preload_libraries=preload_libraries,
                 )
                 self._context.kernels.update(kernels)
-                return kernels['track_line']
+                track_kernel = kernels['track_line']
+                track_kernel.prepare_magnet_plans = kernels.get('prepare_magnet_plans')
+                return track_kernel
 
         kernel_info = self._compile_kernel_from_classes(
             context=self._tracker_data_base._buffer.context,
@@ -826,12 +841,24 @@ class Tracker:
         headers.append(_pkg_root.joinpath("headers/constants.h"))
         headers.append(TrackFlags.c_header_flag_mapping)
 
+        # Magnets are tracked from plans (magnet_plans.py)
+        magnet_kernel_classes = [
+            (ii, cc) for ii, cc in enumerate(kernel_element_classes)
+            if cc._DressingClass._magnet_plan
+        ]
+
         src_lines = []
+        # TPSA tracking prepares each magnet in one plan, made once per call
+        src_lines.append(
+            '#define XT_TPSA_PLAN_DECL '
+            + ('MagnetPlanTpsaStorage magnet_plan_tpsa;' if magnet_kernel_classes else '')
+        )
+        src_lines.append(plan_source(magnet_kernel_classes))
         src_lines.append(
             r"""
-            /*gpukern*/
+            GPUKERN
             void track_line(
-                /*gpuglmem*/ int8_t* buffer,
+                GPUGLMEM int8_t* buffer,
                              ElementRefData elem_ref_data,
 #ifndef XTRACK_TPSA_TRACK
                              ParticlesData particles,
@@ -846,12 +873,17 @@ class Tracker:
                              int flag_monitor,
                              int num_ele_line,
                              double line_length,
-                /*gpuglmem*/ int8_t* buffer_tbt_monitor,
+                GPUGLMEM int8_t* buffer_tbt_monitor,
                              int64_t offset_tbt_monitor,
-                /*gpuglmem*/ int8_t* buffer_multi_element_monitor,
+                GPUGLMEM int8_t* buffer_multi_element_monitor,
                              int64_t offset_multi_element_monitor,
-                /*gpuglmem*/ int8_t* io_buffer,
+                GPUGLMEM int8_t* io_buffer,
                              uint64_t track_flags
+#ifndef XTRACK_TPSA_TRACK
+                             ,
+                             ArrNMagnetPlan magnet_plans,
+                GPUGLMEM int64_t* magnet_plan_slots
+#endif
                              ){
 
 #ifndef XTRACK_TPSA_TRACK
@@ -898,7 +930,7 @@ class Tracker:
             lpart.track_flags = track_flags;
             lpart.line_length = line_length;
 
-            /*gpuglmem*/ int8_t* tbt_mon_pointer =
+            GPUGLMEM int8_t* tbt_mon_pointer =
                             buffer_tbt_monitor + offset_tbt_monitor;
             ParticlesMonitorData tbt_monitor =
                             (ParticlesMonitorData) tbt_mon_pointer;
@@ -918,6 +950,7 @@ class Tracker:
             lpart.io_buffer = io_buffer;
             xt_tpsa::default_scope xt_tpsa_default_scope(lpart.x);
             xt_tpsa::error_scope xt_tpsa_error_scope;
+            XT_TPSA_PLAN_DECL
 
             try {
 
@@ -930,7 +963,7 @@ class Tracker:
 
 #endif
 
-            /*gpuglmem*/ int8_t* multi_elem_mon_pointer =
+            GPUGLMEM int8_t* multi_elem_mon_pointer =
                     buffer_multi_element_monitor + offset_multi_element_monitor;
             MultiElementMonitorData tbt_multi_elem_monitor =
                     (MultiElementMonitorData) multi_elem_mon_pointer;
@@ -983,14 +1016,18 @@ class Tracker:
 
                         // Get the pointer to and the type id of the `elem_idx`th
                         // element in `element_ref_data.elements`:
-                        /*gpuglmem*/ void* el = ElementRefData_member_elements(elem_ref_data, elem_idx);
+                        GPUGLMEM void* el = ElementRefData_member_elements(
+                            elem_ref_data, elem_idx);
                         int64_t elem_type = ElementRefData_typeid_elements(elem_ref_data, elem_idx);
 
                         switch(elem_type){
         """
         )
 
+        magnet_ids = [ii for ii, _ in magnet_kernel_classes]
         for ii, cc in enumerate(kernel_element_classes):
+            if ii in magnet_ids:
+                continue  # Magnets share the branch below.
             ccnn = cc.__name__.replace("Data", "")
             src_lines.append(
                 f"""
@@ -1010,17 +1047,39 @@ class Tracker:
             if vars(cc._DressingClass).get('_isthick') is True:
                 src_lines.append(
                     """
-#ifndef XTRACK_TPSA_TRACK
                             #ifdef XTRACK_GLOBAL_XY_LIMIT
                             global_aperture_check(&lpart);
                             #endif
-#endif
 
                             """
                 )
             src_lines.append(
                 """
                             break;"""
+            )
+
+        if magnet_ids:
+            for type_id in magnet_ids:
+                src_lines.append(f"                        case {type_id}:")
+            src_lines.append(
+                """
+                        {
+#ifdef XTRACK_TPSA_TRACK
+                            // Prepare the TPSA plan of this magnet.
+                            const MagnetPlan plan = magnet_plan_tpsa.plan();
+                            prepare_magnet_plan(el, elem_type, plan, &lpart);
+#else
+                            // The plan prepared for this track call
+                            const MagnetPlan plan = ArrNMagnetPlan_getp1(
+                                magnet_plans, magnet_plan_slots[elem_idx]);
+#endif
+                            track_magnet_particles(&lpart, plan);
+                            #ifdef XTRACK_GLOBAL_XY_LIMIT
+                            if (MagnetPlan_get_is_thick(plan)) global_aperture_check(&lpart);
+                            #endif
+                            break;
+                        }
+                """
             )
 
         src_lines.append(
@@ -1175,8 +1234,11 @@ class Tracker:
             )
 
         out_kernels = context.build_kernels(**build_kwargs)
+        # Keep preparation with the track kernel: both use the type ids of this build.
+        track_kernel = out_kernels['track_line']
+        track_kernel.prepare_magnet_plans = out_kernels.get('prepare_magnet_plans')
         return {
-            'kernel': out_kernels['track_line'],
+            'kernel': track_kernel,
             'tracker_element_classes': kernel_element_classes,
             'all_classes': all_classes,
         }
@@ -1227,6 +1289,28 @@ class Tracker:
                 ],
             )
         }
+
+        if particle_data_class is xt.Particles._XoStruct:
+            # Magnets are tracked from plans (magnet_plans.py)
+            kernel_descriptions['track_line'].args += [
+                xo.Arg(MagnetPlanArray, name="magnet_plans"),
+                xo.Arg(xo.Int64, pointer=True, name="magnet_plan_slots"),
+            ]
+            if any(cc._DressingClass._magnet_plan for cc in kernel_element_classes):
+                kernel_descriptions['prepare_magnet_plans'] = xo.Kernel(
+                    c_name='prepare_magnet_plans',
+                    args=[
+                        xo.Arg(xo.Int8, pointer=True, name="buffer"),
+                        xo.Arg(tdata_type, name="tracker_data"),
+                        xo.Arg(MagnetPlanArray, name="magnet_plans"),
+                        xo.Arg(xo.Int64, pointer=True, name="magnet_plan_elements"),
+                        xo.Arg(xo.Int64, name="first_plan"),
+                        xo.Arg(xo.Int64, name="num_plans"),
+                        xo.Arg(xo.Int8, pointer=True, name="io_buffer"),
+                        xo.Arg(xo.UInt64, name="track_flags"),
+                    ],
+                    n_threads='num_plans',
+                )
 
         if include_auxiliary_kernels:
             # Random number generator init kernel
@@ -1758,6 +1842,17 @@ class Tracker:
         track_kernel, tracker_data = self.get_track_kernel_and_data_for_present_config()
         track_kernel.description.n_threads = particles._capacity
 
+        # The plans of the magnets tracked by this call
+        if self._magnet_plans is None:
+            self._magnet_plans = MagnetPlans(tracker_data, self._context)
+        if num_middle_turns > 0 or num_elements_last_turn > 0:
+            plan_start, plan_stop = 0, self.num_elements
+        else:
+            plan_start, plan_stop = ele_start, ele_start + num_elements_first_turn
+        self._magnet_plans.prepare(
+            track_kernel, tracker_data, self.io_buffer.buffer,
+            track_flags, plan_start, plan_stop)
+
         # First turn
         assert num_elements_first_turn >= 0
         track_kernel(
@@ -1777,7 +1872,8 @@ class Tracker:
             buffer_multi_element_monitor=buffer_multi_element_monitor,
             offset_multi_element_monitor=offset_multi_element_monitor,
             io_buffer=self.io_buffer.buffer,
-            track_flags=track_flags
+            track_flags=track_flags,
+            **self._magnet_plans.track_args(),
         )
 
         self._advance_particle_time_s_and_reference_turns(
@@ -1803,7 +1899,8 @@ class Tracker:
                 buffer_multi_element_monitor=buffer_multi_element_monitor,
                 offset_multi_element_monitor=offset_multi_element_monitor,
                 io_buffer=self.io_buffer.buffer,
-                track_flags=track_flags
+                track_flags=track_flags,
+                **self._magnet_plans.track_args(),
             )
 
             self._advance_particle_time_s_and_reference_turns(
@@ -1829,7 +1926,8 @@ class Tracker:
                 buffer_multi_element_monitor=buffer_multi_element_monitor,
                 offset_multi_element_monitor=offset_multi_element_monitor,
                 io_buffer=self.io_buffer.buffer,
-                track_flags=track_flags
+                track_flags=track_flags,
+                **self._magnet_plans.track_args(),
             )
 
         self.record_last_track = monitor
@@ -2065,9 +2163,10 @@ class Tracker:
         if not isinstance(self._context, xo.ContextCpu):
             raise TypeError("Only CPU trackers can be pickled.")
 
-        # Remove the compiled kernels from the state
+        # Compiled kernels and prepared plans are rebuilt after unpickling.
         state = self.__dict__.copy()
-        state['_track_kernel'].clear()
+        state['_track_kernel'] = {}
+        state['_magnet_plans'] = None
         return state
 
     def check_compatibility_with_prebuilt_kernels(self):

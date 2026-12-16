@@ -7,15 +7,17 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-
 import xobjects as xo
-import xtrack as xt
 from madng_tpsa import Tpsa, ffi
 from xobjects.context import Source
 from xobjects.general import Print
 from xobjects.hybrid_class import _build_xofields_dict
+
+import xtrack as xt
+
 from .general import _pkg_root
 from .internal_record import RecordIdentifier, RecordIndex, generate_get_record
+from .magnet_plans import MagnetPlan
 from .particles import Particles
 from .track_flags import c_header_flag_mapping
 
@@ -256,6 +258,7 @@ def _generate_track_local_particle_with_transformations(
     isthick,
     xofields,
     is_thin_slice,
+    magnet_plan,
 ):
     options = {
         'ELEMENT_NAME': element_name,
@@ -288,9 +291,11 @@ def _generate_track_local_particle_with_transformations(
         preamble_lines.append(f'#define {flag} {value}')
         epilogue_lines.append(f'#undef {flag}')
 
+    template = ('track_magnet_element.h' if magnet_plan
+                else 'track_local_particle_with_transformations.h')
     source_lines = [
         *preamble_lines,
-        '#include "xtrack/headers/track_local_particle_with_transformations.h"',
+        f'#include "xtrack/headers/{template}"',
         *epilogue_lines,
     ]
     return '\n'.join(source_lines)
@@ -331,8 +336,9 @@ def _generate_per_particle_kernel_source(
 
 
 def _generate_beam_element_track_kernel_source(
-        element_name, scalar_kernel_name, tpsa_kernel_name):
+        element_name, scalar_kernel_name, tpsa_kernel_name, uses_magnet_plan=False):
     return f'''\
+{'#define MAGNET_PLAN_KERNEL' if uses_magnet_plan else ''}
 #define ELEMENT_NAME {element_name}
 
 #ifndef XTRACK_TPSA_TRACK
@@ -345,6 +351,7 @@ def _generate_beam_element_track_kernel_source(
 
 #undef KERNEL_NAME
 #undef ELEMENT_NAME
+#undef MAGNET_PLAN_KERNEL
 '''
 
 
@@ -483,6 +490,10 @@ class MetaBeamElement(xo.MetaHybridClass):
 
         track_kernel_name = None
         track_kernel_name_tpsa = None
+        prepare_plan_kernel_name = None
+        magnet_plan = data.get('_magnet_plan', False)
+        if magnet_plan:
+            depends_on.append(MagnetPlan)
         if ('allow_track' not in data.keys() or data['allow_track']):
             extra_c_source.append(
                 _generate_track_local_particle_with_transformations(
@@ -493,6 +504,9 @@ class MetaBeamElement(xo.MetaHybridClass):
                     xofields=xofields,
                     is_thin_slice=(
                         '_ThinSliceElementBase' in (base.__name__ for base in bases)),
+                    # Magnets: a class with `_magnet_plan = True` is tracked
+                    # through a MagnetPlan (magnet_plans.py)
+                    magnet_plan=magnet_plan,
                 )
             )
 
@@ -503,14 +517,30 @@ class MetaBeamElement(xo.MetaHybridClass):
                     element_name=name,
                     scalar_kernel_name=track_kernel_name,
                     tpsa_kernel_name=track_kernel_name_tpsa,
+                    uses_magnet_plan=magnet_plan,
                 )
             )
 
-            # Define scalar track kernel.
+            # Define scalar track kernel. A magnet is tracked through its plan,
+            # prepared by a kernel of its own (track_magnet_element.h)
+            plan_args = []
+            if magnet_plan:
+                plan_args = [xo.Arg(MagnetPlan, name='magnet_plan')]
+                prepare_plan_kernel_name = f'{name}_prepare_plan_kernel'
+                kernels[prepare_plan_kernel_name] = xo.Kernel(
+                    c_name=prepare_plan_kernel_name,
+                    args=[
+                        xo.Arg(xo.ThisClass, name='el'),
+                        xo.Arg(MagnetPlan, name='plan'),
+                        xo.Arg(xo.Int8, pointer=True, name="io_buffer"),
+                    ],
+                    n_threads=1,
+                )
             kernels[track_kernel_name] = xo.Kernel(
                 c_name=track_kernel_name,
                 args=[xo.Arg(xo.ThisClass, name='el'),
                     xo.Arg(Particles._XoStruct, name='particles'),
+                    *plan_args,
                     xo.Arg(xo.Int64, name='flag_increment_at_element'),
                     xo.Arg(xo.Int8, pointer=True, name="io_buffer")]
             )
@@ -546,8 +576,10 @@ class MetaBeamElement(xo.MetaHybridClass):
         new_class = xo.MetaHybridClass.__new__(cls, name, bases, data)
 
         # Attach some information to the class
+        new_class._magnet_plan = magnet_plan
         new_class._track_kernel_name = track_kernel_name
         new_class._track_kernel_name_tpsa = track_kernel_name_tpsa
+        new_class._prepare_plan_kernel_name = prepare_plan_kernel_name
         if '_internal_record_class' in data.keys():
             new_class._XoStruct._internal_record_class = data['_internal_record_class']
             new_class._internal_record_class = data['_internal_record_class']
@@ -662,6 +694,7 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
 
     def compile_tpsa_kernels(self, only_if_needed=True):
         from madng_tpsa.paths import core_library
+
         from xtrack.tpsa.particles import TpsaParticleData
 
         context = self._buffer.context
@@ -779,10 +812,21 @@ class BeamElement(xo.HybridClass, metaclass=MetaBeamElement):
         else:
             io_buffer_arr = context.zeros(1, dtype=np.int8)  # dummy
 
+        plan_kwargs = {}
+        if self._prepare_plan_kernel_name is not None:
+            # A magnet: prepare its plan, then track the particles through it
+            plan = getattr(self, '_track_magnet_plan', None)
+            if plan is None or plan._context is not context:
+                plan = MagnetPlan(_context=context)
+                self._track_magnet_plan = plan
+            context.kernels[self._prepare_plan_kernel_name](
+                el=self._xobject, plan=plan, io_buffer=io_buffer_arr)
+            plan_kwargs['magnet_plan'] = plan
+
         _track_kernel.description.n_threads = particles._capacity
         _track_kernel(el=self._xobject, particles=particles,
                       flag_increment_at_element=increment_at_element,
-                      io_buffer=io_buffer_arr)
+                      io_buffer=io_buffer_arr, **plan_kwargs)
 
     @property
     def context(self):
