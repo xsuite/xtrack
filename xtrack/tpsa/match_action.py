@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 import numpy as np
 
-from madng_tpsa import Descriptor
+from madng_tpsa import Descriptor, lib
 import xtrack as xt
 
 from .optics import TpsaOptics
@@ -35,6 +35,12 @@ class ActionTpsaTrack(Action):
     resolved by propagating through xdeps into the element strengths. The map is tracked once through
     the range, recording the full map at every target location.
     Values come from ``TpsaOptics``, from which the Jacobian is read.
+    This propagates a fixed initial orbit and W-matrix from the reference Twiss
+    solution, not a new periodic closed orbit or periodic W-matrix at each
+    knob value. The Jacobian differentiates this fixed-initial-condition problem.
+
+    ``affine=True`` is an explicit opt-in: all driven strengths must be affine
+    in the varied knobs, with fixed coefficients throughout the match.
 
     Optics targets and phase-advance targets are both supported.
     Caveat for the phase-advances: the map Jacobian yields only the fractional betatron phase (``atan2``).
@@ -51,11 +57,15 @@ class ActionTpsaTrack(Action):
     """
 
     def __init__(self, line, vary_names, targets=(), tw_kwargs=None, truncation_order=2,
-                 **kwargs):
+                 *, affine=False, **kwargs):
         self.line = line
         self.vary_names = list(vary_names)
         self.targets = list(targets)
         self.truncation_order = truncation_order
+        self.affine = bool(affine)
+        self._seeds = {}
+        self._working_maps = {}
+        self._seed_phases = {}
         # The value-only map carries no parameters and can be one order less
         # as derivatives are not required.
         self.plain_order = max(1, truncation_order - 1)
@@ -95,7 +105,6 @@ class ActionTpsaTrack(Action):
 
         # Classify targets, collect observed locations + result columns.
         locs, cols, meta = [], set(), []
-        has_phase = False
 
         def add_loc(loc):
             if loc not in locs:
@@ -103,7 +112,6 @@ class ActionTpsaTrack(Action):
 
         for target in self.targets:
             if isinstance(target, TargetRelPhaseAdvance):
-                has_phase = True
                 var = target.var
                 if var not in _PHASE_QTYS:
                     raise ValueError(f"phase-advance quantity {var!r} not supported")
@@ -163,7 +171,7 @@ class ActionTpsaTrack(Action):
             var_names=COORDS,
             order=self.plain_order
         )
-        self._knobs = KnobParameters(self.line, self._descriptor, affine=True)
+        self._knobs = KnobParameters(self.line, self._descriptor, affine=self.affine)
         self._already_prepared = True
 
     def teardown(self):
@@ -171,6 +179,12 @@ class ActionTpsaTrack(Action):
         if self._knobs is not None:
             self._knobs.teardown()
             self._knobs = None
+        self._seeds.clear()
+        self._working_maps.clear()
+        self._seed_phases.clear()
+        self._monitor = None
+        self._last_res = None
+        self._last_parametric = None
         self._already_prepared = False
 
     def cleanup(self):
@@ -205,6 +219,24 @@ class ActionTpsaTrack(Action):
         set_jacobian(m, W)
         return m
 
+    def _reset_seed_map(self, parametric):
+        """Restore every native polynomial and scalar field of the reusable map."""
+        if parametric not in self._seeds:
+            seed = self._seed_map(parametric)
+            self._seeds[parametric] = seed
+            self._working_maps[parametric] = seed.copy()
+        seed = self._seeds[parametric]
+        m = self._working_maps[parametric]
+        for source, target in zip(seed.components, m.components, strict=True):
+            lib.mad_tpsa_copy(source.ptr, target.ptr)
+        for name, source in seed._extra_coords.items():
+            lib.mad_tpsa_copy(source.ptr, m._extra_coords[name].ptr)
+        pointer_fields = set(COORDS) | set(seed._extra_coords)
+        for name in seed._fields:
+            if name not in pointer_fields:
+                setattr(m._xobject, name, getattr(seed._xobject, name))
+        return m
+
     def run(self):
         if not self._already_prepared:
             self.prepare()
@@ -214,14 +246,21 @@ class ActionTpsaTrack(Action):
         # Parametric needs the knob parameters, value-only needs plain doubles.
         parametric = self._build_parametric
         values = [_scalar_value(self.line[n]) for n in self.vary_names]
-        if parametric:
-            self._knobs.apply(values)
-        else:
-            self._knobs.apply_doubles(values)
-
+        self._last_parametric = None
+        self._last_res = None
         try:
-            m = self._seed_map(parametric)
-            self._seed_optics = TpsaOptics(m)
+            if parametric:
+                self._knobs.apply(values)
+            else:
+                self._knobs.apply_doubles(values)
+            m = self._reset_seed_map(parametric)
+            phase_names = self._col_names & set(_PHASE_QTYS)
+            if phase_names and not self._seed_phases:
+                jacobian = m.linear_coefficients
+                for name in phase_names:
+                    i = 0 if name == "mux" else 2
+                    self._seed_phases[name] = np.arctan2(
+                        jacobian[i, i + 1], jacobian[i, i]) / (2 * np.pi)
             # The endpoint is returned by the tracked map. All other locations
             # are observed at their true element, not aliased to the last element.
             obs = [loc for loc in self.optics_target_locations
@@ -233,19 +272,25 @@ class ActionTpsaTrack(Action):
                 multi_element_monitor_at=obs,
             )
             self._monitor = self.line.tracker.record_multi_element_last_track
-            self._last_parametric = parametric
             self._views = {}
             for loc in self.optics_target_locations:
                 if loc == self._final_loc:
-                    self._views[loc] = m.to_map()
+                    self._views[loc] = m
                 else:
                     self._views[loc] = self._monitor.map_at(
                         loc, turn=self._monitor.start_at_turn + self._obs_turn[loc])
-            self._optics = {
-                loc: (TpsaOptics(m) if loc == self._final_loc else self._monitor.optics_at(
-                    loc, turn=self._monitor.start_at_turn + self._obs_turn[loc]))
-                for loc in self._views
-            }
+            optics_names = self._col_names & set(_OPTICS_QTYS)
+            self._beta0 = {}
+            self._optics = {}
+            for loc, view in self._views.items():
+                beta0 = (float(m.beta0) if loc == self._final_loc else
+                         float(np.asarray(self._monitor.get(
+                             "beta0", loc, turn=self._monitor.start_at_turn
+                             + self._obs_turn[loc])).reshape(-1)[0]))
+                self._beta0[loc] = beta0
+                if optics_names:
+                    self._optics[loc] = TpsaOptics(view, beta0=beta0,
+                                                   quantities=optics_names)
             self._phase_cont = self._continuous_phases()
 
             # Result table: fill every requested column at every observed location.
@@ -253,18 +298,25 @@ class ActionTpsaTrack(Action):
             for c in self._col_names:
                 cols[c] = np.array([self._value(loc, c) for loc in self.optics_target_locations])
             res = xt.TwissTable(data=cols)
-            self._last_res = res
-            return res
-        finally:
             # xdeps reads the line variables after every action evaluation.
-            self._knobs.apply_doubles(values)
+            if parametric:
+                self._knobs.apply_doubles(values)
+        except Exception:
+            # A failed affine setup can leave partially enabled elements or
+            # float/parameter knobs mixed. Discard the cache and restore doubles.
+            self._knobs._drop_parameters(values)
+            self._knobs.teardown()
+            raise
+        self._last_parametric = parametric
+        self._last_res = res
+        return res
 
     def _continuous_phases(self):
         """mux/muy per observed location, unwrapped vs the reference twiss (phase from
         the seed). ``cont[var][loc]`` compares as ``cont[end] - cont[start]``."""
         cont = {}
         for var in (self._col_names & set(_PHASE_QTYS)):
-            phi0 = getattr(self._seed_optics, var)
+            phi0 = self._seed_phases[var]
             mu_ref0 = float(self._init[var, self._seed_name])
             d = {}
             for loc in self.optics_target_locations:
@@ -279,10 +331,10 @@ class ActionTpsaTrack(Action):
             return self._phase_cont[qty][loc]
         if qty == 'delta':
             pzeta = float(self._views[loc].components[5].const_part)
-            beta0 = self._optics[loc].beta0
+            beta0 = self._beta0[loc]
             return np.sqrt(1 + 2 * pzeta + beta0**2 * pzeta**2) - 1
         if qty in COORDS:
-            return self._views[loc].const_part[COORDS.index(qty)]
+            return self._views[loc][qty].const_part
         return getattr(self._optics[loc], qty)
 
     def acquire_jacobian(self):
@@ -303,13 +355,13 @@ class ActionTpsaTrack(Action):
                 _, qty, loc = meta
                 if qty == 'delta':
                     pzeta = float(self._views[loc].components[5].const_part)
-                    beta0 = self._optics[loc].beta0
+                    beta0 = self._beta0[loc]
                     delta = self._value(loc, 'delta')
                     ddelta_dpzeta = (1 + beta0**2 * pzeta) / (1 + delta)
                     jac[i, :] = (ddelta_dpzeta *
-                        self._views[loc].evaluate_jacobian(wrt='params')[5])
+                        self._views[loc][5].linear_param_coefficients)
                 elif qty in COORDS:
-                    jac[i, :] = self._views[loc].evaluate_jacobian(wrt='params')[COORDS.index(qty)]
+                    jac[i, :] = self._views[loc][qty].linear_param_coefficients
                 else:
                     jac[i, :] = self._optics[loc].gradient(qty)
         return jac

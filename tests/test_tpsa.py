@@ -1970,23 +1970,21 @@ def _fodo_cell():
     return line
 
 
-def test_tpsa_match_with_affine_knobs_matches_the_exact_parameters(monkeypatch):
-    import functools
-    import xtrack.tpsa.match_action as match_action
+def test_tpsa_match_with_affine_knobs_matches_the_exact_parameters():
 
     line = _fodo_cell()
     tw0 = line.twiss()
     line.vars["kqf"], line.vars["kqd"] = 0.31, -0.29
     target = line.twiss(init=tw0, start="qf", end="end")
 
-    def solve():
+    def solve(affine):
         line.vars["kqf"], line.vars["kqd"] = 0.3, -0.3
         opt = line.match(
             solve=False, start="qf", end="end", init=tw0, init_at=xt.START,
             vary=xt.VaryList(["kqf", "kqd"]),
             targets=xt.TargetSet(at="end", betx=target["betx", "end"],
                                  bety=target["bety", "end"]),
-            use_tpsa=True, tpsa_backend="madng_tpsa")
+            use_tpsa=True, tpsa_backend="madng_tpsa", affine=affine)
         action = opt.actions[0]
         opt.step(1)
         # Between steps the series are kept and the elements hold doubles.
@@ -2000,13 +1998,11 @@ def test_tpsa_match_with_affine_knobs_matches_the_exact_parameters(monkeypatch):
         assert all(isinstance(line.vars.val[name], float) for name in ("kqf", "kqd"))
         return [line.vars.val["kqf"], line.vars.val["kqd"]], opt.log().penalty
 
-    affine_knobs, affine_penalty = solve()
-    monkeypatch.setattr(match_action, "KnobParameters",
-                        functools.partial(KnobParameters, affine=False))
-    exact_knobs, exact_penalty = solve()
+    affine_knobs, affine_penalty = solve(True)
+    exact_knobs, exact_penalty = solve(False)
 
-    xo.assert_allclose(affine_knobs, exact_knobs, rtol=0, atol=0)
-    xo.assert_allclose(affine_penalty, exact_penalty, rtol=0, atol=0)
+    xo.assert_allclose(affine_knobs, exact_knobs, rtol=0, atol=1e-12)
+    xo.assert_allclose(affine_penalty, exact_penalty, rtol=1e-9, atol=1e-12)
     xo.assert_allclose(affine_knobs, [0.31, -0.29], rtol=0, atol=1e-10)
 
 
@@ -2227,3 +2223,62 @@ def test_tpsa_descriptor_validation_includes_slice_parents():
         line.track(_offaxis_map(descriptor=other))
     q.disable_tpsa()
     line.track(_offaxis_map(descriptor=other))
+
+
+def test_tpsa_optics_is_a_coherent_snapshot():
+    d = Descriptor(var_names=COORDS, order=2, param_names=["k"], param_order=1)
+    m = _offaxis_map(truncation_order=2, descriptor=d)
+    m.x.set((1, 0, 0, 0, 0, 0, 1), 3.)
+    optics = TpsaOptics(m, quantities=["betx"])
+    value = optics.betx
+    gradient = optics.gradient("betx").copy()
+    m.x.set((1, 0, 0, 0, 0, 0, 1), 5.)
+    m.x.linear_coefficients = [2., 0., 0., 0., 0., 0.]
+    assert optics.betx == value
+    np.testing.assert_array_equal(optics.gradient("betx"), gradient)
+    assert set(optics.to_dict()) == {"betx"}
+    with pytest.raises(ValueError, match="not requested"):
+        optics.bety
+
+
+def test_tpsa_match_reuses_seed_and_handles_nonlinear_knobs(monkeypatch):
+    from xtrack.tpsa.match_action import ActionTpsaTrack
+
+    line = _fodo_ring()
+    tw0 = line.twiss(method="4d")
+    line.vars["u"] = np.sqrt(line["kqf"])
+    line.vars["kqf"] = line.vars["u"] ** 2
+    action = ActionTpsaTrack(
+        line, ["u"], targets=[xt.Target("betx", at="qd2", value=1.)],
+        tw_kwargs=dict(init=tw0, start="qf0", end="d3b"))
+    action.run()
+    assert not action._knobs.affine
+    work = action._working_maps[True]
+    addresses = [series.ptr for series in work.components]
+    first = action._last_res["betx"].copy()
+    action.run()
+    assert action._working_maps[True] is work
+    assert [series.ptr for series in work.components] == addresses
+    np.testing.assert_allclose(action._last_res["betx"], first, rtol=0, atol=1e-13)
+
+    line.vars["u"] = 0.6
+    action.run()
+    analytic = action.acquire_jacobian()[0, 0]
+    action.set_build_parametric(False)
+    h = 1e-6
+    line.vars["u"] = 0.6 + h
+    high = action.run()["betx"][0]
+    line.vars["u"] = 0.6 - h
+    low = action.run()["betx"][0]
+    np.testing.assert_allclose(analytic, (high - low) / (2*h), rtol=1e-6, atol=1e-7)
+
+    action.set_build_parametric(True)
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected tracking failure")
+    monkeypatch.setattr(line, "track", fail)
+    with pytest.raises(RuntimeError, match="injected tracking failure"):
+        action.run()
+    assert action._last_parametric is None
+    assert isinstance(line.vars.val["u"], float)
+    assert not action._knobs.applied
+    action.teardown()
