@@ -230,6 +230,7 @@ def plan_source(magnet_classes):
         case = f"case {ii}: {base_name}_prepare_plan(({xo_name}) el, plan, part); break;"
         cases.append(case)
 
+    cases_source = '\n'.join(cases)
     return f"""
     #include "xtrack/headers/track.h"
 
@@ -242,7 +243,7 @@ def plan_source(magnet_classes):
         LocalParticle* part
     ) {{
         switch (elem_type) {{
-            {'\n'.join(cases)}
+            {cases_source}
         }}
     }}
 
