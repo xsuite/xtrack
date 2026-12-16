@@ -14,25 +14,27 @@ typedef struct {
     double h;
     double straight;
     GPUGLMEM const double *c;  /* c[i,m,k], polynomial coeff of s^k in q^m term */
+    /* Nonzero polynomials c[i,m](s), sorted by i and then m.
+     * nonzero_i_indices stores i; nonzero_m_indices stores m + moff, where m
+     * is the power of x (straight) or q = 1+h*x (curved).
+     * Only the first num_nonzero_terms entries are used. */
+    int64_t num_nonzero_terms;
+    GPUGLMEM const int64_t* nonzero_i_indices;
+    GPUGLMEM const int64_t* nonzero_m_indices;
 } Expansion;
 
-typedef struct {
-    double phi;
-    double Bx, By, Bs;
-    double Ax, Ay, As;
-    double dAx_dx, dAx_dy, dAx_ds;
-    double dAs_dx, dAs_dy, dAs_ds;
+/* Field and potentials at a point: TPSA in TPSA tracking, since they depend
+ * on the coordinates */
+typedef struct FieldValue_s {
+    xt_float_or_tpsa phi;
+    xt_float_or_tpsa Bx, By, Bs;
+    xt_float_or_tpsa Ax, Ay, As;
+    xt_float_or_tpsa dAx_dx, dAx_dy, dAx_ds;
+    xt_float_or_tpsa dAs_dx, dAs_dy, dAs_ds;
 } FieldValue;
 
-typedef struct {
-    double H;
-    double delta;
-    double one_plus_delta;
-    double radicand;
-    double root;
-    double grad[6];  /* dH/d{x,px,y,py,tau,ptau} */
-    double rhs[6];   /* canonical flow dz/ds */
-    double dH_ds;    /* explicit derivative at fixed canonical variables */
+typedef struct HamiltonianFlow_s {
+    xt_float_or_tpsa rhs[6]; /* canonical flow dz/ds */
     FieldValue pot;
 } HamiltonianFlow;
 
@@ -73,10 +75,15 @@ void poly_eval_d2(GPUGLMEM const double *p, int deg, double s,
 }
 
 GPUFUN
-void delta_from_ptau(const double beta0, double ptau,
-                     double *delta, double *delta1, double *ddelta1) {
+void delta_from_ptau(
+    const double beta0,
+    xt_float_or_tpsa_arg ptau,
+    xt_float_or_tpsa* delta,
+    xt_float_or_tpsa* delta1,
+    xt_float_or_tpsa* ddelta1
+) {
     {
-        const double r = 1.0 + 2.0 * ptau / beta0 + ptau * ptau;
+        const xt_float_or_tpsa r = 1.0 + 2.0 * ptau / beta0 + ptau * ptau;
         *delta1 = sqrt(r);
         *delta = *delta1 - 1.0;
         *ddelta1 = (1.0 / beta0 + ptau) / (*delta1);

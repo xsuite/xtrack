@@ -1,9 +1,10 @@
-import xobjects as xo
 import numpy as np
+import xobjects as xo
 
 from ..base_element import BeamElement
 from .slice_base import _SliceBase, COMMON_SLICE_XO_FIELDS
 from .bend import Bend
+from .multipole import Multipole
 from .octupole import Octupole
 from .quadrupole import Quadrupole
 from .rbend import RBend
@@ -19,6 +20,7 @@ class _ThinSliceEdgeBase(_SliceBase):
     _inherit_strengths = False
 
 class ThinSliceBendEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Bend), **COMMON_SLICE_XO_FIELDS}
 
@@ -28,6 +30,7 @@ class ThinSliceBendEntry(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceBendExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Bend), **COMMON_SLICE_XO_FIELDS}
 
@@ -37,6 +40,7 @@ class ThinSliceBendExit(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceQuadrupoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Quadrupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -46,6 +50,7 @@ class ThinSliceQuadrupoleEntry(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceQuadrupoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Quadrupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -55,6 +60,7 @@ class ThinSliceQuadrupoleExit(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceSextupoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Sextupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -64,6 +70,7 @@ class ThinSliceSextupoleEntry(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceSextupoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Sextupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -73,6 +80,7 @@ class ThinSliceSextupoleExit(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceOctupoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Octupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -82,6 +90,7 @@ class ThinSliceOctupoleEntry(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceOctupoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Octupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -89,9 +98,24 @@ class ThinSliceOctupoleExit(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_octupole_exit.h"'
     ]
 
+class ThinSliceMultipoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
+    _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_multipole_entry.h"'
+    ]
+
+
+class ThinSliceMultipoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
+    _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_multipole_exit.h"'
+    ]
+
 
 class ThinSliceUniformSolenoidEntry(_ThinSliceEdgeBase, BeamElement):
-
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(UniformSolenoid), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -100,7 +124,7 @@ class ThinSliceUniformSolenoidEntry(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceUniformSolenoidExit(_ThinSliceEdgeBase, BeamElement):
-
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(UniformSolenoid), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -108,6 +132,7 @@ class ThinSliceUniformSolenoidExit(_ThinSliceEdgeBase, BeamElement):
     ]
 
 class ThinSliceRBendEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(RBend), **COMMON_SLICE_XO_FIELDS}
 
@@ -182,6 +207,7 @@ class ThinSliceRBendEntry(_ThinSliceEdgeBase, BeamElement):
                         * np.sin(self._parent.rot_s_rad))
 
 class ThinSliceRBendExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(RBend), **COMMON_SLICE_XO_FIELDS}
 
