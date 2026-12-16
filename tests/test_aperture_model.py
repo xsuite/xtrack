@@ -3601,6 +3601,31 @@ def test_open_line_aperture_bounds_do_not_wrap_search(test_context):
 
 
 @for_all_test_contexts(excluding=('ContextPyopencl', 'ContextCupy'))
+def test_bounds_table_for_reused_pipes_with_different_profile_counts(test_context):
+    env = xt.Environment()
+    line = env.new_line(components=[env.new('d', xt.Drift, length=12.)])
+    ap = line.aperture
+    ap.context = test_context
+    ap._with_progress = False
+    profiles = [ap.new_profile(f'round{i}', Circle, radius=.03) for i in range(4)]
+    for count in (1, 2, 3, 4):
+        ap.new_pipe(f'p{count}', positions=[
+            profile.place(at=float(i)) for i, profile in enumerate(profiles[:count])])
+    for i, count in enumerate((3, 1, 2, 3)):
+        ap.place_pipe(f'installed{i}', f'p{count}', at='d', shift_z=3.*i)
+
+    for _ in range(2):
+        ap.build_model()
+        bounds = ap.get_bounds_table()
+        np.testing.assert_array_equal(
+            bounds.pipe_name, ['p3', 'p3', 'p3', 'p1', 'p2', 'p2', 'p3', 'p3', 'p3'])
+        np.testing.assert_array_equal(
+            bounds.profile_name, [f'round{i}' for i in (0, 1, 2, 0, 0, 1, 0, 1, 2)])
+        np.testing.assert_allclose(bounds.s, [0., 1., 2., 3., 6., 7., 9., 10., 11.],
+                                   rtol=0., atol=1e-12)
+
+
+@for_all_test_contexts(excluding=('ContextPyopencl', 'ContextCupy'))
 def test_aperture_bounds_do_not_depend_on_profile_position_order(test_context):
     env = xt.Environment()
     angle = np.deg2rad(35.0)
