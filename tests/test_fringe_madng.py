@@ -82,7 +82,9 @@ def _faces(model):
     }
 
 
-NG_BEND = 'l=2, angle=0.05, e1=0.02, e2=-0.015, fint=0.5, fintx=0.4, hgap=0.03'
+# Disable MAD-NG's soft-edge orbit shift, which Xtrack does not implement.
+NG_BEND = ('l=2, angle=0.05, e1=0.02, e2=-0.015, fint=0.5, fintx=0.4, hgap=0.03, '
+           'fshift=0, fshiftx=0')
 
 
 @pytest.mark.parametrize(
@@ -133,7 +135,7 @@ def test_bend_fringe_large_edge_angle_vs_madng(mad):
     out_ng = _madng_track(
         mad,
         f"sbend 'b' {{at=0, l=2.2, angle=0.3, e1={ang}, e2={ang}, "
-        f'fint=0.9, hgap=0.025, fringe=1}}',
+        f'fint=0.9, hgap=0.025, fshift=0, fshiftx=0, fringe=1}}',
     )
     out_xt = _xt_track(xt.Bend(length=2.2, angle=0.3, **face))
     np.testing.assert_allclose(out_xt, out_ng, rtol=0, atol=5e-10)
