@@ -1,7 +1,5 @@
 import pathlib
 
-import madng_tpsa
-from ducktrack import particles
 import numpy as np
 import pytest
 import xobjects as xo
@@ -1608,7 +1606,7 @@ def test_tpsa_map_lost_at_global_aperture():
     assert part.state[0] == -1
 
     m = xtpsa.ParticlesTpsa(
-        order=1,
+        truncation_order=1,
         x=0.0,
         px=0.2,
         y=0.0,
@@ -1620,6 +1618,7 @@ def test_tpsa_map_lost_at_global_aperture():
     )
     with pytest.raises(RuntimeError, match='TPSA map lost at element index 0'):
         line.track(m)
+
 
 def test_particles_tpsa_is_tpsa_map():
     particles = xtpsa.ParticlesTpsa(
