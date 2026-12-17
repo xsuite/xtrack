@@ -126,7 +126,10 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     // Rotate skew quadrupoles to their upright frame; keep signed k1 when k1s = 0.
     xt_float_or_tpsa b2 = k1, c = 1., s = 0.;
     if (!xt_float_or_tpsa_is_zero(k1s)) {
-        b2 = sqrt(POW2(k1) + POW2(k1s));
+        // Keep the signed upright gradient so the half-angle never
+        // subtracts nearly equal terms for a near-normal quadrupole.
+        const double sign = xt_float_or_tpsa_const_part(k1) < 0. ? -1. : 1.;
+        b2 = sign * sqrt(POW2(k1) + POW2(k1s));
         c = sqrt((1 + k1 / b2) / 2);
         s = k1s / (2 * b2 * c);
     }
