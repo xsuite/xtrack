@@ -73,6 +73,26 @@ def test_fringe_tpsa_matches_scalar(name):
     xo.assert_allclose(m.evaluate_jacobian(), _fd_jacobian(line, coords, False), rtol=0, atol=1e-7)
 
 
+@pytest.mark.parametrize('skew', [-0.05, 0.05])
+def test_skew_dipole_tpsa_matches_explicit_multipole_edges(skew):
+    def track(elements):
+        line = xt.Line(elements=elements)
+        line.particle_ref = xt.Particles(p0c=P0C, mass0=MASS0)
+        line.build_tracker()
+        m = xtpsa.ParticlesTpsa(truncation_order=3, p0c=P0C, mass0=MASS0, **X0)
+        line.track(m)
+        return [getattr(m, coord).monomial_coeffs(tol=0) for coord in COORDS]
+
+    field = dict(length=0.5, k0s=skew / 2, ksl=[skew / 4])
+    native = xt.Magnet(**field, **_faces(model='full', active=True))
+    body = xt.Magnet(**field, **_faces(model='suppressed'))
+    entry = xt.MultipoleEdge(ks=[skew], order=0)
+    exit_ = xt.MultipoleEdge(ks=[skew], order=0, is_exit=True)
+    for actual, expected in zip(track([native]), track([entry, body, exit_])):
+        for term in actual.keys() | expected.keys():
+            assert abs(actual.get(term, 0) - expected.get(term, 0)) < 2e-14
+
+
 # A strength that is a TPSA parameter of value zero keeps its sensitivity
 # through the fringes: the maps of zero strengths must not be skipped
 SENSITIVITY_CASES = {
