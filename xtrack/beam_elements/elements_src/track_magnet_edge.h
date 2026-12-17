@@ -109,7 +109,7 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     xt_float_or_tpsa_arg k1s,  // total skew quadrupole strength
     const double g1,
     const double g2,
-    xt_float_or_tpsa_arg bz,   // solenoid strength at the face
+    xt_float_or_tpsa_arg bz,   // solenoid strength at the face, scaled by chi
     const double x0,
     const double y0
 ) {
@@ -464,7 +464,8 @@ void MagnetFace_quad_lw_fringe_single_particle(
     double taper
 ) {
     if (!MagnetFace_get_do_quad_lw(f)) return;
-    const xt_float_or_tpsa bz = MagnetFace_ks(f, field);
+    const xt_float_or_tpsa bz = LocalParticle_get_chi(part)
+        * MagnetFace_ks(f, field);
     if (xt_float_or_tpsa_is_zero(bz)) {
         MagnetEdge_quad_lw_fringe_single_particle(
             part,
