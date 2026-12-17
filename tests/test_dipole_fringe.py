@@ -10,6 +10,7 @@ from scipy.integrate import solve_ivp
 import xobjects as xo
 import xtrack as xt
 from xobjects.test_helpers import for_all_test_contexts, skip_if_forbid_compile
+from xtrack.tpsa import COORDS, ParticlesTpsa
 
 
 @pytest.fixture
@@ -233,38 +234,25 @@ def test_dipole_fringe_on_momentum_against_ptc(test_context, sandbox_cwd):
 ])
 def test_dipole_fringe_tpsa(px, py, delta, y):
     """Check TPSA derivatives and symplecticity with the cubic fringe term."""
-    from xtrack.tpsa import ParticlesTpsa
-
     line = xt.Line(elements=[xt.Bend(
         length=0, k0=.12, edge_entry_model='full',
         edge_entry_angle=.3, edge_entry_hgap=.025, edge_entry_fint=.9,
         edge_exit_active=False)])
     line.build_tracker()
-    names = ('x', 'px', 'y', 'py', 'zeta', 'delta')
-    seed = np.array([.01, px, y, py, .01, delta])
-    tpsa = ParticlesTpsa(order=2, p0c=1e9, **dict(zip(names, seed)))
+    tpsa = ParticlesTpsa(truncation_order=2, p0c=1e9,
+                         x=.01, px=px, y=y, py=py, zeta=.01, delta=delta)
+    seed = tpsa.const_part.copy()
     line.track(tpsa)
 
-    # Central differences in (x, px, y, py, zeta, delta), the TPSA coordinates.
+    # Central differences in the canonical TPSA coordinates, including pzeta.
     step = 1e-6
     coords = np.column_stack([seed, seed[:, None] + step*np.eye(6),
                              seed[:, None] - step*np.eye(6)])
-    particles = xt.Particles(p0c=1e9, **dict(zip(names, coords)))
+    particles = xt.Particles(p0c=1e9, **dict(zip(COORDS, coords)))
     line.track(particles)
-    tracked = np.array([getattr(particles, name) for name in names])
+    tracked = np.array([getattr(particles, name) for name in COORDS])
     jacobian = (tracked[:, 1:7] - tracked[:, 7:13]) / (2*step)
     xo.assert_allclose(tpsa.const_part, tracked[:, 0], rtol=0, atol=2e-14)
-    xo.assert_allclose(tpsa.jacobian(), jacobian, rtol=0, atol=2e-8)
+    xo.assert_allclose(tpsa.evaluate_jacobian(), jacobian, rtol=0, atol=2e-8)
 
-    # TPSA uses delta, whereas the canonical momentum conjugate to zeta is
-    # p_zeta = ptau/beta0. Its derivative is dp_zeta/ddelta = beta/beta0
-    # = rvv. Energy is conserved by this map, so the input/output factors
-    # coincide. Transform both the output row and the input column.
-    canonical_jacobian = tpsa.jacobian().copy()
-    rvv = particles.rvv[0]
-    canonical_jacobian[5, :] *= rvv
-    canonical_jacobian[:, 5] /= rvv
-    symplectic = np.kron(np.eye(3), [[0., 1.], [-1., 0.]])
-    xo.assert_allclose(
-        canonical_jacobian.T @ symplectic @ canonical_jacobian,
-        symplectic, rtol=0, atol=1e-13)
+    assert tpsa.non_symplectic_residual() < 1e-13

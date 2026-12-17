@@ -14,8 +14,9 @@ import xpart as xp
 
 @pytest.mark.parametrize('particle_class', [xt.Particles, xt.ParticlesTpsa])
 def test_time_assignment_resets_clock(particle_class):
+    kwargs = {'truncation_order': 1} if particle_class is xt.ParticlesTpsa else {}
     p = particle_class(p0c=1e9, time_s=1e-6, time_s_error=1e-23,
-                       reference_turns=3.25)
+                       reference_turns=3.25, **kwargs)
     assert p.time_s == 1e-6
     assert p.time_s_error == 1e-23
     assert p.reference_turns == 3.25
@@ -106,7 +107,7 @@ def test_radiated_energy_particle_storage():
         assert np.array_equal(restored.cumulative_radiated_energy, [1., 2.])
         data.pop('cumulative_radiated_energy')
         assert np.all(xt.Particles.from_dict(data).cumulative_radiated_energy == 0.)
-    tpsa = xt.ParticlesTpsa(p0c=1e9, cumulative_radiated_energy=3.)
+    tpsa = xt.ParticlesTpsa(truncation_order=1, p0c=1e9, cumulative_radiated_energy=3.)
     assert tpsa.to_particles().cumulative_radiated_energy[0] == 3.
     tpsa.cumulative_radiated_energy = 4.
     assert tpsa._xobject.cumulative_radiated_energy == 4.
