@@ -178,3 +178,24 @@ def test_lee_whiting_fringe_continuous_in_solenoid_strength():
     np.testing.assert_allclose(track(1e-12), track(0.), rtol=0, atol=1e-14)
     effect = {ks: track(ks) - track(ks, qint=0) for ks in (0., 0.6)}
     assert np.max(np.abs(effect[0.6] - effect[0.])) > 1e-8
+
+
+
+@pytest.mark.parametrize('knl1, ksl1', [
+    (-1., 0.), (1., 0.), (0., -1.), (0., 1.),
+    (-1., -1e-9), (-1., 1e-9), (1., -1e-9), (1., 1e-9),
+    (-1., -1.), (-1., 1.), (1., -1.), (1., 1.),
+    (-1e-12, -1.), (-1e-12, 1.), (1e-12, -1.), (1e-12, 1.),
+])
+def test_solenoid_quadrupole_fringe_matches_physical_roll(knl1, ksl1):
+    # Reference with a positive upright strength and a physical element roll.
+    roll = -0.5 * np.arctan2(ksl1, knl1)
+    common = dict(
+        length=0.8, ks=0.6,
+        edge_entry_model='full', edge_exit_model='full', **QINT,
+    )
+    rolled = xt.UniformSolenoid(
+        knl=[0, np.hypot(knl1, ksl1)], rot_s_rad=roll, **common,
+    )
+    explicit = xt.UniformSolenoid(knl=[0, knl1], ksl=[0, ksl1], **common)
+    xo.assert_allclose(_track_once(explicit), _track_once(rolled), rtol=0, atol=1e-15)
