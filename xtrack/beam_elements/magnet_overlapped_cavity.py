@@ -23,43 +23,65 @@ _MOC_MODEL_IDS = {name: index for index, name in _MOC_MODELS.items()}
 
 class MagnetOverlappedCavity(_HasKnlKsl, Cavity):
 
-    _docstring_start = '''RF cavity overlapped with a static solenoid and
-    normal and skew multipole fields, uniform along its length.
+    _docstring_start = '''RF cavity with optional static solenoid and multipole fields.
+
+    The static fields are uniform along the cavity and default to zero.
 
     Parameters
     ----------
-    The RF parameters (`length`, `voltage`, `frequency`, `harmonic`, `phase`,
-    `lag`, `absolute_time` and the experimental ones) are those of Cavity.
+    length : float
+        Length of the RF cavity in meters. Default is ``0``. Field models
+        require a positive length.
+    voltage : float
+        Crest voltage in volts, as for Cavity. Default is ``0``.
+    frequency : float
+        RF frequency in Hertz. It can be set only if harmonic is zero.
+        Default is ``0``.
+    harmonic : float
+        RF harmonic number. It can be set only if frequency is zero.
+        A nonzero harmonic sets the frequency from the reference revolution
+        time and requires tracking within a Line. Default is ``0``.
+    phase : float
+        RF phase in radians, as for Cavity. Default is ``0``.
+    lag : float
+        Deprecated phase shift in degrees, added to `phase`. Default is ``0``.
+    absolute_time : bool
+        If True, the cavity phase is computed from the absolute time of the
+        simulation, otherwise the cavity is synchronized with the arrival time of
+        the reference particle (zeta=0). Default is False.
     ks : float
-        Strength of the solenoid (B_s / reference_rigidity) in 1/m. Default
-        is 0.
-    edge_entry_active, edge_exit_active : bool
-        Whether the faces of the static fields are applied, as those of a Magnet
-        with "full" edges and of a UniformSolenoid. Default is True.
+        Strength of the solenoid component (defined as B_s / reference_rigidity).
+        Default is ``0``.
+    edge_entry_active : bool
+        Fringe field at the entrance edge is active if True. Default is True.
+    edge_exit_active : bool
+        Fringe field at the exit edge is active if True. Default is True.
     model : str
-        "adaptive" (default) is "longitudinal-kick": the static fields tracked
-        as a straight magnet, an exact drift or the solenoid's map with the
-        multipole kicks and its faces, with the RF energy kick added at each of
-        the magnet's kicks. The static fields turn the spin and radiate, under
-        the line's radiation model, as the magnet's; the RF kick, as Cavity's
-        longitudinal maps, does neither. The RF models of Cavity track
-        the static fields with the RF field: "_phase-resolved" in its
-        potential, the reduced models using the exact solenoid helix or, in
-        its absence, the normal quadrupole's exact quadratic flow split with
-        the nonquadratic kinematic remainder. Other multipoles use thin kicks. In
-        every model the faces of the static fields are the magnet's, and inside
-        the solenoid `px` and `py` are canonical with the particle's `ax` and
-        `ay`, as in a UniformSolenoid. In the RF models, under the line's
-        radiation model, the coherent Lienard power of the total RF and
-        static Lorentz force is integrated along the body. Quantum radiation
-        uses Cavity's local transverse synchrotron spectrum and deterministic
-        longitudinal loss; the static-only path is the magnet convention.
+        Model used for the element. Default is "adaptive", equivalent to
+        "longitudinal-kick". This model applies longitudinal RF kicks within
+        the static map. Spin and radiation come from the static fields.
+
+        The experimental field models "_phase-resolved", "_phase-averaged",
+        "_phase-resolved-paraxial" and "_phase-resolved-frozen" are as for
+        Cavity, with the static fields included in the map.
     integrator : str
-        As for Cavity's longitudinal or RF models, respectively.
+        Integrator used for the element. Default is "adaptive", which uses
+        uniform steps for "longitudinal-kick". For the field models the
+        available integrators and defaults are as for Cavity.
     num_kicks : int
-        Number of kicks for the longitudinal models, or integration cells for
-        the RF models, as for Cavity. Check convergence with the static fields
-        as well as with the RF phase and voltage.'''
+        Number of kicks for the longitudinal model, or of cells for field
+        models. The default ``0`` requests one longitudinal kick or an automatic
+        field-model mesh.
+    counter_wave_amplitude : float
+        Relative backward-wave amplitude for field models, as for Cavity.
+        Default is ``1``.
+    counter_wave_phase : float
+        Backward-wave phase offset in radians, as for Cavity. Default is ``0``.
+    n_cells : int
+        Number of pi-mode cells for field models, as for Cavity. Default is ``0``.
+    radial_order : int
+        Axial field expansion order in transverse offset for "_phase-resolved".
+        Available orders are 2, 4, 6 and 8. Default is ``6``.'''
 
     __doc__ = '\n    '.join([_docstring_start, _HasKnlKsl._for_docstring,
                              _for_docstring_alignment, '\n', _docstring_general_notes, '\n\n'])

@@ -57,6 +57,8 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         Length of the RF cavity in meters. Default is ``0``.
     voltage : float
         Voltage of the RF cavity in Volts. Default is ``0``.
+        For the field models, this is the on-axis crest voltage at the
+        calibration speed in the constant-speed limit.
     frequency : float
         Frequency of the RF cavity in Hertz. It can be set only if harmonic is zero.
         Default is ``0``.
@@ -70,117 +72,63 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
     phase : float
         Phase in radians seen at the arrival time of the reference particle (zeta = 0).
         When `absolute_time` is True, `phase` is the phase at time zero. Default is ``0``.
+        For the field models, the phase describes the integrated gain and
+        the arrival time is measured at the parent entrance.
     lag : float
         Deprecated phase shift in degrees, added to `phase`. Default is ``0``.
     absolute_time : bool
         If True, the cavity phase is computed from the absolute time of the
         simulation, otherwise the cavity is synchronized with the arrival time of
         the reference particle (zeta=0). Default is False.
-        Arrival time is
-        particles.time_s + particles.time_s_error + (s - zeta) / (beta0 * c).
-        The phase then uses one laboratory-time origin for all cavity locations.
-        For a frequency ramp, supply phase = Phi(time_s)
-        - 2*pi*frequency(time_s)*time_s, where Phi is the integrated RF phase.
-        This linearizes Phi within each frame;
-        changing frequency alone does not integrate the RF phase.
     model : str
-        Model used for the element. The longitudinal models, "adaptive" (default),
-        "drift-kick-drift-exact", "drift-kick-drift-expanded",
-        "rot-kick-rot-low-order" and "rot-kick-rot-high-order", apply the RF energy
-        kick between drifts. The RF models (experimental) track the particle's
-        motion in the cavity's field, ends included: "_phase-resolved" integrates it
-        in full; "_phase-averaged" averages it over the RF phase, as Sagan's map;
-        "_phase-resolved-paraxial" keeps it to quadratic order in the offset;
-        "_phase-resolved-frozen" kicks in one travelling wave moving with the
-        reference on axis, using the nominal accelerating trajectory's delay
-        instead of the original RF wave's phase velocity.
+        Model used for the element. Default is "adaptive".
+        The longitudinal models "adaptive", "drift-kick-drift-exact",
+        "drift-kick-drift-expanded", "rot-kick-rot-low-order" and
+        "rot-kick-rot-high-order" apply the RF energy kick between drifts.
+
+        The experimental field models include transverse RF forces.
+
+        - "_phase-resolved" integrates the phase-dependent motion in the
+          expanded field.
+        - "_phase-averaged" averages the fast counter-wave transverse motion.
+        - "_phase-resolved-paraxial" retains the RF Hamiltonian through
+          quadratic order in transverse position.
+        - "_phase-resolved-frozen" follows a travelling wave synchronous with
+          the nominal accelerating trajectory. It requires
+          `counter_wave_amplitude=0` and `n_cells=0`.
     integrator : str
-        Integrator used for the element. Available integrators are: "adaptive",
-        "teapot", "yoshida-4", "yoshida-6", "yoshida-8", "uniform". Default is
-        "adaptive". For the RF models "teapot" does not apply.
-        For the phase-resolved model, choose "_gauss-4", "_gauss-6" or "_gauss-8"
-        for two-, three- or four-stage Gauss--Legendre collocation.
-        "adaptive" selects the three-stage rule. "yoshida-6" and "yoshida-8"
-        compose the two-stage rule.
-        For the reduced RF models, "yoshida-4", "yoshida-6" and "yoshida-8"
-        compose their symmetric step to fourth, sixth and eighth order.
+        Integrator used for the element. For the longitudinal models the
+        available integrators are "adaptive", "teapot", "yoshida-4",
+        "yoshida-6", "yoshida-8" and "uniform". Default is "adaptive".
+        For "_phase-resolved", "_gauss-4", "_gauss-6" and "_gauss-8" select
+        two-, three- and four-stage Gauss--Legendre collocation. "adaptive"
+        selects the three-stage rule. "yoshida-6" and "yoshida-8" compose the
+        two-stage rule. The reduced field models support "adaptive", "uniform",
+        "yoshida-4", "yoshida-6" and "yoshida-8".
     num_kicks : int
-        Number of kicks, or of cells for the RF models. Default is ``0``: one kick
-        for the longitudinal models, and for the RF models cells set from the RF
-        wavelength and voltage. The adaptive phase-resolved integrator uses
-        three quarters of the cell estimate for the explicit integrators,
-        before rounding.
+        Number of kicks for longitudinal models, or integration cells for
+        field models. The default ``0`` requests one longitudinal kick or an
+        automatic mesh for the field models.
     counter_wave_amplitude : float
         RF models only. Amplitude of the backward wave relative to the forward one:
         ``0`` for a travelling wave, ``1`` for a standing wave and values between
         for a partly reflected one. Default is ``1``.
     counter_wave_phase : float
         RF models only. Phase of the backward wave in radians. Default is ``0``.
+        The backward-wave phasor includes the factor `exp(-i * counter_wave_phase)`.
     n_cells : int
         RF models only. Number of pi-mode cells, each ``length / n_cells`` long.
         They set the wave number to ``pi * n_cells / length`` and the calibration
         speed to their synchronous speed, or to c if that is faster.
         Default is ``0``: waves travelling at c, with calibration speed c.
-        "_phase-resolved-frozen" needs ``0``.
     radial_order : int
         "_phase-resolved" only. Order in the transverse offset r to which the field
         off axis is kept: E_z to r**radial_order, one of 2, 4, 6 or 8. Default is
         ``6``.
     '''.strip()
 
-    _docstring_rf_models = '''
-    The RF models
-        At the calibration speed, `voltage` is the integrated crest energy gain
-        in eV per unit of absolute reference charge (not a peak field), in the
-        constant-speed, on-axis limit. `phase` is the phase of this integrated
-        gain for zero entrance zeta; it need not be the local field's phase at
-        the centre. The gain is proportional to abs(q0) * charge_ratio, and its
-        crest is at pi/2 in this limit (with the entrance time offset added for
-        absolute_time).
-
-        The body fields are expanded radially, and a hard RF face is the
-        symplectic flow of the first-order fringe generator, not an exact
-        arbitrary-strength fringe. See xtrack._temp.lorentz_reference for the
-        derivation. Check convergence in radial_order where available, and in
-        num_kicks, particularly for large offsets, large phase slip or energy
-        change per step, and strongly varying static fields.
-
-        Thin slicing raises an error; each thick slice tracks its interval of the
-        field, with a rounded share of the parent cell count. A particle the model
-        cannot track is killed with state -61 (XT_RF_MODEL_NOT_SUPPORTED),
-        including failures of numerical convergence or the longitudinal momentum
-        domain. Such a failure does not establish that the field physically
-        stopped the particle. The experimental `_rf_edge_entry_active` and
-        `_rf_edge_exit_active` remove an end, the field then continuing past its
-        plane, and `_rf_reversed`, which a reversed line sets, reads the field from
-        the exit.
-
-        Mean radiation integrates the Lienard power of the total Lorentz force
-        along the body. No radiation is assigned to the hard faces. The mesh
-        must resolve both the RF phase and changes of the orbit in static
-        fields, even if the orbital body map itself is exact.
-        Quantum and quantum-kick use the local synchrotron spectrum of the
-        total transverse Lorentz force, as for the magnets, with their
-        equivalent magnetic-field cutoff of 1e-4 T. This spectrum assumes
-        approximately constant curvature over the radiation formation length
-        rho/gamma; it does not resolve the weak periodic RF photon spectrum.
-        The longitudinal Lienard loss is deterministic in every radiation
-        mode and is not included in the photon record.
-        Recoil is collinear, not a model of the full photon angular distribution.
-        Twiss radiation_analysis includes the tracked energy loss and damping,
-        but omits equilibrium excitation in the RF field models. This includes
-        any overlapping static fields while the field-based RF is powered.
-        With the RF off, MagnetOverlappedCavity uses the conventional magnetic
-        excitation estimate. The radiation_integrals and polarization_analysis
-        estimates use element-averaged trajectory curvature and magnetic formulae.
-        Reference radiation kick and scale replay are supported
-        on serial CPU and require the same number of integration cells for all
-        particles (set num_kicks explicitly if needed).
-    '''.strip()
-
-    __doc__ = '\n    '.join([_docstring_start,
-        _for_docstring_alignment, '\n',
-        _docstring_general_notes + '\n\n    ' + _docstring_rf_models, '\n\n'])
+    __doc__ = '\n    '.join([_docstring_start, _for_docstring_alignment,
+        '\n', _docstring_general_notes, '\n\n'])
 
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord

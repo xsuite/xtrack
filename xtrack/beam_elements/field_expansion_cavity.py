@@ -25,62 +25,69 @@ _FEC_MODEL_IDS = {name: index for index, name in _FEC_MODELS.items()}
 
 class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
 
-    _docstring_start = '''RF cavity whose on-axis field is a sum of space harmonics.
+    _docstring_start = '''RF cavity specified by space harmonics of its on-axis field.
 
-    Over the element, the on-axis longitudinal field is
-    E_z(z, t) = Re[G(z) exp(-i omega t)], G(z) = sum_m c_m exp(i k_m z), with z
-    from the centre. The field off axis follows from Maxwell's equations, and
-    the element ends in hard faces, outside which there is no field. A Cavity
-    of `n_cells` and counter-wave amplitude r is the case k = [k_z, -k_z],
-    c = [1, r exp(-i counter_wave_phase)], k_z = pi n_cells / length. Its model,
-    "adaptive" (default), is the experimental "_phase-resolved", its only one,
-    as described for Cavity. Static magnetic strengths are uniform along
-    the cavity.
+    The complex axial profile is G(z) = sum_m c_m exp(i k_m z), with z
+    measured from the centre. The axisymmetric RF field is calibrated to
+    `voltage` and `phase` at `calibration_beta`. Optional static magnetic
+    fields are uniform along the element and default to zero.
 
     Parameters
     ----------
-    length, voltage, frequency, harmonic, phase, lag, absolute_time
-        As for Cavity: in the constant-speed, on-axis limit, `voltage` is
-        the integrated crest gain per unit of absolute reference charge at
-        `calibration_beta` and `phase` is the phase of that gain for zero
-        entrance zeta (with the arrival-time offset for absolute_time).
-        The overall scale of the amplitudes is free.
+    length : float
+        Length of the RF cavity in meters. It must be positive.
+    voltage : float
+        Crest voltage in volts, as for Cavity. Default is ``0``.
+    frequency : float
+        RF frequency in Hertz. It can be set only if harmonic is zero.
+        Default is ``0``.
+    harmonic : float
+        RF harmonic number. It can be set only if frequency is zero.
+        A nonzero harmonic sets the frequency from the reference revolution
+        time and requires tracking within a Line. Default is ``0``.
+    phase : float
+        RF phase in radians, as for Cavity's phase-resolved model. Default is ``0``.
+    lag : float
+        Deprecated phase shift in degrees, added to `phase`. Default is ``0``.
+    absolute_time : bool
+        If True, the cavity phase is computed from the absolute time of the
+        simulation, otherwise the cavity is synchronized with the arrival time of
+        the reference particle (zeta=0). Default is False.
     calibration_beta : float
-        Field map's design speed, 0 < beta <= 1. Default is 1. A Cavity's is the
-        synchronous speed of its cells, capped at c.
+        Speed divided by c for the voltage calibration. Default is 1.
+        The allowed range is 0 < beta <= 1.
     wave_numbers : array of float
         Wave numbers k_m of the space harmonics, in rad/m; positive ones travel
         with the beam.
     amplitudes : array of complex
-        Their relative amplitudes c_m, as many as there are wave numbers.
-        The returned array is read-only; assign the whole array to change it.
-        Define knob expressions on `amplitudes_re` and `amplitudes_im` in
-        an Environment; assigning `amplitudes` with `env.set` replaces them.
-        Harmonics with zero amplitude retain their slots for subsequent edits.
-    integrator, num_kicks, radial_order
-        As for Cavity's "_phase-resolved" model; the automatic cell count also
-        accounts for the wave numbers of the field harmonics and the linear
-        static focusing.
+        Relative complex amplitudes c_m, one per wave number. The returned
+        array is read-only. Assign `amplitudes` to update the profile. Use
+        `amplitudes_re` and `amplitudes_im` for Environment expressions.
+    model : str
+        Model used for the element. Default is "adaptive", equivalent to
+        "_phase-resolved". This model integrates the phase-dependent motion
+        in the expanded field, using the supplied space harmonics.
+    integrator : str
+        Integrator used for the element. Default is "adaptive". The available
+        integrators are as for Cavity's "_phase-resolved" model.
+    num_kicks : int
+        Number of integration cells. Default is ``0``, for a mesh chosen
+        from the RF harmonics, the seen phase advance and static focusing.
+    radial_order : int
+        Axial field expansion order in transverse offset. Available orders
+        are 2, 4, 6 and 8. Default is ``6``.
     field_table_points : int or None
-        The field and its derivatives are tabulated over the element at this
-        many points and interpolated while tracking, which makes the cost per
-        step independent of the number of harmonics. With at least 20 intervals
-        per shortest wavelength among harmonics with nonzero amplitudes, the
-        quintic Hermite interpolation error in derivative j of G is bounded in
-        exact arithmetic by 2.1e-8 times sum_m |c_m| |k_m|**j.
-        Increase the point count for higher accuracy. None (default) takes
-        at least 20 intervals per shortest active wavelength and at least 64
-        points. Setting 0 evaluates the harmonic sum directly. The table size
-        stays fixed after edits. Tracking uses the harmonic sum if an edit
-        leaves the table under-resolved or its field data stale.
-
+        Number of points for spatial interpolation. None (default) chooses
+        the count from the shortest active wavelength. Zero evaluates the
+        harmonic sum directly. Tracking also uses the sum when the table
+        is stale or under-resolved.
     ks : float
-        Uniform solenoid strength, B_s / reference rigidity, in 1/m.
-        Default is 0.
+        Strength of the solenoid component (defined as B_s / reference_rigidity).
+        Default is ``0``.
     edge_entry_active : bool
-        Apply the magnetic face at the entrance. Default is True.
+        Fringe field at the entrance edge is active if True. Default is True.
     edge_exit_active : bool
-        Apply the magnetic face at the exit. Default is True.'''
+        Fringe field at the exit edge is active if True. Default is True.'''
 
     __doc__ = '\n    '.join([_docstring_start, _HasKnlKsl._for_docstring])
 
@@ -267,13 +274,12 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
 
     @classmethod
     def from_samples(cls, values, num_harmonics=None, **kwargs):
-        """The space harmonics of a field sampled at equal steps over the element,
-        both ends included: real values are a standing wave's profile, complex
-        ones the phasor G. The field is read as periodic over the element, so it
-        should vanish, or match, at both ends. The truncated series is corrected
-        to take the samples' end value exactly: otherwise it misses it by O(1/N),
-        and the hard faces kick on the difference. The Nyquist coefficient is
-        shared between the two coincident harmonics when both are included."""
+        """Construct from evenly spaced axial samples, including both ends.
+
+        Real values give a standing-wave profile. Complex values give the
+        phasor G. The periodic series takes the mean of the two endpoint
+        samples as its value at both ends.
+        """
         values = np.asarray(values)
         if values.ndim != 1 or len(values) < 3:
             raise ValueError('values must be at least three samples')
