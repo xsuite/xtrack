@@ -602,7 +602,6 @@ int64_t cross_section_at_s(
 
     const uint32_t bound_idx = active_idx < 0
         ? (is_ring ? num_bounds - 1 : 0) : active_idx;
-    const float_type s_center = ApertureBounds_get_s_positions(bounds, bound_idx);
     const uint32_t pipe_pos_idx = ApertureBounds_get_pipe_position_indices(bounds, bound_idx);
     const PipePosition pipe_pos = LineApertureModel_getp1_pipe_positions(model, pipe_pos_idx);
 
@@ -618,8 +617,8 @@ int64_t cross_section_at_s(
 
     /*
         With no neighbouring profile to interpolate towards, the section is
-        the active profile's polygon projected onto the plane (at s_center
-        this is the profile itself; for a tilted profile its orthogonal
+        the active profile's polygon projected onto the plane (at the profile
+        position this is the profile itself; for a tilted profile its orthogonal
         projection).
     */
     if (num_bounds < 2) {
