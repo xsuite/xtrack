@@ -450,6 +450,53 @@ def test_field_table_falls_back_after_inplace_harmonic_edit(settings, real_parts
     np.testing.assert_array_equal(ends[0], ends[1])
 
 
+@pytest.mark.parametrize('points', [None, 0], ids=['table', 'direct'])
+def test_zero_harmonics_keep_their_slots_and_do_not_set_resolution(points):
+    frequency, length = 1e9, .3
+    k = 2 * np.pi * frequency / clight
+    settings = dict(length=length, voltage=1e6, frequency=frequency, phase=.9,
+                    field_table_points=points)
+    compact = xt.FieldExpansionCavity(wave_numbers=[k, -k], amplitudes=[1., .3j], **settings)
+    wave_numbers = [k, -24*k, -k]
+    amplitudes = [1., 0., .3j]
+    padded = xt.FieldExpansionCavity(wave_numbers=wave_numbers, amplitudes=amplitudes, **settings)
+    launch = xt.Particles('electron', p0c=10e6, x=.0007, y=-.0003, px=-.0002, zeta=.0002)
+
+    def end(trackable):
+        particles = launch.copy()
+        trackable.track(particles)
+        assert particles.state[0] == 1
+        return np.array([getattr(particles, name)[0] for name in COORDS])
+
+    assert padded.field_table_points == compact.field_table_points
+    if points is None:
+        np.testing.assert_array_equal(padded.field_table, compact.field_table)
+        # Even a coefficient whose squared magnitude underflows sets the resolution.
+        tiny = xt.FieldExpansionCavity(wave_numbers=wave_numbers,
+                                       amplitudes=[1., 1e-200j, .3j], **settings)
+        assert tiny.field_table_points > padded.field_table_points
+
+    env = xt.Environment()
+    env.elements['rf'] = padded
+    env.elements['alias'] = xt.Replica('rf')
+    line = env.new_line(components=['alias'])
+    env['spare'] = 0.
+    env.ref['rf'].amplitudes_im[1] = env.ref['spare']
+    original = end(compact)
+    np.testing.assert_array_equal(end(line), original)
+
+    # Activating the short wave requires direct evaluation at a finer body mesh.
+    env['spare'] = 1e-3
+    activated = xt.FieldExpansionCavity(wave_numbers=wave_numbers, amplitudes=[1., 1e-3j, .3j],
+                                        **{**settings, 'field_table_points': 0})
+    aliased = end(line)
+    np.testing.assert_array_equal(aliased, end(activated))
+    assert abs(aliased[-1] - original[-1]) > 1e-9
+
+    env['spare'] = 0.
+    np.testing.assert_array_equal(end(line), original)
+
+
 @pytest.mark.parametrize('change', ['wave_numbers', 'length', 'initial'])
 def test_field_table_falls_back_when_under_resolved(change):
     frequency, length = 1.3e9, .2

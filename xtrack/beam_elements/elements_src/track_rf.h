@@ -1099,7 +1099,8 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
     rf.harmonic_half_waves = 0.;
     if (num_kicks == 0)
         for (int64_t m = 0; m < num_harmonics; ++m)
-            rf.harmonic_half_waves = fmax(rf.harmonic_half_waves, fabs(wave_numbers[m]) * length / PI);
+            if (amplitudes_re[m] != 0. || amplitudes_im[m] != 0.)
+                rf.harmonic_half_waves = fmax(rf.harmonic_half_waves, fabs(wave_numbers[m]) * length / PI);
     const int backtrack = has_magnet && LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
     const int entry = has_magnet && magnet_edge_entry_active
         && slice_offset <= 1e-9 * length;

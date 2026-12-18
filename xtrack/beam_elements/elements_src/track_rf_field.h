@@ -284,7 +284,9 @@ int track_rf_field_prepare_harmonics(
     xt_float_or_tpsa real = 0., imag = 0.;
     double norm = 0.;
     for (int64_t m = 0; m < num_harmonics; ++m) {
-        const double re_m = re[m] / scale, im_m = im[m] / scale;
+        const double real_m = re[m], imag_m = im[m];
+        if (real_m == 0. && imag_m == 0.) continue;
+        const double re_m = real_m / scale, im_m = imag_m / scale;
         const xt_float_or_tpsa integral =
             2. * H * track_rf_sinc((1. / calibration_beta - wave_number[m] / source->k) * H);
         real += re_m * integral;
@@ -358,11 +360,13 @@ void track_rf_field_profile_direct(
     if (source->num_harmonics > 0) {
         for (int j = 0; j < orders; ++j) real[j] = imag[j] = 0.;
         for (int64_t m = 0; m < source->num_harmonics; ++m) {
+            const double real_m = source->harmonic_re[m], imag_m = source->harmonic_im[m];
+            if (real_m == 0. && imag_m == 0.) continue;
             const xt_float_or_tpsa kappa =
                 source->mirror * source->harmonic_wave_number[m] / source->k;
             const xt_float_or_tpsa c = cos(kappa * z), s = sin(kappa * z);
-            const double re = source->harmonic_re[m] / source->harmonic_scale;
-            const double im = source->harmonic_im[m] / source->harmonic_scale;
+            const double re = real_m / source->harmonic_scale;
+            const double im = imag_m / source->harmonic_scale;
             xt_float_or_tpsa term_re = source->forward * (re * c - im * s);
             xt_float_or_tpsa term_im = source->forward * (re * s + im * c);
             for (int j = 0; j < orders; ++j) {

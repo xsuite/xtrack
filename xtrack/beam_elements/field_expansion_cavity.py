@@ -56,6 +56,7 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
         The returned array is read-only; assign the whole array to change it.
         Define knob expressions on `amplitudes_re` and `amplitudes_im` in
         an Environment; assigning `amplitudes` with `env.set` replaces them.
+        Harmonics with zero amplitude retain their slots for subsequent edits.
     integrator, num_kicks, radial_order
         As for Cavity's "_phase-resolved" model; the automatic cell count also
         accounts for the wave numbers of the field harmonics and the linear
@@ -64,18 +65,14 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
         The field and its derivatives are tabulated over the element at this
         many points and interpolated while tracking, which makes the cost per
         step independent of the number of harmonics. With at least 20 intervals
-        per shortest harmonic wavelength, the quintic Hermite interpolation error
-        in derivative j of G is bounded in exact arithmetic by 2.1e-8 times
-        sum_m |c_m| |k_m|**j, not relative to the possibly cancelling sum.
+        per shortest wavelength among harmonics with nonzero amplitudes, the
+        quintic Hermite interpolation error in derivative j of G is bounded in
+        exact arithmetic by 2.1e-8 times sum_m |c_m| |k_m|**j.
         Increase the point count for higher accuracy. None (default) takes
-        at least 20 intervals per shortest harmonic wavelength and at least 64
-        points; 0 evaluates the harmonic sum directly. On CPU, spatial nodes
-        of a fixed mesh can be reused within a tracking call. The table follows
-        `amplitudes`, `length` and `wave_numbers` at its fixed number of points. If that grid has fewer than 20
-        intervals per shortest harmonic wavelength, the table is not rebuilt
-        and tracking sums the harmonics directly. After an edit of `wave_numbers`,
-        `amplitudes_re` or `amplitudes_im` in place, the harmonics are summed
-        directly while the table no longer matches.
+        at least 20 intervals per shortest active wavelength and at least 64
+        points. Setting 0 evaluates the harmonic sum directly. The table size
+        stays fixed after edits. Tracking uses the harmonic sum if an edit
+        leaves the table under-resolved or its field data stale.
 
     ks : float
         Uniform solenoid strength, B_s / reference rigidity, in 1/m.
@@ -201,7 +198,8 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
                 and np.any(amplitudes != 0.)):
             raise ValueError('The space harmonics must be finite and not all zero')
         if points is None:
-            shortest = 2 * np.pi / max(np.max(np.abs(wave_numbers)), 1e-300)
+            active_numbers = wave_numbers[amplitudes != 0.]
+            shortest = 2 * np.pi / max(np.max(np.abs(active_numbers)), 1e-300)
             points = max(64, int(np.ceil(20 * length / shortest)) + 1)
         if (not isinstance(points, (int, float, np.integer, np.floating))
                 or not isfinite(points) or points != int(points) or points == 1 or points < 0):
@@ -402,20 +400,25 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
             return
         context = self._context
         wave_numbers = context.nparray_from_context_array(self.wave_numbers)
-        shortest = 2 * np.pi / max(np.max(np.abs(wave_numbers)), 1e-300)
+        amplitudes = self.amplitudes
+        active = amplitudes != 0.
+        if not np.any(active):
+            return
+        active_numbers = wave_numbers[active]
+        shortest = 2 * np.pi / max(np.max(np.abs(active_numbers)), 1e-300)
         if 20 * self.length / shortest > points - 1:
             return
-        amplitudes = self.amplitudes
-        scale = max(np.max(np.abs(amplitudes.real)), np.max(np.abs(amplitudes.imag)))
+        active_amplitudes = amplitudes[active]
+        scale = max(np.max(np.abs(active_amplitudes.real)), np.max(np.abs(active_amplitudes.imag)))
         if not (isfinite(scale) and scale > 0.):
             return
-        normalized = amplitudes.real / scale + 1j * (amplitudes.imag / scale)
+        normalized = active_amplitudes.real / scale + 1j * (active_amplitudes.imag / scale)
         z = np.linspace(-self.length / 2, self.length / 2, points)
         table = np.empty((points, 2 * _FIELD_TABLE_JETS))
         for start in range(0, points, 4096):
-            phasors = normalized * np.exp(1j * np.outer(z[start:start + 4096], wave_numbers))
+            phasors = normalized * np.exp(1j * np.outer(z[start:start + 4096], active_numbers))
             for order in range(_FIELD_TABLE_JETS):
-                jet = (phasors * (1j * wave_numbers)**order).sum(axis=1)
+                jet = (phasors * (1j * active_numbers)**order).sum(axis=1)
                 table[start:start + 4096, order] = jet.real
                 table[start:start + 4096, _FIELD_TABLE_JETS + order] = jet.imag
         self.field_table[:] = context.nparray_to_context_array(table.ravel())
