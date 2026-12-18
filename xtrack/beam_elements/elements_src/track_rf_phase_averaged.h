@@ -18,6 +18,8 @@
 GPUFUN
 int track_rf_phase_averaged_drift(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg length,
                                   int freeze_zeta) {
+    // A real p_z also exists on the negative-energy branch.
+    if (!(xt_float_or_tpsa_const_part(q[5]) > 1.)) return RF_MODEL_DOMAIN;
     const xt_float_or_tpsa square = q[5] * q[5] - 1. - q[3] * q[3] - q[4] * q[4];
     if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
     const xt_float_or_tpsa pz = sqrt(square);
@@ -65,9 +67,8 @@ int track_rf_phase_averaged_ponderomotive(xt_float_or_tpsa q[6],
                                           const RFEffects* effects) {
     const double px0 = xt_float_or_tpsa_const_part(q[3]);
     const double py0 = xt_float_or_tpsa_const_part(q[4]);
-    const xt_float_or_tpsa square = (q[5] - 1.) * (q[5] + 1.);
-    if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
-    const xt_float_or_tpsa p = sqrt(square);
+    if (!(xt_float_or_tpsa_const_part(q[5]) > 1.)) return RF_MODEL_DOMAIN;
+    const xt_float_or_tpsa p = sqrt((q[5] - 1.) * (q[5] + 1.));
     const xt_float_or_tpsa r2 = q[0] * q[0] + q[1] * q[1];
     if (!source->freeze_zeta) q[2] += coefficient * q[5] * r2 / (p * p * p);
     q[3] -= 2. * coefficient * q[0] / p;
@@ -110,9 +111,8 @@ int track_rf_phase_averaged_midpoint(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg
     int converged = 0;
     for (int iteration = 0; iteration < RF_PHASE_AVERAGED_MIDPOINT_ITERATIONS; ++iteration) {
         const xt_float_or_tpsa Tm = (q[2] + T1) * .5, Em = (q[5] + E1) * .5;
-        const xt_float_or_tpsa square = (Em - 1.) * (Em + 1.);
-        if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
-        const xt_float_or_tpsa p = sqrt(square);
+        if (!(xt_float_or_tpsa_const_part(Em) > 1.)) return RF_MODEL_DOMAIN;
+        const xt_float_or_tpsa p = sqrt((Em - 1.) * (Em + 1.));
         const xt_float_or_tpsa theta = Tm - phase;
         xt_float_or_tpsa dw = -1. / (p * p * p), w = Em / p, dT, dE;
         if (kind == 2) {
@@ -145,6 +145,7 @@ int track_rf_phase_averaged_midpoint(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg
         }
     }
     if (!converged) return RF_MODEL_ITERATIONS;
+    if (!(xt_float_or_tpsa_const_part(E1) > 1.)) return RF_MODEL_DOMAIN;
     q[2] = T1;
     q[5] = E1;
     q[3] += c * q[0];
@@ -199,9 +200,8 @@ int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg 
     int converged = 0;
     for (int iteration = 0; iteration < RF_PHASE_AVERAGED_MIDPOINT_ITERATIONS; ++iteration) {
         const xt_float_or_tpsa Tm = (q[2] + T1) * .5, Em = (q[5] + E1) * .5;
-        const xt_float_or_tpsa square = (Em - 1.) * (Em + 1.);
-        if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
-        const xt_float_or_tpsa p = sqrt(square), u = Em / p, d = u + nu;
+        if (!(xt_float_or_tpsa_const_part(Em) > 1.)) return RF_MODEL_DOMAIN;
+        const xt_float_or_tpsa p = sqrt((Em - 1.) * (Em + 1.)), u = Em / p, d = u + nu;
         const xt_float_or_tpsa f = (nu * u + 1.) / (d * d);
         const xt_float_or_tpsa df = (nu * nu - nu * u - 2.) / (d * d * d);
         const xt_float_or_tpsa kappa = -.5 * jump * f / p;
@@ -223,6 +223,7 @@ int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg 
         }
     }
     if (!converged) return RF_MODEL_ITERATIONS;
+    if (!(xt_float_or_tpsa_const_part(E1) > 1.)) return RF_MODEL_DOMAIN;
     // Reciprocal scalings at the same midpoint preserve X Px + Y Py.
     const xt_float_or_tpsa grow = exp(scale);
     q[0] *= grow;
@@ -326,6 +327,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                 q[5] += co_gain[0] * cos(slip) - co_gain[1] * sin(slip)
                         + counter_gain[0] * cos(counter_phase)
                         - counter_gain[1] * sin(counter_phase);
+                if (!(xt_float_or_tpsa_const_part(q[5]) > 1.)) return RF_MODEL_DOMAIN;
             }
             const double d_energy = xt_float_or_tpsa_const_part(q[5]) - E0;
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)

@@ -155,6 +155,16 @@ def test_cavity_rf_model_decelerating_particle_cannot_track(model):
     assert np.all(particles.state == -61)  # no resolved forward trajectory
 
 
+def test_cavity_phase_averaged_does_not_cross_the_negative_energy_branch():
+    # The two voltage kicks would step from gamma = 2 to -2 and back.
+    cavity = xt.Cavity(model='_phase-averaged', frequency=FREQUENCY,
+                       length=.1070262799722442, voltage=4096670.2746737655,
+                       phase=4.59961087822572, counter_wave_amplitude=0., num_kicks=2)
+    particles = xt.Particles('positron', gamma0=2.)
+    cavity.track(particles)
+    assert particles.state[0] == -61
+
+
 def test_cavity_rf_model_near_turning_particle_not_physically_stopped():
     from scipy.integrate import solve_ivp
 

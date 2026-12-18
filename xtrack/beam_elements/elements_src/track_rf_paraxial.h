@@ -299,9 +299,8 @@ int track_rf_paraxial_gradient(const RFComplex* term, xt_float_or_tpsa_arg Q,
                                xt_float_or_tpsa out[6]) {
     const int layout[RF_MAGNUS_TERMS][4] = RF_MAGNUS_LAYOUT_VALUES;
     const xt_float_or_tpsa X = q[0], Y = q[1], T = q[2] + clock_origin, U = q[3], V = q[4], E = q[5];
-    const xt_float_or_tpsa square = (E - 1.) * (E + 1.);
-    if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
-    const xt_float_or_tpsa p = sqrt(square), inverse = 1. / p;
+    if (!(xt_float_or_tpsa_const_part(E) > 1.)) return RF_MODEL_DOMAIN;
+    const xt_float_or_tpsa p = sqrt((E - 1.) * (E + 1.)), inverse = 1. / p;
     xt_float_or_tpsa power_e[3], power_p[8];
     power_e[0] = 1.;
     power_e[1] = E;
@@ -379,6 +378,7 @@ int track_rf_paraxial_flow(xt_float_or_tpsa q[6], const RFComplex* term,
         }
     }
     if (!converged) return RF_MODEL_ITERATIONS;
+    if (!(xt_float_or_tpsa_const_part(next[5]) > 1.)) return RF_MODEL_DOMAIN;
     for (int j = 0; j < 6; ++j) q[j] = next[j];
     return RF_MODEL_OK;
 }
