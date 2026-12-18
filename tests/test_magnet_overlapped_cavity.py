@@ -10,6 +10,7 @@ import pytest
 import xobjects as xo
 import xtrack as xt
 from scipy.constants import c as clight
+from scipy.spatial.transform import Rotation
 from xobjects.test_helpers import allow_kernel_compilation, for_all_test_contexts
 from xtrack._temp.lorentz_reference import HarmonicField, LorentzIntegrator, StaticField
 
@@ -425,6 +426,57 @@ def test_rf_faces_inside_a_solenoid_with_large_canonical_momenta(voltage):
     line.track(particles, backtrack=True)
     for name in COORDS + SPIN:
         xo.assert_allclose(getattr(particles, name), getattr(start, name), rtol=0, atol=1e-11)
+
+
+@pytest.mark.parametrize('ks', [25., -300.])
+def test_paraxial_rf_face_spin_inside_a_solenoid(ks):
+    """The RF-face Thomas-BMT rotation uses the kinetic orbit tangent."""
+    k = 2 * np.pi * 1e9 / clight
+    rf = xt.MagnetOverlappedCavity(
+        length=.1, frequency=1e9, phase=.2, voltage=4e4, ks=ks, num_kicks=4,
+        model='_phase-resolved-paraxial', counter_wave_amplitude=0.,
+        edge_entry_active=False, edge_exit_active=False, _rf_edge_exit_active=False)
+    ref = xt.Particles('electron', gamma0=3.)
+    line = xt.Line(elements=[rf], particle_ref=ref)
+    line.configure_spin(True)
+    x, y = np.array([.007, -.005]), np.array([-.003, .006])
+    ax, ay = -.5 * rf.ks * y, .5 * rf.ks * x
+    # Parallel kinetic launch followed by a nonmeridional launch.
+    start = line.build_particles(x=x, y=y, px=ax + [0., .025], py=ay + [0., -.02],
+                                 ax=ax, ay=ay, spin_x=.6, spin_y=0., spin_z=.8)
+    particles = start.copy()
+    line.track(particles)
+    assert np.all(particles.state == 1)
+
+    # Undo the body without the entrance spin kick. The open plane removes
+    # the reduced scalar potential from the energy, which is restored below.
+    rf._rf_edge_entry_active = False
+    line.track(particles, backtrack=True)
+    assert np.all(particles.state == 1)
+    beta0 = ref.beta0[0]
+    phase_in = .5 * np.pi + rf.phase - k * start.zeta / beta0
+    phase_out = .5 * np.pi + rf.phase - k * particles.zeta / beta0
+    X, Y = k * x, k * y
+    alpha = -rf.voltage / (ref.mass0 * k * rf.length)  # q E_z/(mc^2 k)
+    energy_in = start.energy / ref.mass0
+    energy_out = particles.energy / ref.mass0 + alpha * (X**2 + Y**2) * np.sin(phase_out) / 4
+    gamma = .5 * (energy_in + energy_out)
+    p = np.sqrt(gamma**2 - 1)
+    p0 = ref.p0c[0] / ref.mass0
+    ux = p0 * (.5 * (start.px + particles.px) - ax)
+    uy = p0 * (.5 * (start.py + particles.py) - ay)
+    pz = np.sqrt(p**2 - ux**2 - uy**2)
+    c_E = start.anomalous_magnetic_moment + 1 / (gamma + 1)
+    rho = .5 * c_E * alpha * np.cos(.5 * (phase_in + phase_out))
+    # Radial electric impulse and its longitudinal energy change at the face.
+    impulse = np.array([-X * rho, -Y * rho, c_E * (energy_out - energy_in)])
+    theta = np.cross(np.array([ux, uy, pz]).T, impulse.T) / pz[:, None]
+    theta[:, 2] *= pz / p  # Paraxial longitudinal factor in the axial rotation.
+    assert abs(theta[0, 2]) < 1e-17 and abs(theta[1, 2]) > 1e-7
+    spin_in = np.array([start.spin_x, start.spin_y, start.spin_z]).T
+    spin_out = np.array([particles.spin_x, particles.spin_y, particles.spin_z]).T
+    np.testing.assert_allclose(spin_out, Rotation.from_rotvec(theta).apply(spin_in),
+                               rtol=0, atol=2e-13)
 
 
 @pytest.mark.parametrize('model, integrator, static, ks, faces', [

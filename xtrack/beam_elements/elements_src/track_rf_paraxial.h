@@ -398,19 +398,24 @@ int track_rf_paraxial_edge(xt_float_or_tpsa q[6], const RFSource* source, xt_flo
         track_rf_paraxial_flow(q, term, Q, sign, source->freeze_energy,
                                source->freeze_zeta, source->clock_origin);
     if (status != RF_MODEL_OK || !effects || !effects->spin) return status;
-    // Edge precession at the midpoint state: (y, -x, (xV - yU)/(E beta)) rho,
-    // rho = c_E Re{e^{iT} C}/2.
+    // At the face midpoint the radial electric impulse rotates spin by
+    // rho (Y, -X, (X uy - Y ux)/p), with p = beta E and kinetic momenta ux, uy.
+    // rho = c_E Re[C exp(i Theta)]/2, with the charge and flow sign in C.
     double mid[6];
     for (int j = 0; j < 6; ++j) mid[j] = (before[j] + xt_float_or_tpsa_const_part(q[j])) * .5;
     mid[2] += xt_float_or_tpsa_const_part(source->clock_origin);
+    // Subtract Q A_perp in the symmetric solenoid gauge before applying BMT.
+    const double gauge = .5 * xt_float_or_tpsa_const_part(
+        Q * source->magnetic_scale * source->ks / source->k);
+    const double ux = mid[3] + gauge * mid[1], uy = mid[4] - gauge * mid[0];
     const double E = mid[5], beta = sqrt(E * E - 1.) / E, c_E = effects->anomaly + 1. / (E + 1.);
     const double rho = sign * xt_float_or_tpsa_const_part(Q) * c_E * .5 *
                        (xt_float_or_tpsa_const_part(amplitude.re) * cos(mid[2]) -
                         xt_float_or_tpsa_const_part(amplitude.im) * sin(mid[2]));
-    track_rf_spin_energy(effects, mid[3], mid[4], before[5],
+    track_rf_spin_energy(effects, ux, uy, before[5],
                          xt_float_or_tpsa_const_part(q[5]) - before[5],
                          mid[1] * rho, -mid[0] * rho,
-                         (mid[0] * mid[4] - mid[1] * mid[3]) / E * rho / beta);
+                         (mid[0] * uy - mid[1] * ux) / E * rho / beta);
     return RF_MODEL_OK;
 }
 
