@@ -94,6 +94,8 @@ int64_t track_rf_model_cells(const RFSettings* el, double frequency,
         if (el->model == RF_MODEL_PHASE_AVERAGED) return cells;
         return (int64_t)fmax(fmax((double)cells, 8.), ceil(voltage_over_energy / .02));
     }
+    if (el->integrator == RF_INTEGRATOR_ADAPTIVE)
+        return (int64_t)fmax(48., ceil(12. * half_waves));
     return (int64_t)fmax(64., ceil(16. * half_waves));
 }
 
@@ -107,7 +109,8 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
             || ((el->integrator == INTEGRATOR_GAUSS4 || el->integrator == INTEGRATOR_GAUSS6
                   || el->integrator == INTEGRATOR_GAUSS8)
                   && el->model != RF_MODEL_PHASE_RESOLVED)
-            || (el->integrator == RF_INTEGRATOR_YOSHIDA4 && el->model == RF_MODEL_PHASE_RESOLVED)) {
+            || ((el->integrator == RF_INTEGRATOR_UNIFORM || el->integrator == RF_INTEGRATOR_YOSHIDA4)
+                  && el->model == RF_MODEL_PHASE_RESOLVED)) {
         LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);
         return;
     }

@@ -323,6 +323,31 @@ def test_cavity_rf_model_default_steps_retrace_strong_deceleration():
     xo.assert_allclose(exit_energy, fine.energy, rtol=0, atol=.01)
 
 
+@pytest.mark.parametrize('n_cells, integrator, num_kicks, rule, cells', [
+    (1, 'adaptive', 0, '_gauss-6', 48),
+    (9, 'adaptive', 0, '_gauss-6', 108),
+    (9, 'adaptive', 37, '_gauss-6', 37),
+    (9, '_gauss-4', 0, '_gauss-4', 144),
+    (9, '_gauss-6', 0, '_gauss-6', 144),
+])
+def test_cavity_phase_resolved_integrator_and_mesh(n_cells, integrator, num_kicks,
+                                                   rule, cells):
+    cavity = xt.Cavity(model='_phase-resolved', length=.95 * n_cells * HALF_WAVE,
+                       frequency=FREQUENCY, voltage=1e6, phase=.4, n_cells=n_cells,
+                       integrator=integrator, num_kicks=num_kicks)
+    particles = xt.Particles('electron', gamma0=20., x=[.002, -.003], y=[.001, 0.],
+                             delta=[-.03, .04], spin_x=.6, spin_z=.8)
+    expected = particles.copy()
+    cavity.track(particles)
+    cavity.integrator = rule
+    cavity.num_kicks = cells
+    cavity.track(expected)
+    assert np.all(particles.state == 1)
+    assert np.all(expected.state == 1)
+    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 'spin_x', 'spin_y', 'spin_z'):
+        np.testing.assert_array_equal(getattr(particles, name), getattr(expected, name))
+
+
 def test_cavity_phase_resolved_fixed_mesh_backtracking():
     start = xt.Particles('electron', gamma0=1.4, delta=-.15, zeta=.125)
     cavity = xt.Cavity(length=.3, frequency=1e9, voltage=1e5, phase=.4,

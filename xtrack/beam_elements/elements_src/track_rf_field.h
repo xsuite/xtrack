@@ -39,7 +39,9 @@ enum RFModel {
 };
 
 // Integrators, as indexed in beam_elements/_common.py.
+#define RF_INTEGRATOR_ADAPTIVE 0
 #define RF_INTEGRATOR_YOSHIDA6 2
+#define RF_INTEGRATOR_UNIFORM 3
 #define RF_INTEGRATOR_YOSHIDA4 4
 #define RF_INTEGRATOR_YOSHIDA8 5
 

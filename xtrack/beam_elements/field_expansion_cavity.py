@@ -13,7 +13,8 @@ from ..base_element import BeamElement
 from ..footprint import _trapezoid
 from ..random import RandomExponential, RandomUniformAccurate
 from ._common import SynchrotronRadiationRecord, _HasIntegrator, _NOEXPR_FIELDS
-from .cavity import Cavity, _PHASE_RESOLVED, _RADIAL_ORDER, _RADIAL_ORDERS
+from .cavity import (Cavity, _PHASE_RESOLVED, _PHASE_RESOLVED_UNSUPPORTED_INTEGRATORS,
+                     _RADIAL_ORDER, _RADIAL_ORDERS)
 
 # Jets 0 to 2M + 1 of the largest radial order and their next two derivatives,
 # as RF_MODEL_TABLE_JETS in track_rf_field.h.
@@ -83,7 +84,7 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
 
     _available_integrators = tuple(
         name for name in Cavity._available_integrators
-        if name not in ('teapot', 'yoshida-4'))
+        if name != 'teapot' and name not in _PHASE_RESOLVED_UNSUPPORTED_INTEGRATORS)
 
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
@@ -282,8 +283,8 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
     def integrator(self, value):
         if value == 'teapot':
             raise ValueError('_phase-resolved has symmetric cells: "teapot" does not apply')
-        if value == 'yoshida-4':
-            raise ValueError('Use "_gauss-4" for "_phase-resolved"')
+        if value in _PHASE_RESOLVED_UNSUPPORTED_INTEGRATORS:
+            raise ValueError(f'"{value}" is unsupported for "_phase-resolved". Use "_gauss-4".')
         _HasIntegrator.integrator.fset(self, value)
 
     @property

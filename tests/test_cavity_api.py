@@ -74,11 +74,20 @@ def test_gauss_rf_integrator_selection(cavity_class, integrator):
     assert integrator in cavity_class.get_available_integrators()
     assert cavity.integrator == integrator
     assert cavity_class.from_dict(cavity.to_dict()).integrator == integrator
-    with pytest.raises(ValueError, match='Use "_gauss-4"'):
-        cavity.integrator = 'yoshida-4'
-    with pytest.raises(ValueError, match='Use "_gauss-4"'):
-        cavity_class(**{**settings, 'integrator': 'yoshida-4'})
-    assert cavity.integrator == integrator
+    for unsupported in ('uniform', 'yoshida-4'):
+        with pytest.raises(ValueError, match='Use "_gauss-4"'):
+            cavity.integrator = unsupported
+        with pytest.raises(ValueError, match='Use "_gauss-4"'):
+            cavity_class(**{**settings, 'integrator': unsupported})
+        assert cavity.integrator == integrator
+        if cavity_class is not xt.FieldExpansionCavity:
+            legacy = cavity_class(**{**settings, 'model': 'adaptive', 'integrator': unsupported})
+            with pytest.raises(ValueError, match='Use "_gauss-4"'):
+                legacy.model = '_phase-resolved'
+            assert legacy.model == 'adaptive'
+            assert legacy.integrator == unsupported
+        else:
+            assert unsupported not in cavity_class.get_available_integrators()
     if cavity_class is not xt.FieldExpansionCavity:
         for model in cavity.get_available_models():
             if model == '_phase-resolved':
@@ -88,11 +97,6 @@ def test_gauss_rf_integrator_selection(cavity_class, integrator):
             with pytest.raises(ValueError, match='applies to "_phase-resolved" only'):
                 cavity_class(**{**settings, 'model': model})
         assert cavity.model == '_phase-resolved'
-        legacy = cavity_class(**{**settings, 'model': 'adaptive', 'integrator': 'yoshida-4'})
-        with pytest.raises(ValueError, match='Use "_gauss-4"'):
-            legacy.model = '_phase-resolved'
-        assert legacy.model == 'adaptive'
-        assert legacy.integrator == 'yoshida-4'
     assert integrator not in xt.Quadrupole.get_available_integrators()
     with pytest.raises(ValueError, match='Invalid integrator'):
         xt.Quadrupole(length=.3, integrator=integrator)

@@ -369,7 +369,8 @@ int track_rf_phase_resolved_body(
     const GaussLegendreRule sixth = {3, GAUSS_LEGENDRE6_C, GAUSS_LEGENDRE6_A, GAUSS_LEGENDRE6_B};
     const GaussLegendreRule eighth = {4, GAUSS_LEGENDRE8_C, GAUSS_LEGENDRE8_A, GAUSS_LEGENDRE8_B};
     const GaussLegendreRule* rule = &fourth;
-    if (integrator == INTEGRATOR_GAUSS6) rule = &sixth;
+    if (integrator == RF_INTEGRATOR_ADAPTIVE || integrator == INTEGRATOR_GAUSS6)
+        rule = &sixth;
     if (integrator == INTEGRATOR_GAUSS8) rule = &eighth;
     double substeps[RF_MODEL_COMPOSITION_MAX];
     int count = 1;

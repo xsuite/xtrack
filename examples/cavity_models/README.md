@@ -68,13 +68,16 @@ estimate for the non-frozen models assumes 95% of the reference momentum at
 entrance and the absolute nominal crest deceleration, with a lower bound of
 25% of the reference momentum. Set `num_kicks` explicitly for large transverse
 slopes, trajectories far from the reference, or close to stopping.
-The phase-resolved model uses two-stage Gauss--Legendre collocation
-(`integrator='_gauss-4'`, also `'adaptive'` and `'uniform'`).
-The three-stage `'_gauss-6'` and four-stage `'_gauss-8'` rules are sixth and
-eighth order. `'yoshida-6'` and `'yoshida-8'` compose the fourth-order rule.
-The higher-order Gauss rules can reach a given accuracy with fewer cells.
-All three direct rules use the same automatic mesh estimate. The Gauss maps are symmetric on a converged fixed
-mesh; a nonconverged cell is not silently subdivided to rescue the track. A mesh may
+The phase-resolved model uses Gauss--Legendre collocation. Two-stage
+`'_gauss-4'`, three-stage `'_gauss-6'` and four-stage
+`'_gauss-8'` are fourth, sixth and eighth order. `'yoshida-6'` and
+`'yoshida-8'` compose the fourth-order rule. The default `'adaptive'` uses
+the sixth-order rule. If `num_kicks=0`, it uses 12 integration cells per
+estimated half wavelength and at least 48 cells. The explicit integrators
+use 16 per estimated half wavelength and at least 64 cells. A positive
+`num_kicks` sets the mesh for any integrator.
+The Gauss maps are symmetric on a converged fixed mesh. A nonconverged cell
+is not silently subdivided to rescue the track. A mesh may
 converge in only one direction, so check both tracking directions when
 backtracking and refine `num_kicks` if necessary.
 An RF-model failure with state -61 (`XT_RF_MODEL_NOT_SUPPORTED`) indicates
