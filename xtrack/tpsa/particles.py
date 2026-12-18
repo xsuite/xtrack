@@ -514,20 +514,14 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
 
     # Map operations that are epxected to lose Particles metadata
 
-    def compose(self, other: TpsaMap) -> TpsaMap:
-        return self.to_map().compose(other)
+    def _composition_operand(self) -> TpsaMap:
+        return self.to_map()
 
     def inverse(self) -> TpsaMap:
         return self.to_map().inverse()
 
     def partial_inverse(self, select) -> TpsaMap:
         return self.to_map().partial_inverse(select)
-
-    def exp_poisson(self, *args, **kwargs) -> TpsaMap:
-        return self.to_map().exp_poisson(*args, **kwargs)
-
-    def exp_fgrad(self, *args, **kwargs) -> TpsaMap:
-        return self.to_map().exp_fgrad(*args, **kwargs)
 
     def to_complex(self, *args, **kwargs) -> TpsaMap:
         return self.to_map().to_complex(*args, **kwargs)

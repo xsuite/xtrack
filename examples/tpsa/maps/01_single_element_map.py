@@ -25,7 +25,7 @@ oct0 = xt.Octupole(length=LENGTH, k3=K3)
 m0 = ParticlesTpsa(truncation_order=ORDER, p0c=P0C, mass0=xt.PROTON_MASS_EV)
 oct0.track(m0)
 
-print('No-parameter octupole map:', m0.show(max_terms=2))
+print('No-parameter octupole map:', m0.format(max_terms=2))
 print()
 
 print('Map at initial point:', m0.evaluate(initial))
