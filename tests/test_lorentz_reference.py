@@ -787,6 +787,23 @@ def test_a_kick_near_the_axis_is_resolved_to_rtol(backend):
     assert abs(kicks[0] - kicks[1]) < 1e-10 * abs(kicks[1])
 
 
+@pytest.mark.parametrize('field_kind', ['rf', 'static'])
+@allow_kernel_compilation
+def test_c_reference_accepts_strided_wave_numbers(field_kind):
+    wave_numbers = np.array([0., 85., 11., 74.])[::2]
+    start = xt.Particles('proton', p0c=1e9)
+    ends = []
+    for waves in (wave_numbers, wave_numbers.copy()):
+        if field_kind == 'rf':
+            fields = dict(rf=HarmonicField(waves, [2e6, 1e6], FREQUENCY))
+        else:
+            fields = dict(static=StaticField(wave_numbers=waves, normal=[[.01, .02]]))
+        particles = start.copy()
+        LorentzIntegrator(.2, faces=False, backend='c', **fields).track(particles)
+        ends.append([getattr(particles, name)[0] for name in COORDINATES])
+    np.testing.assert_array_equal(ends[0], ends[1])
+
+
 @pytest.mark.parametrize('order, fringe_width', [(None, None), (6, None),
                                                 (6, 5e-3), (None, 3e-2)])
 @allow_kernel_compilation

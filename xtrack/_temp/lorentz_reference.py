@@ -1193,11 +1193,11 @@ class LorentzIntegrator:
             count=count, state=state, status=status,
             work=np.empty(14 * len(state)),    # the trial state and DOP853's 13 stages
             harmonics=0 if rf is None else len(rf.wave_numbers),
-            wave_number=np.zeros(1) if rf is None else rf.wave_numbers,
+            wave_number=np.zeros(1) if rf is None else np.ascontiguousarray(rf.wave_numbers),
             re=rf_re, im=rf_im, k=0. if rf is None else rf.k,
             order=0 if self.order is None else self.order,
             static_harmonics=len(static.wave_numbers),
-            static_wave_number=static.wave_numbers,
+            static_wave_number=np.ascontiguousarray(static.wave_numbers),
             solenoid_re=solenoid_re, solenoid_im=solenoid_im,
             multipoles=len(static.normal),
             normal_re=normal_re, normal_im=normal_im, skew_re=skew_re, skew_im=skew_im,
