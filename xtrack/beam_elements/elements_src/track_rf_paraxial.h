@@ -602,15 +602,18 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
 #ifdef RF_MAGNUS_CACHE
     // This cache stores one generator per outer cell. Only the map with a
     // single substep per cell uses these entries.
-    if (cache && cells > cache->capacity) {
-        RFMagnusStep* grown = (RFMagnusStep*)realloc(cache->step, cells * sizeof(RFMagnusStep));
+    const int cacheable = cache && substeps == 1 && cells > 0
+                          && (uint64_t)cells <= SIZE_MAX / sizeof(RFMagnusStep);
+    if (cacheable && cells > cache->capacity) {
+        RFMagnusStep* grown = (RFMagnusStep*)realloc(
+            cache->step, (size_t)cells * sizeof(RFMagnusStep));
         if (grown) {
             cache->step = grown;
             cache->capacity = cells;
         }
         cache->valid = 0;
     }
-    if (cache && cells <= cache->capacity) {
+    if (cacheable && cells <= cache->capacity) {
         double key[RF_MAGNUS_KEY];
         track_rf_paraxial_key(source, key);
         int same = cache->valid && cache->cells == cells;
@@ -658,9 +661,9 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             RFMagnusStep local_step;
             const RFMagnusStep* step = &local_step;
 #ifdef RF_MAGNUS_CACHE
-            if (cached && substeps == 1) step = &cache->step[j];
+            if (cached) step = &cache->step[j];
 #endif
-            if (!(cached && substeps == 1))
+            if (!cached)
                 track_rf_paraxial_prepare_step(source, (sub_start + position) * .5, width, &local_step);
             status = track_rf_phase_averaged_magnet_body(q, half_step, source, &field, effects);
             if (status == RF_MODEL_OK)
