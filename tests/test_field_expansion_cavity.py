@@ -574,6 +574,26 @@ def test_amplitudes_are_read_only_in_place():
     np.testing.assert_array_equal(rf.amplitudes, [2., 1. + .5j])
 
 
+@pytest.mark.parametrize('order,expected_factorial', [(0, 1.), (2, .5)])
+def test_multipole_cutoff_round_trip(order, expected_factorial):
+    rf = xt.FieldExpansionCavity(length=.3, frequency=1e9, wave_numbers=[20.],
+                                amplitudes=[1.], order=1, knl=[0., 0., 0., .2])
+    assert rf.order == 3
+    rf.order = order
+
+    restored = xt.FieldExpansionCavity.from_dict(rf.to_dict())
+    assert restored.order == order
+    assert restored.inv_factorial_order == expected_factorial
+    np.testing.assert_array_equal(restored.knl, [0., 0., 0., .2])
+    np.testing.assert_array_equal(restored.ksl, [0., 0., 0., 0.])
+
+    rf.knl[3] = 0.
+    restored = xt.FieldExpansionCavity.from_dict(rf.to_dict())
+    assert restored.order == order
+    np.testing.assert_array_equal(restored.knl, [0., 0., 0., 0.])
+    np.testing.assert_array_equal(restored.ksl, [0., 0., 0., 0.])
+
+
 @pytest.mark.parametrize('sliced', [False, True], ids=['whole', 'sliced'])
 def test_multipole_order_can_exceed_allocated_coefficients(sliced):
     cavity = xt.FieldExpansionCavity(length=.3, wave_numbers=[20.], amplitudes=[1.],

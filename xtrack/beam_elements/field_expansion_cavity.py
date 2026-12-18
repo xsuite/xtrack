@@ -153,8 +153,9 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
         'order': '_order',
     }
 
-    # The table is derived: it is rebuilt from its size on loading.
-    _skip_in_to_dict = ['field_table', 'field_table_z0', 'field_table_dz', 'field_table_key']
+    # Rebuild derived fields on loading.
+    _skip_in_to_dict = ['field_table', 'field_table_z0', 'field_table_dz', 'field_table_key',
+                        'inv_factorial_order']
     _store_in_to_dict = ['field_table_points']
 
     _default_frequency = 0.0
@@ -232,6 +233,20 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
         if integrator is not None:
             self.integrator = integrator
         self.model = 'adaptive' if model is None else model
+
+    def to_dict(self, copy_to_cpu=True):
+        # Preserve the array allocation and the tracking cutoff independently.
+        out = BeamElement.to_dict(self, copy_to_cpu=copy_to_cpu)
+        out['order'] = self.order
+        return out
+
+    @classmethod
+    def from_dict(cls, dct, **kwargs):
+        element = super().from_dict(dct, **kwargs)
+        order = dct.get('order')
+        if order is not None and order != element.order:
+            element.order = order
+        return element
 
     def track(self, particles, *args, **kwargs):
         if self.harmonic != 0:

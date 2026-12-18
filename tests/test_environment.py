@@ -5574,6 +5574,24 @@ def test_env_new_field_expansion_cavity():
     np.testing.assert_array_equal(env['rf'].amplitudes, [2., .3j])
 
 
+def test_env_grows_field_expansion_cavity_multipoles():
+    env = xt.Environment()
+    env['k'] = .2
+    env.new('rf', xt.FieldExpansionCavity, length=.3, frequency=1e9,
+            wave_numbers=[20.], amplitudes=[1.], order=0, knl=['k', 0.])
+    assert env['rf'].order == 0
+
+    env.new('clone', 'rf')
+    env.set('clone', order=7)
+    env.set('clone', ksl=[0.] * 7 + ['2*k'])
+    assert env['clone'].order == 7
+    env['k'] = .4
+    np.testing.assert_array_equal(env['clone'].knl, [.4] + [0.] * 7)
+    np.testing.assert_array_equal(env['clone'].ksl, [0.] * 7 + [.8])
+    assert env['rf'].order == 0
+    np.testing.assert_array_equal(env['rf'].knl, [.4, 0.])
+
+
 def test_env_set_field_expansion_cavity_amplitudes_replaces_expressions():
     env = xt.Environment()
     env['a'], env['b'] = 1., .2
