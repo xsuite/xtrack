@@ -5,14 +5,11 @@
 #ifndef XTRACK_TRACK_RF_FIELD_H
 #define XTRACK_TRACK_RF_FIELD_H
 
-// Scaled coordinates q = (X, Y, T, Px, Py, E), Z = k z, k = omega/c;
-// lengths in 1/k, momenta in m c and energy in m c^2. The canonical pair is (-T, E).
-// T is the RF phase; Z runs from -half_span to half_span.
-// With E_z in units of m c^2 k per unit charge,
-//   E_z = Re[P(Z) exp(-i T)],
-//   P = forward exp(i carrier Z) + backward exp(-i (carrier Z + counter_phase))
-//     or forward sum_m c_m exp(i kappa_m Z).
-// carrier = k_z/k and kappa_m = k_m/k are dimensionless wave numbers.
+// Scaled coordinates q = (X, Y, T, Px, Py, E), with (X,Y,Z) = k (x,y,z)
+// and k = omega/c. Z is centred on the parent. Momenta are in m c and E in m c^2.
+// T is the flight time relative to the reference at the parent entrance, in
+// units of 1/omega. The canonical pair is (-T, E), and the RF phase is
+// Theta = T + clock_origin.
 #ifndef XO_CONTEXT_CL
 #include <math.h>
 #include <stdint.h>
@@ -55,8 +52,9 @@ enum RFModel {
 #define RF_MODEL_TABLE_ROW (2 * RF_MODEL_TABLE_JETS)
 
 typedef struct {
-    // omega = c k is the clock's scale. Without RF, k = 1/m is only a unit.
+    // Parent Z = k z runs from -half_span to half_span. For RF off, k = 1/m sets units.
     xt_float_or_tpsa k, omega, half_span, length;
+    // The two-wave profile uses the dimensionless carrier = k_z/k.
     xt_float_or_tpsa forward, backward, carrier, counter_phase, clock_origin;
     // num_harmonics = 0 for the two-wave field. Otherwise c_m =
     // (re_m + i im_m)/harmonic_scale, with wave numbers in 1/m.
@@ -86,9 +84,10 @@ double track_rf_magnet_coefficient(const RFSource* source, int64_t index, int sk
 }
 
 typedef struct {
-    // Potential (A_x, A_y, A_z, phi) and its derivatives along (X, Y, T).
-    xt_float_or_tpsa a[4];
-    xt_float_or_tpsa d[4][3];
+    // Vector potential in m0 c/e, scalar potential in m0 c^2/e.
+    // Q = q0 chi converts these to charge-weighted particle units.
+    xt_float_or_tpsa a[4];     // A_x, A_y, A_z, phi.
+    xt_float_or_tpsa d[4][3];  // Potential component, derivative in (X, Y, T).
 } RFPotential;
 
 GPUFUN
@@ -348,7 +347,9 @@ int track_rf_field_table(
     return 1;
 }
 
-// Profile jets d_Z^j P: each derivative multiplies harmonic m by i kappa_m.
+// Axial profile E_z = Re[P(Z) exp(-i Theta)], in m0 c^2 k/e.
+// P is the sum of two carriers or calibrated space harmonics.
+// Each Z derivative multiplies harmonic m by i kappa_m, with kappa_m = k_m/k.
 GPUFUN
 void track_rf_field_profile_direct(
     xt_float_or_tpsa_arg z,
@@ -358,6 +359,7 @@ void track_rf_field_profile_direct(
     int orders
 ) {
     if (source->num_harmonics > 0) {
+        // Harmonic profile P = forward sum_m c_m exp(i kappa_m Z).
         for (int j = 0; j < orders; ++j) real[j] = imag[j] = 0.;
         for (int64_t m = 0; m < source->num_harmonics; ++m) {
             const double real_m = source->harmonic_re[m], imag_m = source->harmonic_im[m];
@@ -379,6 +381,7 @@ void track_rf_field_profile_direct(
         }
         return;
     }
+    // Forward and backward phases are carrier Z and -carrier Z - counter_phase.
     const xt_float_or_tpsa phases[2] = {source->carrier * z,
                                         -source->carrier * z - source->counter_phase};
     const xt_float_or_tpsa strengths[2] = {source->forward, source->backward};
@@ -411,11 +414,9 @@ void track_rf_field_profile(
     track_rf_field_profile_direct(z, source, real, imag, orders);
 }
 
-// Spatial coefficients with P_n = (1 + d_Z^2)^n P:
-// a_n = (-1/4)^n P_n/n!^2, b_n = P_n' (-1/4)^n/[2 n! (n+1)!], prime = d/dZ.
-// Let a = sum_{n<=M} a_n r^(2n), b = sum_{n<M} b_n r^(2n).
-// In the temporal gauge A_z = Im[e^(-iT) a], A_perp = -r_perp Im[e^(-iT) b].
-// The coefficients depend on Z only, so all stage iterations reuse them.
+// Spatial coefficients of the axisymmetric Helmholtz expansion.
+// With P_n = (1 + d_Z^2)^n P, a_n = (-1/4)^n P_n/n!^2 and
+// b_n = P_n' (-1/4)^n/[2 n! (n+1)!], with prime = d/dZ.
 typedef struct {
     xt_float_or_tpsa axial[2][RF_MODEL_MAX_RADIAL_ORDER / 2 + 1];
     xt_float_or_tpsa radial[2][RF_MODEL_MAX_RADIAL_ORDER / 2];
@@ -437,7 +438,7 @@ void track_rf_field_polynomials(
     }
     if (source->num_harmonics == 0) {
         // Both waves are eigenfunctions of 1 + d_Z^2, with the same eigenvalue.
-        // Form it directly to avoid cancellation of the higher jets at synchronism.
+        // Form it directly to preserve the small higher terms near |k_z| = k.
         xt_float_or_tpsa profile[2][2];
         track_rf_field_profile_direct(z, source, profile[0], profile[1], 2);
         const xt_float_or_tpsa eigenvalue = (1. - source->carrier) * (1. + source->carrier);
@@ -467,7 +468,9 @@ void track_rf_field_polynomials(
     }
 }
 
-// Horner evaluation of each radial polynomial and its first derivative.
+// Temporal gauge: A_z = Im[exp(-i Theta) a], A_perp = -r_perp Im[exp(-i Theta) b].
+// Sum a_n r^(2n) through n = M and b_n r^(2n) through n = M-1.
+// The spatial coefficients depend only on Z and are reused across stage iterations.
 GPUFUN
 void track_rf_field_potential_from_polynomials(
     const xt_float_or_tpsa* q,
@@ -580,10 +583,8 @@ void track_rf_spin_rotate(double* spin, double ax, double ay, double az) {
         spin[i] = spin[i] * c + cross[i] * s + n[i] * dot * (1. - c);
 }
 
-// The Thomas-BMT rotations of the compact factors of the reduced models, from
-// the constant parts of their kicks. A transverse kick (dpx, dpy) at energy E:
-// kind 0 an edge (radial electric field), kind 1 the ponderomotive kick, kind 2
-// a static magnetic field across the motion.
+// Thomas-BMT rotation from the constant part of a reduced orbit kick at energy E.
+// Kinds 0, 1 and 2 are the electric face, ponderomotive and static magnetic kicks.
 GPUFUN
 void track_rf_spin_kick(const RFEffects* effects, double dpx, double dpy, double energy,
                         int kind) {
@@ -648,7 +649,7 @@ void track_rf_spin_carrier(const RFEffects* effects, double strength, double nu,
 
 #ifndef XTRACK_TPSA_TRACK
 typedef struct {
-    double E[3], B[3];
+    double E[3], B[3];  // E and cB in m0 c^2 k/e, shared by spin and radiation.
 } RFSpinField;
 
 GPUFUN
@@ -658,9 +659,9 @@ void track_rf_cross(const double a[3], const double* b, double c[3]) {
     c[2] = a[0] * b[1] - a[1] * b[0];
 }
 
-// Reuse the potential's spatial coefficients for the fields.
-// E_z = Re[e^(-iT) sum a_n r^(2n)], E_perp = -r_perp Re[e^(-iT) sum b_n r^(2n)].
-// c B_phi = r Im[e^(-iT) sum_{n<M} a_n r^(2n)/(2(n+1))] in scaled units.
+// E_z = Re[e^(-i Theta) sum a_n r^(2n)],
+// E_perp = -r_perp Re[e^(-i Theta) sum b_n r^(2n)],
+// c B_phi = r Im[e^(-i Theta) sum_{n<M} a_n r^(2n)/(2(n+1))].
 GPUFUN
 int track_rf_spin_fields_from_polynomials(
     const double q[6],
@@ -724,9 +725,9 @@ int track_rf_spin_fields(
     return track_rf_spin_fields_from_polynomials(q, source, &polynomials, field);
 }
 
-// Thomas-BMT precession rate at kinetic momentum u, per unit time in the scaled
-// units: omega = -Q [(a + 1/gamma) B - a gamma / (gamma + 1) (beta.B) beta
-// - (a + 1 / (gamma + 1)) beta x E].
+// Thomas-BMT: dS/dT = Omega x S at kinetic momentum u, with a the anomaly.
+// Omega = -Q [(a+1/gamma) B - a gamma/(gamma+1) (beta.B) beta
+//             - (a+1/(gamma+1)) beta x E], using the scaled E and cB.
 GPUFUN
 int track_rf_spin_precession(
     const double u[3],

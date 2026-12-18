@@ -8,17 +8,15 @@
 #include "xtrack/beam_elements/elements_src/integrator_gauss.h"
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 
-// Hard face: unit Hamiltonian flow of G = -Q int A_edge . dX, where
-// A_edge is the omitted fringe potential in the temporal gauge (complex
-// amplitude E_edge/(i omega)). Integrate along the trajectory tangent,
-// to first order in the field. For r^2(u) = rho_0 + rho_1 u + rho_2 u^2,
-// w = E/P_z with mechanical P_z, use divided differences at alpha = k_m/k and w.
+// The hard face is the unit flow of G = -Q int A_edge . dX along the orbit
+// tangent. A_edge represents the omitted fringe in temporal gauge, with
+// complex amplitude E_edge/(i omega). The generator is first order in field.
 #define RF_MODEL_FACE_LENGTH (RF_MODEL_MAX_RADIAL_ORDER + 4)
 #define RF_MODEL_FACE_ITERATIONS 60
 #define RF_MODEL_FACE_TOLERANCE 1e-15
 
-// Open plane: add Q A_RF,perp on entry and subtract it on exit.
-// The static solenoid contribution to canonical momentum is unchanged.
+// Open plane: change gauge by adding Q A_RF,perp on entry and subtracting
+// it on exit. The static solenoid contribution is unchanged.
 GPUFUN
 void track_rf_edge_open(
     xt_float_or_tpsa q[6],
@@ -49,10 +47,8 @@ void track_rf_edge_open(
 }
 
 // Divided differences for S_n(w) = (1-w^2)^n and R_n(w) = w S_n(w).
-// For each harmonic alpha, S_(n+1)[alpha,w] = (1-w^2) S_n[alpha,w]
+// For harmonic alpha = k_m/k, S_(n+1)[alpha,w] = (1-w^2) S_n[alpha,w]
 // - (w+alpha) S_n(alpha), and R_n[alpha,w] = w S_n[alpha,w] + S_n(alpha).
-// Store the w derivatives of these two differences. The summed S_n(alpha)
-// and alpha S_n(alpha) depend only on the face.
 GPUFUN
 void track_rf_edge_divided(
     int n, int moment_index,
@@ -64,6 +60,7 @@ void track_rf_edge_divided(
     for (int part = 0; part < 2; ++part) {
         xt_float_or_tpsa* s = derivatives[0][part];
         xt_float_or_tpsa* r = derivatives[1][part];
+        // Differentiate in w. S_n(alpha) and alpha S_n(alpha) are fixed face moments.
         if (n > 0) {
             const int degree = 2 * n - 1;
             for (int j = degree; j >= 2; --j)
@@ -101,10 +98,9 @@ void track_rf_edge_step_rule(
     }
 }
 
-// F = sum_{n<=M} along_n L_S[Q_n] - sum_{n<M} across_n L_R[Q_(n+1)']/[4(n+1)],
-// Q_n = (r^2)^n, along_n = (-1/4)^n/n!^2, across_n = (-1/4)^n/[n!(n+1)!].
-// Return F and its derivatives in rho_0, rho_1, rho_2, w before the factor
-// i Q jump exp(-i T); fields gives the field integrals for spin.
+// F = sum_{n<=M} along_n L_S[Q_n] - sum_{n<M} across_n L_R[Q_(n+1)']/[4(n+1)].
+// Q_n = (r^2)^n, along_n = (-1/4)^n/n!^2 and across_n = (-1/4)^n/[n!(n+1)!].
+// Rows of series hold F and derivatives in the three tangent coefficients and w.
 GPUFUN
 void track_rf_edge_series(
     const xt_float_or_tpsa (*moments)[RF_MODEL_JETS],
@@ -221,6 +217,8 @@ int track_rf_edge_generator(
     const xt_float_or_tpsa square = (E - 1.) * (E + 1.) - Px * Px - Py * Py;
     if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
     const xt_float_or_tpsa Pz = sqrt(square);
+    // Along the kinetic tangent u = Z - Z_face and w = E/Pz.
+    // The squared radius is r^2(u) = rho_0 + rho_1 u + rho_2 u^2.
     const xt_float_or_tpsa Xp = Px / Pz, Yp = Py / Pz, w = E / Pz;
     const xt_float_or_tpsa rho[3] = {X * X + Y * Y, 2. * (X * Xp + Y * Yp), Xp * Xp + Yp * Yp};
     const xt_float_or_tpsa tangent[4] = {X, Xp, Y, Yp};
@@ -228,6 +226,7 @@ int track_rf_edge_generator(
 
     xt_float_or_tpsa partial[5];
     const xt_float_or_tpsa phase_re = jump * cos(T), phase_im = -jump * sin(T);
+    // Apply the phase and jump to the field integrals, and i Q to the generator.
     const xt_float_or_tpsa p_re = -Q * phase_im, p_im = Q * phase_re;
     xt_float_or_tpsa series[5][2], line_fields[5][2];
     track_rf_edge_series(moments, rho, w, M, fields ? tangent : NULL, series,
@@ -236,12 +235,15 @@ int track_rf_edge_generator(
         partial[i] = p_re * series[i + 1][0] - p_im * series[i + 1][1];
     partial[4] = p_re * series[0][1] + p_im * series[0][0];
     if (fields) {
+        // Line integrals of E_x, E_y, E_z, c B_x and c B_y.
         for (int i = 0; i < 5; ++i)
             fields[i] = phase_re * line_fields[i][0] - phase_im * line_fields[i][1];
         fields[5] = 0.;
     }
 
-    // Chain rule from tangent coordinates to canonical coordinates.
+    // Chain rule from the kinetic tangent to the canonical gradient.
+    // After the RF gauge change, the leading kinetic entrance kick for a
+    // near-axis parallel ray is -Q E_z R_perp/(2 beta_z).
     const xt_float_or_tpsa G_Xp = 2. * (partial[1] * X + partial[2] * Xp);
     const xt_float_or_tpsa G_Yp = 2. * (partial[1] * Y + partial[2] * Yp);
     const xt_float_or_tpsa G_w = partial[3], cube = Pz * Pz * Pz;
@@ -313,9 +315,8 @@ typedef struct {
 } RFEdgeMoments;
 
 // Integrate the hard-face generator by Gauss collocation.
-// The spin rotation uses field integrals along the midpoint tangent in
-// the Thomas-BMT equation.
-// sign = -1 for the inverse.
+// Thomas-BMT uses the fringe field integrated along the midpoint tangent.
+// The physical face sets jump, and sign = -1 inverts the map.
 GPUFUN
 int track_rf_edge_hard(
     xt_float_or_tpsa q[6],

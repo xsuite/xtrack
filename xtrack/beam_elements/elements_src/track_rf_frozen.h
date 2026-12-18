@@ -5,10 +5,11 @@
 #ifndef XTRACK_TRACK_RF_FROZEN_H
 #define XTRACK_TRACK_RF_FROZEN_H
 
-// Synchronous wave following a nominal on-axis particle gaining energy at a constant rate.
-// The RF generator retains terms linear in field and through quadratic
-// order in transverse position, with coefficients on the nominal trajectory.
-// State: (x [m], y [m], d = c t - s/beta0 [m], Px/(m c), Py/(m c), E/(m c^2)).
+// Synchronous wave following the on-axis programme E_nom(s) = E0 + gain*s/L.
+// Evaluate the voltage action, linear in field and quadratic in offset,
+// with coefficients on that trajectory.
+// State: (x, y, d, Px, Py, E). Positions and d = c t - s/beta0 are in metres,
+// momenta in m c and energy in m c^2.
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_phase_resolved.h"
 #include "xtrack/beam_elements/elements_src/track_rf_magnet.h"
@@ -56,6 +57,9 @@ int track_rf_frozen_face(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg voltage
     return track_rf_magnet_shell(state, solenoid, &p, &ps);
 }
 
+// Voltage action G = weight (voltage + radial r^2) cos(psi)/k. The tracked
+// delay d sets psi = k(d - d_nom) - phase. At fixed d the action kicks
+// transverse momenta by -grad_perp G and energy by dG/dd.
 GPUFUN
 int track_rf_frozen_kick(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight,
                          xt_float_or_tpsa_arg voltage, xt_float_or_tpsa_arg radial,
@@ -74,7 +78,8 @@ int track_rf_frozen_kick(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight,
                     * (voltage + radial * (state[0] * state[0] + state[1] * state[1])) * sin(psi);
     state[3] -= signed_weight * 2. * radial * state[0] * cos(psi) / wave_number;
     state[4] -= signed_weight * 2. * radial * state[1] * cos(psi) / wave_number;
-    // Midpoint spin rotation; sin(theta) = cos(psi) for the synchronous wave.
+    // Evaluate Thomas-BMT at the kinetic midpoint. The synchronous wave's
+    // transverse fields are proportional to cos(psi).
     const double d_energy = xt_float_or_tpsa_const_part(state[5]) - energy0;
     const double gauge_x = xt_float_or_tpsa_const_part(.5 * solenoid * state[1]);
     const double gauge_y = xt_float_or_tpsa_const_part(-.5 * solenoid * state[0]);
@@ -106,7 +111,8 @@ int track_rf_frozen_advance(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distan
                                 freeze_zeta, effects);
 }
 
-// Evaluate the radial wave number at the node's mean nominal energy.
+// Use the node's mean nominal energy for radial = voltage k^2/(4 p_nom^2)
+// and for the synchronous spatial wavenumber k/beta_nom used by spin.
 GPUFUN
 int track_rf_frozen_node(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight, int inverse,
                          double share, xt_float_or_tpsa_arg gain, xt_float_or_tpsa_arg phase,
@@ -138,8 +144,9 @@ int track_rf_frozen_node(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight, i
     return status;
 }
 
-// Compose the nominal programme and orbit; merge adjacent exact half drifts.
-// A NULL state advances only the nominal particle.
+// nominal holds the programme's delay [m] and energy [m c^2]. The difference
+// state[2] - nominal[0] sets the tracked particle's phase at each node.
+// Merge adjacent half drifts. A NULL state advances only the nominal programme.
 GPUFUN
 int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* source,
                          const RFFrozen* frozen, int64_t count, double entrance, double share,
@@ -247,7 +254,9 @@ int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source
     const xt_float_or_tpsa gain = frozen->nominal_gain * (exit - entrance);
     const xt_float_or_tpsa length = L * (exit - entrance);
 
-    // The programme's delay D = int (1/beta - 1/beta0) ds at the entrance.
+    // Initialize the nominal delay D = int (1/beta_nom - 1/beta0) ds
+    // analytically at each slice entrance. The mesh then approximates this
+    // integral inside the slice, with quadrature error that depends on the mesh.
     const xt_float_or_tpsa entry_delay =
         -entrance * L * (ha - h0) * (ha + h0) / (p0 * (pa + p0) * (p0 * ha + h0 * pa));
     xt_float_or_tpsa nominal[2] = {entry_delay, ha};
@@ -277,6 +286,7 @@ int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source
                                           frozen->solenoid, effects);
     }
     else {
+        // Reproduce the forward mesh's exit delay before inverting the face.
         track_rf_frozen_mesh(NULL, 0, source, frozen, cells, entrance, exit - entrance, length,
                              gain, h0, phase, effects, nominal);
         status = track_rf_frozen_face(state, -frozen->voltage, L, k, phase,

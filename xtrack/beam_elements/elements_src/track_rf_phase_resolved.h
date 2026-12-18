@@ -5,8 +5,8 @@
 #ifndef XTRACK_TRACK_RF_PHASE_RESOLVED_H
 #define XTRACK_TRACK_RF_PHASE_RESOLVED_H
 
-// Full phase-resolved Hamiltonian integrated by fourth- or sixth-order
-// symplectic Gauss-Legendre collocation.
+// Full phase-resolved Hamiltonian integrated by symplectic Gauss-Legendre
+// collocation of order four, six or eight.
 #include "xtrack/beam_elements/elements_src/integrator_gauss.h"
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_radiation.h"
@@ -37,8 +37,9 @@ int track_rf_composition(int first_level, int last_level,
 #define RF_PHASE_RESOLVED_GAUSS_ITERATIONS 80
 #define RF_PHASE_RESOLVED_GAUSS_TOLERANCE 2e-13
 
-// Spatial-node cache for directly summed harmonics, per CPU call and thread.
-// Invalidate on recalibration or mesh change.
+// Per-call, per-thread CPU cache of spatial polynomials for directly
+// summed harmonics. Each substep stores its stage nodes and endpoint.
+// Recalibration or a change of mesh invalidates the filled entries.
 typedef struct {
     RFFieldPolynomials* values;
     size_t capacity, ready_steps;   // polynomials allocated, substeps filled
@@ -47,8 +48,9 @@ typedef struct {
     double z, h;
 } RFGaussCache;
 
-// Hamilton's equations for H = -Q A_z - sqrt((E - Q phi)^2 - 1 - |P - Q A_perp|^2),
-// with z the independent variable.
+// H = -Q A_z - p_z, with p_z = sqrt((E - Q phi)^2 - 1 - |P_perp - Q A_perp|^2).
+// Use the combined RF and static potentials. With Z as the independent
+// variable, (-T, E) gives dT/dZ = -dH/dE = (E - Q phi)/p_z.
 GPUFUN
 int track_rf_phase_resolved_flow(
     const xt_float_or_tpsa q[6],
@@ -89,10 +91,9 @@ int track_rf_phase_resolved_flow(
     return track_rf_vector_finite(flow, 6) ? RF_MODEL_OK : RF_MODEL_NONFINITE;
 }
 
-// Solve stage increments about q to avoid cancellation in energy and clock.
-// Check each Taylor coefficient against its own scale. Reuse the accepted
-// endpoint flow as the next step's predictor.
-// Write the orbit and optional stage outputs only on success.
+// Collocation solves Y_i = q + h sum_j a_ij f(Y_j) and then advances
+// q by h sum_i b_i f(Y_i). Solve for the increments Y_i - q to retain
+// small changes in energy and clock.
 GPUFUN
 int track_rf_phase_resolved_gauss(
     const xt_float_or_tpsa q[6],
@@ -109,6 +110,7 @@ int track_rf_phase_resolved_gauss(
     xt_float_or_tpsa state[6], stages[GAUSS_LEGENDRE_MAX_STAGES][6],
                      values[GAUSS_LEGENDRE_MAX_STAGES][6];
     int status;
+    // Predict the stage increments from the previous endpoint flow.
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < 6; ++j) stages[i][j] = rule->c[i] * h * endpoint_flow[j];
 
@@ -129,7 +131,8 @@ int track_rf_phase_resolved_gauss(
             }
         if (change >= RF_PHASE_RESOLVED_GAUSS_TOLERANCE) continue;
 
-        // Check the residual at the accepted stages.
+        // Check the stage equations after the update. For TPSA the residual
+        // checks each Taylor coefficient against its own scale.
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < 6; ++j) state[j] = q[j] + stages[i][j];
             status = track_rf_phase_resolved_flow(state, &nodes[i], Q, source, values[i]);
@@ -146,7 +149,7 @@ int track_rf_phase_resolved_gauss(
         if (residual >= RF_PHASE_RESOLVED_GAUSS_TOLERANCE) continue;
 
         xt_float_or_tpsa result[6];
-        // Preserve the two-stage sum's rounding.
+        // Advance with the accepted stage flows, preserving two-stage rounding.
         for (int j = 0; j < 6; ++j) {
             if (n == 2) result[j] = q[j] + h * (values[0][j] + values[1][j]) * .5;
             else {
@@ -224,7 +227,8 @@ int track_rf_phase_resolved_spin_rotation(
         if (status != RF_MODEL_OK) return status;
     }
 
-    // [1 - h A (x) G] S = 1, by Gaussian elimination with partial pivoting.
+    // Collocate Thomas-BMT with G_j the rotation generator at orbit stage j.
+    // Solve sum_j (delta_ij I - h a_ij G_j) S_j = I for the spin stage maps.
     for (int i = 0; i < n; ++i)
         for (int row = 0; row < 3; ++row) {
             const int r = 3 * i + row;
@@ -297,7 +301,8 @@ int track_rf_phase_resolved_spin_rotation(
 
 #endif  // !XTRACK_TPSA_TRACK
 
-// Keep the mesh independent of the orbit to preserve reversibility.
+// Spin and Lienard power use the orbit's accepted stage states and the
+// same spatial polynomials as the orbit integrator.
 GPUFUN
 int track_rf_phase_resolved_cell(
     const xt_float_or_tpsa q[6],
@@ -352,6 +357,7 @@ int track_rf_phase_resolved_cell(
     return RF_MODEL_OK;
 }
 
+// Keep the mesh independent of the orbit to preserve reversibility.
 GPUFUN
 int track_rf_phase_resolved_body(
     xt_float_or_tpsa q[6],

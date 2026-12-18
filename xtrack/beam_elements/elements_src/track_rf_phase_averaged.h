@@ -5,11 +5,9 @@
 #ifndef XTRACK_TRACK_RF_PHASE_AVERAGED_H
 #define XTRACK_TRACK_RF_PHASE_AVERAGED_H
 
-// Phase-averaged map: retain the forward-wave radial term and the counter-wave
-// ponderomotive term, with averaging boundary transformations.
-// The longitudinal gain retains both waves.
-// RF-only symmetric step: half drift, half ponderomotive kick, half radial term,
-// energy kick, then the radial, ponderomotive and drift halves in reverse order.
+// Average the fast counter-wave quiver to obtain secular radial focusing.
+// The reduction assumes weak quiver and little transverse evolution per seen
+// counter-wave period. The forward radial term and both gains retain their phase.
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
 #include "xtrack/beam_elements/elements_src/track_rf_magnet.h"
 #include "xtrack/beam_elements/elements_src/track_rf_radiation.h"
@@ -59,8 +57,8 @@ int track_rf_phase_averaged_magnet_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_
 
 // Averaged counter-wave Hamiltonian H_p = g_b^2 F(E, nu) R^2 / (16 p),
 // with charge-weighted amplitude g_b, R^2 = X^2 + Y^2 and p = sqrt(E^2 - 1).
-// Each half-kick integrates G = (h/2) H_p for signed cell length h in Z.
-// Its increments are Delta P_perp = -grad_perp G and Delta T = -dG/dE.
+// For signed step h in Z, G = (h/2) H_p gives
+// Delta P_perp = -grad_perp G and Delta T = -dG/dE.
 GPUFUN
 int track_rf_phase_averaged_ponderomotive(xt_float_or_tpsa q[6],
                                           xt_float_or_tpsa_arg coefficient, const RFSource* source,
@@ -188,11 +186,9 @@ void track_rf_reduced_open_energy(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z,
     q[5] += (inward ? 1. : -1.) * Q * potential;
 }
 
-// Next boundary term: kappa(E) (X Px + Y Py) sin(T - phase),
-// kappa = -jump (nu E/p + 1)/[2 p (E/p + nu)^2].
-// X Px + Y Py is invariant. Advance T,E by implicit midpoint,
-// scale positions by exp(kappa sin(T-phase)) evaluated at that midpoint,
-// and momenta inversely.
+// Averaging boundary generator: kappa(E) (X Px + Y Py) sin(Theta - phase),
+// with kappa = -jump (nu E/p + 1)/[2 p (E/p + nu)^2].
+// Advance (T,E) by implicit midpoint at fixed X Px + Y Py.
 GPUFUN
 int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg jump,
                                     xt_float_or_tpsa_arg phase, const RFSource* source) {
@@ -227,6 +223,7 @@ int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg 
         }
     }
     if (!converged) return RF_MODEL_ITERATIONS;
+    // Reciprocal scalings at the same midpoint preserve X Px + Y Py.
     const xt_float_or_tpsa grow = exp(scale);
     q[0] *= grow;
     q[1] *= grow;
@@ -237,10 +234,9 @@ int track_rf_phase_averaged_tangent(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg 
     return RF_MODEL_OK;
 }
 
-// The removed backward-wave radial term gives the averaging boundary term.
-// Apply the gauge transformation and inverse averaging boundary term on entry,
-// inverting both and their order on exit. For the backward wave,
-// w_edge - w_boundary = 1/[p (E + nu p)].
+// The removed counter-wave quiver supplies the averaging boundary factors.
+// Apply the RF face or open-plane gauge change before entering the averaged
+// chart. On exit, reverse the order and signs of these transformations.
 GPUFUN
 int track_rf_phase_averaged_plane(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z, int face,
                                   xt_float_or_tpsa_arg gradient, xt_float_or_tpsa_arg counter,
@@ -260,6 +256,8 @@ int track_rf_phase_averaged_plane(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z,
     if (status == RF_MODEL_OK && face && !inward)
         status = track_rf_phase_averaged_edge(q, -gradient, forward, 0, source, effects);
     if (status == RF_MODEL_OK && !face) track_rf_reduced_open_energy(q, z, Q, source, inward);
+    // At a hard face the physical and averaging weights for the backward
+    // wave differ by 1/[p (E + nu p)].
     if (status == RF_MODEL_OK && inward)
         status = track_rf_phase_averaged_edge(q, -counter, backward, 2, source, effects);
     if (status == RF_MODEL_OK && inward)
@@ -291,6 +289,9 @@ void track_rf_phase_averaged_wave_gain(xt_float_or_tpsa_arg h, xt_float_or_tpsa_
     out[1] *= amplitude;
 }
 
+// Apply the static body, ponderomotive and forward radial half steps around
+// the RF energy gain, reversing their order after it for symmetry.
+// The remaining static multipole kick sits next to the gain.
 GPUFUN
 int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                  xt_float_or_tpsa_arg z_mid, xt_float_or_tpsa_arg gradient,
@@ -377,7 +378,8 @@ void track_rf_cell_ends(int64_t j, int64_t cells, xt_float_or_tpsa_arg z_left,
     *end = z_left + (j + 1.) * h;
 }
 
-// Compose symmetric cells; open internal planes exchange kinetic coordinates.
+// Compose cells in the averaged chart and undo averaging at slice interfaces.
+// Internal planes exchange the physical orbit without adding a fringe.
 GPUFUN
 int track_rf_phase_averaged_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                                  xt_float_or_tpsa_arg z_end, int64_t cells, int64_t integrator,

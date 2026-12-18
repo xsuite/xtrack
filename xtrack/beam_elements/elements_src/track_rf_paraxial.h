@@ -5,15 +5,10 @@
 #ifndef XTRACK_TRACK_RF_PARAXIAL_H
 #define XTRACK_TRACK_RF_PARAXIAL_H
 
-// Paraxial Hamiltonian: both waves, quadratic in offset and linear in field.
-// Scaled potentials: phi = (r^2/4) d_Z e, A_perp = 0,
-// A_z = -int e dT - (r^2/4) d_T e,
-// with e the on-axis field. For a wave of amplitude a, envelope f,
-// dimensionless wave number nu and phase phi_w, psi = T - nu Z + phi_w:
-// K = -p_z + a [f sin psi + (r^2/4)(E/p) f' cos psi
-//                         + (r^2/4) f (nu E/p - 1) sin psi].
-// A symmetric drift-Magnus-drift step uses the first two Magnus terms
-// along the reference orbit, with eight-node quadrature and midpoint flow.
+// The paraxial RF perturbation is linear in field and quadratic in offset.
+// For on-axis field e, phi = (r^2/4) d_Z e and A_z = -int e dT - (r^2/4) d_T e.
+// In this gauge A_perp = 0 for the RF field.
+// Integrate the first two drift-frame Magnus terms by Gauss quadrature.
 #include "xtrack/beam_elements/elements_src/track_rf_phase_averaged.h"
 
 #define RF_MAGNUS_NODES 8
@@ -84,9 +79,9 @@ void track_rf_complex_add_scaled(RFComplex* out, RFComplex a, double re, double 
       0.34638436566164088, 0.34098623834945063, 0.11119051722668724, -0.0082901072447323814},      \
      {0.1017835529446101, 0.22043551912525594, 0.31754199638716119, 0.35652680064170842,           \
       0.37164981460447149, 0.30114498358382634, 0.24059292106531462, 0.05061426814518813}}
-// Omega = sum Re[e^(i n T) C] E^c p^-d M; columns n, c, d, M,
-// M in {1, X^2+Y^2, XU+YV, U^2+V^2}. n = 1 terms are linear in charge,
-// n = 0 and 2 terms quadratic.
+// Omega = sum Re[e^(i n Theta) C] E^c p^-d M. The layout columns are n, c, d
+// and the index of M in {1, X^2+Y^2, XU+YV, U^2+V^2}, with (U,V) = (Px,Py).
+// Terms with n = 1 are linear in charge. Terms with n = 0 or 2 are quadratic.
 #define RF_MAGNUS_LAYOUT_VALUES                                                                    \
     {{0, 0, 1, 1}, {0, 0, 2, 2}, {0, 0, 3, 1}, {0, 0, 3, 3}, {0, 0, 4, 2}, {0, 0, 5, 3},           \
      {0, 1, 2, 1}, {0, 1, 3, 2}, {0, 1, 4, 3}, {0, 2, 3, 1}, {0, 2, 4, 2}, {0, 2, 5, 3},           \
@@ -114,8 +109,9 @@ typedef struct {
     double sample[3][RF_MAGNUS_NODES][2];
 } RFMagnusStep;
 
-// Unit-charge samples eps = sum_w c_w f, alpha1 = sum_w c_w (i f' + nu_w f),
-// alpha0 = -sum_w c_w f, c_w = a_w exp(i(tau/beta0 - nu_w (z_mid + tau) + phi_w)).
+// Sample the uniform body per unit charge at Z = z_mid + tau, with phase advance
+// tau/beta0 from the midpoint. For c_w = a_w exp(i(tau/beta0 - nu_w Z + phi_w)),
+// out holds eps = sum_w c_w, alpha1 = sum_w nu_w c_w, alpha0 = -eps.
 GPUFUN
 void track_rf_paraxial_samples(const RFSource* source, xt_float_or_tpsa_arg z_mid,
                                xt_float_or_tpsa_arg width, xt_float_or_tpsa tau[RF_MAGNUS_NODES],
@@ -135,7 +131,6 @@ void track_rf_paraxial_samples(const RFSource* source, xt_float_or_tpsa_arg z_mi
                 tau[i] / source->reference_beta - nu * (z_mid + tau[i]) + phase;
             const RFComplex carrier =
                 track_rf_complex_make(amplitude * cos(angle), amplitude * sin(angle));
-            // Uniform body envelope.
             const xt_float_or_tpsa f = 1., df = 0.;
             out[0][i].re += carrier.re * f;
             out[0][i].im += carrier.im * f;
@@ -194,6 +189,8 @@ void track_rf_paraxial_prepare_step(const RFSource* source, xt_float_or_tpsa_arg
             step->sample[k][i][1] = xt_float_or_tpsa_const_part(samples[k][i].im);
         }
     }
+    // Integrate tau^p times each wave coefficient up to each outer Gauss node.
+    // This gives the ordered bracket with outer tau1 and inner tau2 < tau1.
     for (int p = 0; p < 3; ++p)
         for (int k = 0; k < 3; ++k)
             for (int i = 0; i < RF_MAGNUS_NODES; ++i) {
@@ -207,6 +204,8 @@ void track_rf_paraxial_prepare_step(const RFSource* source, xt_float_or_tpsa_arg
                 cumulative[p][k][i] = sum;
             }
     for (int i = 0; i < RF_MAGNUS_TERMS; ++i) step->term[i] = track_rf_complex_make(0., 0.);
+    // First Magnus term: integrate a [1 + r^2 (nu E/p - 1)/4] sin(Theta - nu Z + phi_w)
+    // for each wave. The drift R(tau) = R_mid + tau P_perp/p gives the three monomials.
     for (int p = 0; p < 3; ++p) {
         RFComplex moment[3];
         for (int k = 0; k < 3; ++k) {
@@ -223,9 +222,9 @@ void track_rf_paraxial_prepare_step(const RFSource* source, xt_float_or_tpsa_arg
         track_rf_paraxial_add(step, 1, 1, 1 + p, 1 + p, moment[1], 0., -scale);
         track_rf_paraxial_add(step, 1, 0, p, 1 + p, moment[2], 0., -scale);
     }
-    // Second order, transverse x transverse: (1/16p)(tau2-tau1)
-    // [Re(b1 conj b2) - Re(e^{2iT} b1 b2)][rho^2 + (tau1+tau2)mu/p + tau1 tau2
-    // sigma/p^2], b = (E/p) alpha1 + alpha0; the weights split into separable powers.
+    // Transverse Poisson bracket: (tau2 - tau1) R(tau1) . R(tau2)/(16 p)
+    // times Re[b1 conj(b2) - exp(2i Theta) b1 b2], with b = (E/p) alpha1 + alpha0.
+    // Expand the geometric factor into separable powers of tau1 and tau2.
     const int split[3][2][2] = {{{0, 1}, {1, 0}}, {{0, 2}, {2, 0}}, {{1, 2}, {2, 1}}};
     for (int m = 0; m < 3; ++m)
         for (int x = 0; x < 2; ++x)
@@ -250,8 +249,9 @@ void track_rf_paraxial_prepare_step(const RFSource* source, xt_float_or_tpsa_arg
                                       0.);
                 track_rf_paraxial_add(step, 2, x + y, x + y + 1 + m, 1 + m, plain, -1. / 16., 0.);
             }
-    // Second order, energy x transverse through the (-T, E) bracket, with
-    // dE H_perp = sum_m Im(e^{iT} gamma_m) M_m, gamma_m = sum_j s_j E^c p^-d tau^t z_j.
+    // Mixed axial and transverse Hamiltonians in the (-T, E) bracket.
+    // Columns encode each dE H_perp term: monomial index, prefactor,
+    // powers of E, 1/p and tau, and field selector (1 for alpha1, 0 for alpha0).
     const double pieces[7][6] = {{1, -.25, 0, 3, 0, 1}, {2, -.5, 0, 4, 1, 1},  {2, -.5, 2, 4, 1, 1},
                                  {2, -.5, 1, 3, 1, 0},  {3, -.25, 0, 5, 2, 1}, {3, -.5, 2, 5, 2, 1},
                                  {3, -.5, 1, 4, 2, 0}};
@@ -277,7 +277,8 @@ void track_rf_paraxial_prepare_step(const RFSource* source, xt_float_or_tpsa_arg
     }
 }
 
-// Hard-edge impulse (r^2/4)(E/p) Re{e^{iT} sum_w a_w df e^{i(phi_w - nu_w Z)}}.
+// Integrating the scalar potential at an RF envelope jump gives the generator
+// (r^2/4)(E/p) Re{e^{i Theta} sum_w a_w jump e^{i(phi_w - nu_w Z)}} per unit charge.
 GPUFUN
 RFComplex track_rf_paraxial_edge_amplitude(const RFSource* source, xt_float_or_tpsa_arg z,
                                            xt_float_or_tpsa_arg jump) {
@@ -422,12 +423,9 @@ int track_rf_paraxial_edge(xt_float_or_tpsa q[6], const RFSource* source, xt_flo
 ////////////////////////////////////////
 // Spin
 ////////////////////////////////////////
-// Thomas-BMT Magnus terms along the midpoint drift orbit. Rate per unit Z:
-// w = (y rho + c_E V e/p, -x rho - c_E U e/p, ((xV - yU)/E) Im[e^(iT) l]),
-// rho = Im[e^(iT)(c_B alpha0/(2 beta) + c_E alpha1/2)],
-// l = c_E alpha1/(2 beta) - a gamma eps/(2(gamma+1)).
-// The second-order spin-orbit term is
-// 1/2 int int_{tau2<tau1} [grad w(1) J grad H(2) - grad w(2) J grad H(1)].
+// Integrate Thomas-BMT, dS/dZ = w x S, along the midpoint drift.
+// The second Magnus term includes the spin-orbit bracket and the commutator
+// of successive spin rotations.
 GPUFUN
 void track_rf_paraxial_spin_step(const RFEffects* effects, const RFMagnusStep* step, double Q,
                                  double sign, const double m[6]) {
@@ -450,17 +448,22 @@ void track_rf_paraxial_spin_step(const RFEffects* effects, const RFMagnusStep* s
             e_re[k] = re * cT - im * sT;
             e_im[k] = re * sT + im * cT;
         }
-        // e^{iT} times eps (0), alpha1 (1), alpha0 (2): real and imaginary parts.
+        // The radial BMT coefficient is rho = Im[exp(i Theta)
+        //     * (c_B alpha0/(2 beta) + c_E alpha1/2)] for charge-weighted phasors.
         const double core_re = c_B * e_re[2] / (2. * beta) + c_E * e_re[1] * .5;
         const double core_im = c_B * e_im[2] / (2. * beta) + c_E * e_im[1] * .5;
         const double dcore_im =
             (dc_B / (2. * beta) - c_B * dbeta / (2. * beta * beta)) * e_im[2] + dc_E * e_im[1] * .5;
         const double rho = core_im, rho_T = core_re, rho_E = dcore_im;
         const double e = e_re[0], e_T = -e_im[0];
+        // The axial precession coefficient is Im[exp(i Theta)
+        //     * (c_E alpha1/(2 beta) - c_A eps/2)], with c_A = a gamma/(gamma+1).
         const double lz_im = -c_A * .5 * e_im[0] + c_E / (2. * beta) * e_im[1];
         const double lz_re = -c_A * .5 * e_re[0] + c_E / (2. * beta) * e_re[1];
         const double lz_E = -dc_A * .5 * e_im[0] +
                             (dc_E / (2. * beta) - c_E * dbeta / (2. * beta * beta)) * e_im[1];
+        // Transverse precession combines the radial fields and E_z.
+        // Axial precession is proportional to the drift's transverse angular momentum.
         const double x = X + tau * U / p, y = Y + tau * V / p;
         w[0][i] = y * rho + V * axial * e;
         w[1][i] = -x * rho - U * axial * e;
@@ -516,6 +519,8 @@ void track_rf_paraxial_spin_step(const RFEffects* effects, const RFMagnusStep* s
                 for (int a3 = 0; a3 < 3; ++a3) cum_gw[a3][j] += s * gw[a3][j][l];
             }
         }
+        // Spin-orbit bracket: grad w(1) J grad H(2) - grad w(2) J grad H(1).
+        // The inner integrals run up to node 1, with factor 1/2 in the Magnus term.
         for (int a3 = 0; a3 < 3; ++a3) {
             double second = 0.;
             for (int j = 0; j < 6; ++j)
@@ -567,6 +572,7 @@ void track_rf_paraxial_key(const RFSource* source, double key[RF_MAGNUS_KEY]) {
 }
 
 // Compose symmetric cells; the reference-only generators are cached on CPU.
+// Apply the Magnus generator by midpoint flow between two static half maps.
 GPUFUN
 int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
                            xt_float_or_tpsa_arg z_end, int64_t cells, int64_t integrator,
@@ -594,6 +600,8 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
     const int substeps = track_rf_composition(1, levels, weights);
     int cached = 0;
 #ifdef RF_MAGNUS_CACHE
+    // This cache stores one generator per outer cell. Only the map with a
+    // single substep per cell uses these entries.
     if (cache && cells > cache->capacity) {
         RFMagnusStep* grown = (RFMagnusStep*)realloc(cache->step, cells * sizeof(RFMagnusStep));
         if (grown) {
@@ -673,6 +681,7 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             }
 #endif
             if (status == RF_MODEL_OK && effects && effects->spin) {
+                // Thomas-BMT takes kinetic momenta and the full RF phase.
                 for (int i = 0; i < 6; ++i)
                     mid[i] = (before[i] + xt_float_or_tpsa_const_part(q[i])) * .5;
                 const double solenoid = xt_float_or_tpsa_const_part(field.solenoid);

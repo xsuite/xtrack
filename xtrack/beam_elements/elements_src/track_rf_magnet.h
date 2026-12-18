@@ -65,8 +65,9 @@ int track_rf_magnet_drift(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance
     return RF_MODEL_OK;
 }
 
-// The exact helix in A = S (-y, x) / 2, S = Q B_z / (m c) [1/m], between two
-// planes inside the uniform field.
+// In the symmetric gauge Q A = S (-y, x)/2, with S = q B_z/(m c) [1/m]
+// for the particle's charge q. The exact helix rotates kinetic momentum
+// by -S distance/p_s, then restores canonical momentum at the new position.
 GPUFUN
 int track_rf_magnet_solenoid(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                              xt_float_or_tpsa_arg beta0, xt_float_or_tpsa_arg solenoid,

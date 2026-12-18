@@ -99,11 +99,10 @@ int track_rf_radiate_static(const RFEffects* effects, const RFSource* source, do
     return track_rf_radiate_photons(effects, mass, critical, delta, mean_loss, loss);
 }
 
-// Lienard power is proportional to gamma^2 F_perp^2 + F_parallel^2.
-// loss[0], loss[1]: signed transverse and longitudinal losses in m c^2.
-// loss[2]: transverse loss using absolute stage weights.
-// loss[3], loss[4]: sums of that positive-weight loss times the equivalent
-// perpendicular magnetic field [T] and critical energy [eV], respectively.
+// Lienard power is 2 r_q/(3 m c) (gamma^2 |F_perp|^2 + F_parallel^2).
+// loss[0] and loss[1] hold signed transverse and longitudinal losses in m c^2.
+// loss[2] accumulates transverse loss with absolute stage weights. loss[3]
+// and loss[4] use the same weights times the equivalent field [T] and critical energy [eV].
 GPUFUN
 int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, double Q,
                             const double q[6], double Z, const RFFieldPolynomials* polynomials,
@@ -129,6 +128,7 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
         ? track_rf_spin_fields_from_polynomials(q, source, polynomials, &field)
         : track_rf_spin_fields(q, Z, source, &field);
     if (status != RF_MODEL_OK) return status;
+    // Project the total RF and static Lorentz force along and across the velocity.
     double force[3], along = 0., across2 = 0.;
     track_rf_cross(beta, field.B, force);
     for (int j = 0; j < 3; ++j) {
@@ -139,6 +139,7 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
         const double across = force[j] - along * n[j];
         across2 += across * across;
     }
+    // Integrate transverse and longitudinal losses [m c^2] with dt = ds/(beta_z c).
     const double factor = 2. / 3. * r0 * source->k * source->k * Q * Q * length / beta[2];
     loss[0] += factor * gamma * gamma * across2;
     loss[1] += factor * along * along;
@@ -147,6 +148,8 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
         const double B_perp = mass * force_perp * gamma / (C_LIGHT * fabs(charge) * p);
         const double curvature = force_perp * gamma / p2;
         const double critical = 1.5 * 1.973269804593025e-07 * gamma * gamma * gamma * curvature;
+        // Absolute weights keep the equivalent field [T] and critical energy [eV]
+        // averages within the sampled range, including on composition backsteps.
         const double transverse = fabs(factor) * gamma * gamma * across2;
         loss[2] += transverse;
         loss[3] += transverse * B_perp;
@@ -188,13 +191,10 @@ int track_rf_radiation_interval(const RFEffects* effects, const RFSource* source
     return RF_MODEL_OK;
 }
 
-// Apply the integrated loss once per forward cell. For photon sampling,
-// RF-off uses the field at the mean position, as for magnets; active RF
-// uses the integrated spectral moments.
-// q has no transverse RF vector potential contribution. Remove the
-// solenoid gauge contribution to compute kinetic momenta, then apply the
-// mechanical recoil to canonical. Positions are scaled by k.
-// Replay kicks or momentum scalings of the first particle for serial Twiss.
+// Apply one collinear recoil per forward cell. The resolved map supplies
+// kinetic momenta in q. Reduced maps supply canonical momenta and the
+// solenoid strength to recover kinetic momenta. Positions are scaled by k.
+// Serial Twiss can replay the first particle's kick or momentum scaling.
 GPUFUN
 int track_rf_radiate_state(
     const RFEffects* effects,
@@ -243,10 +243,11 @@ int track_rf_radiate_state(
         if (effects->radiation_flag == 1) {
             loss = mean_loss[0] + mean_loss[1];
             if (!isfinite(loss)) return RF_MODEL_NONFINITE;
-            // An unresolved signed quadrature must not accelerate a particle.
+            // Clamp an unresolved negative cell integral to prevent an energy gain.
             if (loss < 0.) loss = 0.;
         }
         else if (static_only) {
+            // With RF off, use the magnet convention at the cell's mean position.
             const double integrated_loss = mean_loss[0] + mean_loss[1];
             if (!isfinite(integrated_loss)) return RF_MODEL_NONFINITE;
             const int status = track_rf_radiate_static(effects, source, x, y,
@@ -254,11 +255,10 @@ int track_rf_radiate_state(
             if (status != RF_MODEL_OK) return status;
         }
         else {
-            // The local synchrotron spectrum describes the transverse force.
-            // Apply longitudinal loss deterministically, without sampled photons.
+            // Use the local synchrotron spectrum for transverse loss and apply
+            // longitudinal loss deterministically. Absolute-weight averages set
+            // the field cutoff and critical energy for the entire cell.
             loss = fmax(0., mean_loss[1]);
-            // Apply the magnet cutoff to the physical cell using positive spectral averages.
-            // A nonpositive integrated transverse loss emits no photons.
             if (mean_loss[0] > 0. && mean_loss[2] > 0.
                 && mean_loss[3] / mean_loss[2] >= 1e-4) {
                 const double critical = mean_loss[4] / mean_loss[2];
