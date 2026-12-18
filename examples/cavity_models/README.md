@@ -63,6 +63,8 @@ first-order fringe generator: it reproduces the
 first-order hard-fringe limit, not the exact map of an arbitrary-strength
 physical fringe. The derivation and the smooth-fringe reference are in
 [lorentz_reference.py](../../xtrack/_temp/lorentz_reference.py).
+`FieldExpansionCavity` evaluates its face maps from the harmonic sum. Its
+optional field table is used in the body.
 
 `n_cells` sets the field's pi-mode cells; `num_kicks` sets the integration
 steps. Check convergence in `radial_order` (where available) for large radial

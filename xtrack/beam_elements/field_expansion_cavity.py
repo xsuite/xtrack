@@ -25,7 +25,7 @@ _FEC_MODEL_IDS = {name: index for index, name in _FEC_MODELS.items()}
 
 class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
 
-    __doc__ = '''RF cavity whose on-axis field is a sum of space harmonics.
+    _docstring_start = '''RF cavity whose on-axis field is a sum of space harmonics.
 
     Over the element, the on-axis longitudinal field is
     E_z(z, t) = Re[G(z) exp(-i omega t)], G(z) = sum_m c_m exp(i k_m z), with z
@@ -34,7 +34,8 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
     of `n_cells` and counter-wave amplitude r is the case k = [k_z, -k_z],
     c = [1, r exp(-i counter_wave_phase)], k_z = pi n_cells / length. Its model,
     "adaptive" (default), is the experimental "_phase-resolved", its only one,
-    as described for Cavity.
+    as described for Cavity. Static magnetic strengths are uniform along
+    the cavity.
 
     Parameters
     ----------
@@ -75,20 +76,15 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
         `amplitudes_re` or `amplitudes_im` in place, the harmonics are summed
         directly while the table no longer matches.
 
-    ks, knl, ksl, order
-        Static solenoid and integrated multipole strengths, uniform along the
-        cavity, in the units of MagnetOverlappedCavity. Default is zero field.
-    edge_entry_active, edge_exit_active
-        Apply the magnetic faces at the corresponding external boundaries.
-        Default is True. The RF face flags are independent.
+    ks : float
+        Uniform solenoid strength, B_s / reference rigidity, in 1/m.
+        Default is 0.
+    edge_entry_active : bool
+        Apply the magnetic face at the entrance. Default is True.
+    edge_exit_active : bool
+        Apply the magnetic face at the exit. Default is True.'''
 
-    Mean radiation uses the coherent Lienard power of the total RF and
-    static fields.
-    Quantum radiation uses Cavity's local synchrotron spectrum of the total
-    transverse force, with deterministic longitudinal loss. Hard faces use
-    exact harmonic moments, independently of the body table. Each thick slice
-    tracks its interval of the field, as for Cavity; thin slicing raises an error.
-    '''
+    __doc__ = '\n    '.join([_docstring_start, _HasKnlKsl._for_docstring])
 
     _available_integrators = tuple(
         name for name in Cavity._available_integrators
