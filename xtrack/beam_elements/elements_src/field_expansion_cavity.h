@@ -11,6 +11,8 @@
 GPUFUN
 void FieldExpansionCavity_track_local_particle(FieldExpansionCavityData el, LocalParticle* part0)
 {
+    const int64_t order = FieldExpansionCavityData_get_order(el);
+    const int64_t max_order = FieldExpansionCavityData_len_knl(el) - 1;
     track_rf_harmonic_particles(
         /*part0*/                 part0,
         /*weight*/                1.,
@@ -44,7 +46,7 @@ void FieldExpansionCavity_track_local_particle(FieldExpansionCavityData el, Loca
         /*radiation_flag_parent*/ 0, // not used here
         /*radiation_record*/      (SynchrotronRadiationRecordData) FieldExpansionCavityData_getp_internal_record(el, part0),
         /*ks*/                    FieldExpansionCavityData_get_ks(el),
-        /*order*/                 FieldExpansionCavityData_get_order(el),
+        /*order*/                 order < max_order ? order : max_order,
         /*knl*/                   FieldExpansionCavityData_getp1_knl(el, 0),
         /*ksl*/                   FieldExpansionCavityData_getp1_ksl(el, 0),
         /*delta_taper*/           FieldExpansionCavityData_get_delta_taper(el),

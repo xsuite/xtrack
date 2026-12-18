@@ -574,6 +574,27 @@ def test_amplitudes_are_read_only_in_place():
     np.testing.assert_array_equal(rf.amplitudes, [2., 1. + .5j])
 
 
+@pytest.mark.parametrize('sliced', [False, True], ids=['whole', 'sliced'])
+def test_multipole_order_can_exceed_allocated_coefficients(sliced):
+    cavity = xt.FieldExpansionCavity(length=.3, wave_numbers=[20.], amplitudes=[1.],
+                                    order=1, knl=[.005, .2], ksl=[.001, -.1],
+                                    num_kicks=32)
+    line = xt.Line(elements={'rf': cavity})
+    if sliced:
+        line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))])
+
+    launch = xt.Particles('electron', gamma0=20., x=.01, y=-.015)
+    expected, actual = launch.copy(), launch.copy()
+    line.track(expected)
+    line['rf'].order = 7
+    assert len(line['rf'].knl) == len(line['rf'].ksl) == 2
+    line.track(actual)
+
+    assert actual.state[0] == expected.state[0] == 1
+    for name in COORDS:
+        np.testing.assert_array_equal(getattr(actual, name), getattr(expected, name))
+
+
 def test_wave_numbers_assignment_requires_matching_size():
     rf = xt.FieldExpansionCavity(length=.3, voltage=1e6, frequency=1e9,
                                  wave_numbers=[10., 20.], amplitudes=[1., 1.])

@@ -20,6 +20,8 @@ double ThickSliceFieldExpansionCavityData_get_slice_offset(ThickSliceFieldExpans
 GPUFUN
 void ThickSliceFieldExpansionCavity_track_local_particle(ThickSliceFieldExpansionCavityData el, LocalParticle* part0)
 {
+    const int64_t order = ThickSliceFieldExpansionCavityData_get__parent_order(el);
+    const int64_t max_order = ThickSliceFieldExpansionCavityData_len__parent_knl(el) - 1;
     track_rf_harmonic_particles(
         /*part0*/                 part0,
         /*weight*/                ThickSliceFieldExpansionCavityData_get_weight(el),
@@ -53,7 +55,7 @@ void ThickSliceFieldExpansionCavity_track_local_particle(ThickSliceFieldExpansio
         /*radiation_flag_parent*/ ThickSliceFieldExpansionCavityData_get__parent_radiation_flag(el),
         /*radiation_record*/      (SynchrotronRadiationRecordData) ThickSliceFieldExpansionCavityData_getp_internal_record(el, part0),
         /*ks*/                    ThickSliceFieldExpansionCavityData_get__parent_ks(el),
-        /*order*/                 ThickSliceFieldExpansionCavityData_get__parent_order(el),
+        /*order*/                 order < max_order ? order : max_order,
         /*knl*/                   ThickSliceFieldExpansionCavityData_getp1__parent_knl(el, 0),
         /*ksl*/                   ThickSliceFieldExpansionCavityData_getp1__parent_ksl(el, 0),
         /*delta_taper*/           ThickSliceFieldExpansionCavityData_get_delta_taper(el),
