@@ -523,11 +523,5 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
     def partial_inverse(self, select) -> TpsaMap:
         return self.to_map().partial_inverse(select)
 
-    def exp_poisson(self, *args, **kwargs) -> TpsaMap:
-        return self.to_map().exp_poisson(*args, **kwargs)
-
-    def exp_fgrad(self, *args, **kwargs) -> TpsaMap:
-        return self.to_map().exp_fgrad(*args, **kwargs)
-
     def to_complex(self, *args, **kwargs) -> TpsaMap:
         return self.to_map().to_complex(*args, **kwargs)
