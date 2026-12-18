@@ -309,7 +309,10 @@ int track_rf_paraxial_gradient(const RFComplex term[RF_MAGNUS_TERMS], xt_float_o
     for (int i = 1; i < 8; ++i) power_p[i] = power_p[i - 1] * inverse;
     const xt_float_or_tpsa c1 = cos(T), s1 = sin(T), c2 = c1 * c1 - s1 * s1, s2 = 2. * s1 * c1;
     const xt_float_or_tpsa value[4] = {1., X * X + Y * Y, X * U + Y * V, U * U + V * V};
-    for (int i = 0; i < 6; ++i) out[i] = 0.;
+
+    // Each transverse term multiplies one of the quadratic monomials above.
+    xt_float_or_tpsa weight[4] = {0., 0., 0., 0.};
+    xt_float_or_tpsa clock_derivative = 0., energy_derivative = 0.;
     for (int i = 0; i < RF_MAGNUS_TERMS; ++i) {
         const int n = layout[i][0], c = layout[i][1];
         const int d = layout[i][2], monomial = layout[i][3];
@@ -330,24 +333,16 @@ int track_rf_paraxial_gradient(const RFComplex term[RF_MAGNUS_TERMS], xt_float_o
         xt_float_or_tpsa dF = -(double)d * power_e[c] * E * power_p[d + 2];
         if (c == 1) dF += power_p[d];
         if (c == 2) dF += 2. * E * power_p[d];
-        const xt_float_or_tpsa weight = phase * F;
-        if (monomial == 1) {
-            out[0] += 2. * X * weight;
-            out[1] += 2. * Y * weight;
-        }
-        if (monomial == 2) {
-            out[0] += U * weight;
-            out[1] += V * weight;
-            out[3] += X * weight;
-            out[4] += Y * weight;
-        }
-        if (monomial == 3) {
-            out[3] += 2. * U * weight;
-            out[4] += 2. * V * weight;
-        }
-        out[2] += phase_t * F * value[monomial];
-        out[5] += phase * dF * value[monomial];
+        weight[monomial] += phase * F;
+        clock_derivative += phase_t * F * value[monomial];
+        energy_derivative += phase * dF * value[monomial];
     }
+    out[0] = 2. * X * weight[1] + U * weight[2];
+    out[1] = 2. * Y * weight[1] + V * weight[2];
+    out[2] = clock_derivative;
+    out[3] = X * weight[2] + 2. * U * weight[3];
+    out[4] = Y * weight[2] + 2. * V * weight[3];
+    out[5] = energy_derivative;
     return RF_MODEL_OK;
 }
 
