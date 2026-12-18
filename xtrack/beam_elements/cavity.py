@@ -34,7 +34,7 @@ _CAVITY_MODELS = {**_INDEX_TO_MODEL_RF, _PHASE_RESOLVED: '_phase-resolved',
 _CAVITY_MODEL_IDS = {name: index for index, name in _CAVITY_MODELS.items()}
 _RADIAL_ORDER = 6
 _RADIAL_ORDERS = (2, 4, 6, 8)
-_GAUSS_INTEGRATORS = ('_gauss-4', '_gauss-6')
+_GAUSS_INTEGRATORS = ('_gauss-4', '_gauss-6', '_gauss-8')
 
 
 def _thin_slice_class(element, cls):
@@ -98,9 +98,10 @@ class Cavity(_HasModelRF, _HasIntegrator, BeamElement):
         "teapot", "yoshida-4", "yoshida-6", "yoshida-8", "uniform". Default is
         "adaptive". For the RF models "teapot" does not apply.
         The phase-resolved model uses Gauss--Legendre collocation:
-        "_gauss-4" (also "adaptive" and "uniform") or "_gauss-6" for the
-        two- and three-stage rules, respectively. "yoshida-6" and "yoshida-8"
-        compose the two-stage rule; "yoshida-4" does not apply to this model.
+        "_gauss-4" (also "adaptive" and "uniform"), "_gauss-6" and "_gauss-8"
+        use two, three and four stages, respectively. "yoshida-6" and
+        "yoshida-8" compose the two-stage rule. "yoshida-4" does not apply
+        to this model.
         For the reduced RF models, "yoshida-4", "yoshida-6" and "yoshida-8"
         compose their symmetric step to fourth, sixth and eighth order.
     num_kicks : int

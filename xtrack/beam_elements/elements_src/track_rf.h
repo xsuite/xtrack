@@ -104,7 +104,8 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
                                     RFMagnusCache* cache, RFReferenceReplay* replay,
                                     RFSourceCache* source_cache) {
     if (!(isfinite(el->length) && el->length > 0.) || el->num_kicks < 0
-            || ((el->integrator == INTEGRATOR_GAUSS4 || el->integrator == INTEGRATOR_GAUSS6)
+            || ((el->integrator == INTEGRATOR_GAUSS4 || el->integrator == INTEGRATOR_GAUSS6
+                  || el->integrator == INTEGRATOR_GAUSS8)
                   && el->model != RF_MODEL_PHASE_RESOLVED)
             || (el->integrator == RF_INTEGRATOR_YOSHIDA4 && el->model == RF_MODEL_PHASE_RESOLVED)) {
         LocalParticle_kill_particle(part, XT_RF_MODEL_NOT_SUPPORTED);

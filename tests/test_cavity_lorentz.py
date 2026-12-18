@@ -257,9 +257,12 @@ def test_cavity_rf_model_spin(model, integrator, amplitude, reversed):
     assert_spin_matches_reference(particles, truth, model, reversed=bool(reversed))
 
 
-@pytest.mark.parametrize('integrator, order', [('_gauss-4', 4), ('_gauss-6', 6)])
+@pytest.mark.parametrize('integrator, order, meshes', [
+    ('_gauss-4', 4, (16, 32, 64)),
+    ('_gauss-6', 6, (16, 32, 64)),
+    ('_gauss-8', 8, (8, 16, 32))])
 @allow_kernel_compilation
-def test_gauss_orbit_and_spin_convergence(integrator, order):
+def test_gauss_orbit_and_spin_convergence(integrator, order, meshes):
     """The conservative orbit and Thomas-BMT spin converge at the selected order."""
     gamma = 10.
     beta = np.sqrt(1 - 1 / gamma**2)
@@ -271,7 +274,7 @@ def test_gauss_orbit_and_spin_convergence(integrator, order):
                        _rf_edge_entry_active=0, _rf_edge_exit_active=0)
     truth = reference(cavity, 'electron', p0c, spin=True, **spin)
     errors = []
-    for cells in (16, 32, 64):
+    for cells in meshes:
         cavity.num_kicks = cells
         p = xt.Particles('electron', p0c=p0c, **LAUNCHES, **spin)
         cavity.track(p)

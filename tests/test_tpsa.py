@@ -326,14 +326,18 @@ TPSA_RF_CASES += [
                       calibration_beta=.6, _rf_reversed=1),
                  3, id='FieldExpansionCavity-reversed')]
 
-# The three-stage collocation uses the same models, with more stages in the map.
+# The higher-order collocation rules use the same models with more stages.
 TPSA_RF_CASES += [
     pytest.param(*case.values[:2], dict(**case.values[2], integrator='_gauss-6'),
                  case.values[3], id=case.id + '-gauss6')
     for case in TPSA_RF_CASES
     if case.id in ('Cavity-_phase-resolved-standing-hard',
                    'MagnetOverlappedCavity-_phase-resolved-ks0.5',
-                   'FieldExpansionCavity-table', 'FieldExpansionCavity-summed')]
+                   'FieldExpansionCavity-summed')]
+TPSA_RF_CASES += [
+    pytest.param(*case.values[:2], dict(**case.values[2], integrator='_gauss-8'),
+                 case.values[3], id=case.id + '-gauss8')
+    for case in TPSA_RF_CASES if case.id == 'FieldExpansionCavity-table']
 
 
 @pytest.mark.parametrize('element_class, gamma, settings, slices', TPSA_RF_CASES)

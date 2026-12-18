@@ -60,9 +60,9 @@ def test_cavity_rf_model_setters():
     assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
 
 
-@pytest.mark.parametrize('cavity_class, integrator', [
-    (xt.Cavity, '_gauss-4'), (xt.Cavity, '_gauss-6'),
-    (xt.MagnetOverlappedCavity, '_gauss-6'), (xt.FieldExpansionCavity, '_gauss-6')])
+@pytest.mark.parametrize('cavity_class', [
+    xt.Cavity, xt.MagnetOverlappedCavity, xt.FieldExpansionCavity])
+@pytest.mark.parametrize('integrator', ['_gauss-4', '_gauss-6', '_gauss-8'])
 def test_gauss_rf_integrator_selection(cavity_class, integrator):
     settings = dict(length=.3, voltage=1e6, frequency=FREQUENCY,
                     model='_phase-resolved', integrator=integrator)

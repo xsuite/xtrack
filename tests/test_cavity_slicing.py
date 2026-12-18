@@ -59,7 +59,7 @@ def test_cavity_rf_model_thin_slice_remains_invalid_after_optimization():
 
 @pytest.mark.parametrize('model, integrator, num_slices, faces', [
     *((model, 'adaptive', 2, 1) for model in MODELS),
-    ('_phase-resolved', '_gauss-6', 5, 0),
+    ('_phase-resolved', '_gauss-8', 5, 0),
     ('_phase-averaged', 'adaptive', 5, 0),
     ('_phase-resolved-paraxial', 'adaptive', 5, 0)])
 @for_all_test_contexts

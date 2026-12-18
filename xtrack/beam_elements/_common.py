@@ -49,6 +49,7 @@ _INDEX_TO_INTEGRATOR = {
     5: 'yoshida-8',
     6: '_gauss-4',
     7: '_gauss-6',
+    8: '_gauss-8',
 }
 
 _INTEGRATOR_TO_INDEX = {k: v for v, k in _INDEX_TO_INTEGRATOR.items()}

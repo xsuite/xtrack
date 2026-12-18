@@ -107,7 +107,7 @@ int track_rf_phase_resolved_gauss(
 ) {
     const int n = rule->stages;
     xt_float_or_tpsa state[6], stages[GAUSS_LEGENDRE_MAX_STAGES][6],
-                     values[GAUSS_LEGENDRE_MAX_STAGES][6], proposed[GAUSS_LEGENDRE_MAX_STAGES][6];
+                     values[GAUSS_LEGENDRE_MAX_STAGES][6];
     int status;
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < 6; ++j) stages[i][j] = rule->c[i] * h * endpoint_flow[j];
@@ -122,11 +122,10 @@ int track_rf_phase_resolved_gauss(
         for (int i = 0; i < n; ++i)
             for (int j = 0; j < 6; ++j) {
                 xt_float_or_tpsa sum = rule->a[i][0] * values[0][j] + rule->a[i][1] * values[1][j];
-                if (n == 3) sum += rule->a[i][2] * values[2][j];
-                proposed[i][j] = h * sum;
-                change = fmax(change, track_rf_residual(proposed[i][j] - stages[i][j],
-                                                       proposed[i][j], 1.));
-                stages[i][j] = proposed[i][j];
+                for (int k = 2; k < n; ++k) sum += rule->a[i][k] * values[k][j];
+                const xt_float_or_tpsa proposed = h * sum;
+                change = fmax(change, track_rf_residual(proposed - stages[i][j], proposed, 1.));
+                stages[i][j] = proposed;
             }
         if (change >= RF_PHASE_RESOLVED_GAUSS_TOLERANCE) continue;
 
@@ -140,7 +139,7 @@ int track_rf_phase_resolved_gauss(
         for (int i = 0; i < n; ++i)
             for (int j = 0; j < 6; ++j) {
                 xt_float_or_tpsa sum = rule->a[i][0] * values[0][j] + rule->a[i][1] * values[1][j];
-                if (n == 3) sum += rule->a[i][2] * values[2][j];
+                for (int k = 2; k < n; ++k) sum += rule->a[i][k] * values[k][j];
                 residual = fmax(residual, track_rf_residual(stages[i][j] - h * sum,
                                                            stages[i][j], 1.));
             }
@@ -150,8 +149,11 @@ int track_rf_phase_resolved_gauss(
         // Preserve the two-stage sum's rounding.
         for (int j = 0; j < 6; ++j) {
             if (n == 2) result[j] = q[j] + h * (values[0][j] + values[1][j]) * .5;
-            else result[j] = q[j] + h * (rule->b[0] * values[0][j] + rule->b[1] * values[1][j]
-                                         + rule->b[2] * values[2][j]);
+            else {
+                xt_float_or_tpsa sum = rule->b[0] * values[0][j] + rule->b[1] * values[1][j];
+                for (int k = 2; k < n; ++k) sum += rule->b[k] * values[k][j];
+                result[j] = q[j] + h * sum;
+            }
         }
         status = track_rf_phase_resolved_flow(result, &nodes[n], Q, source, endpoint_flow);
         if (status != RF_MODEL_OK) return status;
@@ -273,7 +275,7 @@ int track_rf_phase_resolved_spin_rotation(
             for (int col = 0; col < 3; ++col) {
                 double sum = rule->a[i][0] * products[0][3 * row + col]
                            + rule->a[i][1] * products[1][3 * row + col];
-                if (n == 3) sum += rule->a[i][2] * products[2][3 * row + col];
+                for (int k = 2; k < n; ++k) sum += rule->a[i][k] * products[k][3 * row + col];
                 const double defect = solution[3 * i + row][col] - (row == col ? 1. : 0.) - h * sum;
                 if (!isfinite(defect)) return RF_MODEL_NONFINITE;
                 residual = fmax(residual, fabs(defect));
@@ -283,9 +285,11 @@ int track_rf_phase_resolved_spin_rotation(
         for (int col = 0; col < 3; ++col) {
             const int j = 3 * row + col;
             if (n == 2) out[j] = (row == col ? 1. : 0.) + h * (products[0][j] + products[1][j]) * .5;
-            else out[j] = (row == col ? 1. : 0.) + h * (rule->b[0] * products[0][j]
-                                                        + rule->b[1] * products[1][j]
-                                                        + rule->b[2] * products[2][j]);
+            else {
+                double sum = rule->b[0] * products[0][j] + rule->b[1] * products[1][j];
+                for (int k = 2; k < n; ++k) sum += rule->b[k] * products[k][j];
+                out[j] = (row == col ? 1. : 0.) + h * sum;
+            }
             if (!isfinite(out[j])) return RF_MODEL_NONFINITE;
         }
     return RF_MODEL_OK;
@@ -363,7 +367,10 @@ int track_rf_phase_resolved_body(
     // Yoshida 6 and 8 compose the fourth-order Gauss rule.
     const GaussLegendreRule fourth = {2, GAUSS_LEGENDRE4_C, GAUSS_LEGENDRE4_A, GAUSS_LEGENDRE4_B};
     const GaussLegendreRule sixth = {3, GAUSS_LEGENDRE6_C, GAUSS_LEGENDRE6_A, GAUSS_LEGENDRE6_B};
-    const GaussLegendreRule* rule = integrator == INTEGRATOR_GAUSS6 ? &sixth : &fourth;
+    const GaussLegendreRule eighth = {4, GAUSS_LEGENDRE8_C, GAUSS_LEGENDRE8_A, GAUSS_LEGENDRE8_B};
+    const GaussLegendreRule* rule = &fourth;
+    if (integrator == INTEGRATOR_GAUSS6) rule = &sixth;
+    if (integrator == INTEGRATOR_GAUSS8) rule = &eighth;
     double substeps[RF_MODEL_COMPOSITION_MAX];
     int count = 1;
     substeps[0] = 1.;
