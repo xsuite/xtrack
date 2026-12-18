@@ -5582,7 +5582,6 @@ def test_env_grows_field_expansion_cavity_multipoles():
     assert env['rf'].order == 0
 
     env.new('clone', 'rf')
-    env.set('clone', order=7)
     env.set('clone', ksl=[0.] * 7 + ['2*k'])
     assert env['clone'].order == 7
     env['k'] = .4
