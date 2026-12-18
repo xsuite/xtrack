@@ -27,6 +27,7 @@ _REF_VARS: tuple[str, ...] = (
     "weight",
     "anomalous_magnetic_moment",
     "cumulative_radiated_energy",
+    "cumulative_radiated_energy_second_moment",
 )
 _DERIVED_COORDS = ("pzeta", "rvv", "rpp", "s")
 _LOCAL_COORDS = ("ax", "ay")
@@ -73,6 +74,7 @@ class TpsaParticleData(xo.Struct):
     weight = xo.Float64
     anomalous_magnetic_moment = xo.Float64
     cumulative_radiated_energy = xo.Float64
+    cumulative_radiated_energy_second_moment = xo.Float64
     line_length = xo.Float64
     pdg_id = xo.Int64
     particle_id = xo.Int64
@@ -198,6 +200,7 @@ class ParticlesTpsa:
         p.t_sim = self.t_sim
         p.reference_turns = self.reference_turns
         p.cumulative_radiated_energy = self.cumulative_radiated_energy
+        p.cumulative_radiated_energy_second_moment = self.cumulative_radiated_energy_second_moment
         for c, v in zip(COORDS, self.const_part):
             setattr(p, c, [v])
         return p
@@ -268,6 +271,20 @@ class ParticlesTpsa:
             self._xobject.cumulative_radiated_energy = value
         else:
             self._ref_particle.cumulative_radiated_energy = value
+
+    @property
+    def cumulative_radiated_energy_second_moment(self) -> float:
+        """Cumulative photon energy second moment in eV^2, stored as a scalar."""
+        if self._xobject is not None:
+            return float(self._xobject.cumulative_radiated_energy_second_moment)
+        return self._ref('cumulative_radiated_energy_second_moment')
+
+    @cumulative_radiated_energy_second_moment.setter
+    def cumulative_radiated_energy_second_moment(self, value):
+        if self._xobject is not None:
+            self._xobject.cumulative_radiated_energy_second_moment = value
+        else:
+            self._ref_particle.cumulative_radiated_energy_second_moment = value
 
     @property
     def descriptor(self) -> madng_tpsa.Descriptor:

@@ -19,6 +19,10 @@
 #endif
 
 GPUFUN
+double synrad_average_number_of_photons(double mass, double q,
+                          double beta0_gamma0, double B_T, double lpath);
+
+GPUFUN
 void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
                          double* dp_record, double* dpx_record, double* dpy_record
                         ){
@@ -88,6 +92,7 @@ void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
         #endif
         if (reference_radiation && part->ipart != 0){
             LocalParticle_set_cumulative_radiated_energy(part, NAN);
+            LocalParticle_set_cumulative_radiated_energy_second_moment(part, NAN);
             return;
         }
     #endif
@@ -104,6 +109,18 @@ void synrad_average_kick(LocalParticle* part, double B_T, double lpath,
         * ((2. * p_before - momentum_loss) / energy_sum);
     if (radiated_energy > 0.){
         LocalParticle_add_to_cumulative_radiated_energy(part, radiated_energy);
+    }
+    // Compound-Poisson energy-loss variance: Var(Delta E) = <N> <epsilon^2>.
+    // For the synchrotron spectrum, <epsilon^2> = (11/27) epsilon_c^2.
+    if (fabs(B_T) >= 1e-4 && lpath > 0.){
+        double const average_nphotons = synrad_average_number_of_photons(
+            mass, q, beta0 * gamma0, B_T, lpath);
+        double const P0_J = mass * QELEM / C_LIGHT / C_LIGHT * beta0 * gamma0 * C_LIGHT;
+        double const curv = B_T / P0_J * Q_coulomb;
+        double const energy_critical = 1.5 * 1.973269804593025e-07
+            * (gamma * gamma * gamma0) * curv;
+        LocalParticle_add_to_cumulative_radiated_energy_second_moment(part,
+            average_nphotons * (11. / 27.) * energy_critical * energy_critical);
     }
 }
 

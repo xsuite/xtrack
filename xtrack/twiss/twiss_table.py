@@ -28,7 +28,8 @@ from .radiation import _compute_radiation_integrals
 import xtrack as xt  # To avoid circular imports
 
 
-CYCLICAL_QUANTITIES = ['mux', 'muy', 'dzeta', 's', 'cumulative_radiated_energy']
+CYCLICAL_QUANTITIES = ['mux', 'muy', 'dzeta', 's', 'cumulative_radiated_energy',
+                       'cumulative_radiated_energy_second_moment']
 
 DEFAULT_COL_ORDER = [
     'name', 'element_type', 's', 'betx', 'bety', 'alfx', 'alfy', 'dx', 'dy',
@@ -1073,6 +1074,10 @@ class TwissTable(Table):
         if 'cumulative_radiated_energy' in out:
             out.cumulative_radiated_energy = (
                 out.cumulative_radiated_energy[0] - out.cumulative_radiated_energy)
+        if 'cumulative_radiated_energy_second_moment' in out:
+            out.cumulative_radiated_energy_second_moment = (
+                out.cumulative_radiated_energy_second_moment[0]
+                - out.cumulative_radiated_energy_second_moment)
 
         out.x = -out.x
         out.px = out.px # Dx/Ds
