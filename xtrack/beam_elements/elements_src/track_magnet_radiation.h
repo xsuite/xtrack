@@ -183,7 +183,7 @@ void magnet_spin(
             double spin_y_2 = spin_y_1;
             double spin_z_2 = spin_z_1;
 
-            if (Omega_BMT_mod > 1e-10){
+            if (Omega_BMT_mod > 0.){
 
                 double const omega_x = Omega_BMT_x / Omega_BMT_mod;
                 double const omega_y = Omega_BMT_y / Omega_BMT_mod;

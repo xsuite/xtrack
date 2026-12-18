@@ -60,7 +60,7 @@ def make_line(elements):
 def tpsa_map(line, degree):
     """Coefficients of ``degree`` of the transverse map at delta = 0, as
     {(coordinate, exponents of x, px, y, py): value}."""
-    m = xtpsa.ParticlesTpsa(order=degree, p0c=P0C, mass0=xt.PROTON_MASS_EV,
+    m = xtpsa.ParticlesTpsa(truncation_order=degree, p0c=P0C, mass0=xt.PROTON_MASS_EV,
                             x=0., px=0., y=0., py=0., zeta=0., delta=0.)
     line.track(m)
     return {(c, mono[:4]): val

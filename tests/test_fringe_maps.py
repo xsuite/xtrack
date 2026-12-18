@@ -164,6 +164,35 @@ def test_mult_fringe_includes_knl_rel(fringe):
     np.testing.assert_allclose(rel, absolute, rtol=1e-14, atol=1e-16)
 
 
+@for_all_test_contexts
+def test_lee_whiting_fringe_scales_solenoid_strength_with_species(test_context):
+    solenoid = _solenoid_quad_lw(x0=1e-3, y0=-4e-4)
+    line = _line(solenoid, test_context)
+    magnet = line[0]
+    ks = float(magnet.ks)
+    ctx2np = test_context.nparray_from_context_array
+    knl = ctx2np(magnet.knl).copy()
+    ksl = ctx2np(magnet.ksl).copy()
+    launch = dict(x=3e-3, px=1.3e-3, y=-2e-3, py=-8e-4, delta=0.031)
+    for charge_ratio, mass_ratio in [(1., 2.), (-1., 1.)]:
+        chi = charge_ratio / mass_ratio
+        actual = line.build_particles(
+            **launch, charge_ratio=charge_ratio, mass_ratio=mass_ratio)
+        reference = line.build_particles(**launch)
+        # These two cases resolve to the same normalized magnetic field.
+        magnet.ks = ks
+        magnet.knl[:] = test_context.nparray_to_context_array(knl)
+        magnet.ksl[:] = test_context.nparray_to_context_array(ksl)
+        line.track(actual)
+        magnet.ks = chi * ks
+        magnet.knl[:] = test_context.nparray_to_context_array(chi * knl)
+        magnet.ksl[:] = test_context.nparray_to_context_array(chi * ksl)
+        line.track(reference)
+        assert np.all(ctx2np(actual.state) == 1)
+        assert np.all(ctx2np(reference.state) == 1)
+        xo.assert_allclose(_coords(actual), _coords(reference), rtol=0, atol=2e-14)
+
+
 def test_lee_whiting_fringe_continuous_in_solenoid_strength():
     # Inside a solenoid field the Lee-Whiting fringe acts on the kinetic
     # momenta (another code path): its limit at ks -> 0 is the map without
@@ -178,3 +207,24 @@ def test_lee_whiting_fringe_continuous_in_solenoid_strength():
     np.testing.assert_allclose(track(1e-12), track(0.), rtol=0, atol=1e-14)
     effect = {ks: track(ks) - track(ks, qint=0) for ks in (0., 0.6)}
     assert np.max(np.abs(effect[0.6] - effect[0.])) > 1e-8
+
+
+
+@pytest.mark.parametrize('knl1, ksl1', [
+    (-1., 0.), (1., 0.), (0., -1.), (0., 1.),
+    (-1., -1e-9), (-1., 1e-9), (1., -1e-9), (1., 1e-9),
+    (-1., -1.), (-1., 1.), (1., -1.), (1., 1.),
+    (-1e-12, -1.), (-1e-12, 1.), (1e-12, -1.), (1e-12, 1.),
+])
+def test_solenoid_quadrupole_fringe_matches_physical_roll(knl1, ksl1):
+    # Reference with a positive upright strength and a physical element roll.
+    roll = -0.5 * np.arctan2(ksl1, knl1)
+    common = dict(
+        length=0.8, ks=0.6,
+        edge_entry_model='full', edge_exit_model='full', **QINT,
+    )
+    rolled = xt.UniformSolenoid(
+        knl=[0, np.hypot(knl1, ksl1)], rot_s_rad=roll, **common,
+    )
+    explicit = xt.UniformSolenoid(knl=[0, knl1], ksl=[0, ksl1], **common)
+    xo.assert_allclose(_track_once(explicit), _track_once(rolled), rtol=0, atol=1e-15)

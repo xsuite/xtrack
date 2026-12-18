@@ -14,7 +14,8 @@ from scipy.constants import c as clight
 
 import xtrack as xt
 
-from .base_element import _handle_per_particle_blocks
+from .base_element import (_handle_per_particle_blocks, _tpsa_field_owners,
+                           _validate_tpsa_descriptor)
 from .beam_elements import Drift
 from .general import DEPRECATION_INFO_PREP_1_0, _pkg_root
 from .internal_record import new_io_buffer
@@ -516,6 +517,10 @@ class Tracker:
             num_turns=num_turns,
         )
 
+        self._validate_tpsa_track_descriptors(
+            particles.descriptor, ele_start, num_elements_first_turn,
+            num_middle_turns, num_elements_last_turn)
+
         track_kernel, tracker_data = self.get_track_kernel_and_data_for_present_config()
         track_kernel.description.n_threads = 1
 
@@ -605,6 +610,30 @@ class Tracker:
             name = self.line.element_names[at] if at < len(self.line.element_names) else "?"
             raise RuntimeError(f"TPSA map lost at element index {at} ('{name}')")
         return particles
+
+    def _validate_tpsa_track_descriptors(self, descriptor, ele_start,
+                                        first_count, middle_turns, last_count):
+        # The frozen tracker fixes element identities (including replica targets
+        # and slice parents). Cache only the potential owners, not their current
+        # enabled state or descriptor, which can change during knob propagation.
+        # This cache and validation are never used by the scalar tracking path.
+        tracker_data = self._tracker_data_base
+        if not hasattr(tracker_data, "_tpsa_field_owners"):
+            tracker_data._tpsa_field_owners = tuple(
+                (index, name, owner)
+                for index, (name, element) in enumerate(
+                    zip(tracker_data.element_names, tracker_data.elements, strict=True))
+                for owner in _tpsa_field_owners(element)
+            )
+        seen = set()
+        for index, name, owner in tracker_data._tpsa_field_owners:
+            if not (middle_turns or ele_start <= index < ele_start + first_count
+                    or index < last_count):
+                continue
+            key = id(owner)
+            if key not in seen:
+                _validate_tpsa_descriptor(owner, descriptor, name)
+                seen.add(key)
 
     def _split_track_range(self, ele_start, ele_stop, num_elements, num_turns):
         # Logic to split the tracking turns:
@@ -956,8 +985,7 @@ class Tracker:
 
             LocalParticle_set_state(&lpart, 1);
             LocalParticle_set_at_element(&lpart, ele_start);
-            LocalParticle_update_delta(&lpart, LocalParticle_get_delta(&lpart));
-            LocalParticle_set_s(&lpart, 0.0);
+            LocalParticle_derive_delta_rvv_rpp_from_pzeta(&lpart);
             LocalParticle_set_ax(&lpart, 0.0);
             LocalParticle_set_ay(&lpart, 0.0);
 
@@ -2000,6 +2028,10 @@ class Tracker:
                 tt.name[indices_obs])
             raise ValueError(f'Elements not found in line: {missing}')
 
+        if len(set(indices_obs)) != len(indices_obs):
+            raise ValueError("Duplicate multi-element monitor locations")
+        if np.any(indices_obs >= self.num_elements):
+            raise ValueError("The end point is not a trackable monitor location")
         at_element_mapping = np.zeros(len(tt), dtype=np.int64)
         at_element_mapping[:] = -1
         at_element_mapping[indices_obs] = np.arange(len(indices_obs), dtype=np.int64)
@@ -2019,6 +2051,41 @@ class Tracker:
         location, with it only the requested coefficients are.
         """
 
+        if isinstance(multi_element_monitor_at, xt.MultiElementMonitor):
+            if tpsa_descriptor is None:
+                raise ValueError("Preallocated multi-element monitor reuse requires TPSA tracking")
+            if monitor_monomials is not None:
+                raise ValueError("A preallocated monitor already defines its monomials")
+            mon = multi_element_monitor_at
+            num_turns = num_turns if num_turns is not None else 1
+            if (mon._descriptor is not tpsa_descriptor
+                    or mon._truncation_order != particles.truncation_order):
+                raise ValueError("Preallocated monitor has incompatible TPSA descriptor or order")
+            if mon.data.shape != (num_turns, 1, 9, len(mon)):
+                raise ValueError("Preallocated monitor has incompatible recording dimensions")
+            if getattr(mon, "_tracker_data", None) is not self._tracker_data_base:
+                mapping, _ = self._multi_element_monitor_mapping(mon.obs_names)
+                if not np.array_equal(mapping, np.asarray(mon.at_element_mapping)):
+                    raise ValueError("Preallocated monitor has incompatible line locations")
+                mon._tracker_data = self._tracker_data_base
+            # Explicit reuse overwrites all previous results, including any
+            # previously returned map views. Clear unvisited slots as well.
+            mon.start_at_turn = int(particles.at_turn)
+            mon.stop_at_turn = mon.start_at_turn + num_turns
+            mon.part_id_start = int(particles.particle_id)
+            mon.part_id_end = mon.part_id_start + 1
+            mon.data[:] = 0
+            if mon.recorded_monomials is not None:
+                mon.coefficients[:] = 0
+            elif mon._map_series is not None:
+                for turn in mon._map_series:
+                    for location in turn:
+                        for series in location:
+                            series.clear()
+            else:
+                raise ValueError("Preallocated monitor has no owned TPSA recording storage")
+            return mon
+
         if multi_element_monitor_at is None or len(multi_element_monitor_at) == 0:
             if monitor_monomials is not None:
                 raise ValueError(
@@ -2034,11 +2101,12 @@ class Tracker:
         if tpsa_descriptor is None:
             part_id_start, part_id_end = particles.get_active_particle_id_range()
         else:
-            part_id_start, part_id_end = 0, 1  # a map is a single particle
+            part_id_start = int(particles.particle_id)
+            part_id_end = part_id_start + 1  # a map is a single particle
         num_particles = part_id_end - part_id_start
-        num_coordinates = 7 # hardcoded for now (C code of the monitor
-                             # needs to be extended if different number
-                             # of coordinates is needed)
+        # Preserve scalar monitor's delta while storing canonical pzeta.
+        # TPSA optics also needs beta0 local to each observation point.
+        num_coordinates = 9 if tpsa_descriptor is not None else 8
         num_elements = len(obs_names)
         num_turns = num_turns if num_turns is not None else 1
 
@@ -2046,11 +2114,12 @@ class Tracker:
         tpsa_addresses = (0, 0, 0)
         if monitor_monomials is None and tpsa_descriptor is not None:
             map_series, tpsa_addresses = xt.MultiElementMonitor.build_tpsa_addresses(
-                tpsa_descriptor, num_elements, num_turns)
+                tpsa_descriptor, num_elements, num_turns, particles.truncation_order)
 
         multi_element_monitor = xt.MultiElementMonitor(
-            start_at_turn=0,
-            stop_at_turn=num_turns,
+            start_at_turn=(int(particles.at_turn) if tpsa_descriptor is not None else 0),
+            stop_at_turn=(int(particles.at_turn) + num_turns
+                          if tpsa_descriptor is not None else num_turns),
             part_id_start=part_id_start,
             part_id_end=part_id_end,
             at_element_mapping=at_element_mapping,
@@ -2058,11 +2127,13 @@ class Tracker:
             tpsa_addresses=tpsa_addresses,
             monomials=monitor_monomials,
             descriptor=tpsa_descriptor,
+            truncation_order=(particles.truncation_order
+                              if tpsa_descriptor is not None else None),
             obs_names=obs_names
         )
         multi_element_monitor._map_series = map_series
         if tpsa_descriptor is not None:
-            multi_element_monitor._map_ref_particle = particles._ref_particle
+            multi_element_monitor._tracker_data = self._tracker_data_base
 
         return multi_element_monitor
 

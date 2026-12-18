@@ -4,6 +4,7 @@ import xobjects as xo
 from xobjects.test_helpers import for_all_test_contexts
 
 import xtrack as xt
+from xtrack.tpsa import COORDS as TPSA_COORDS
 
 
 @for_all_test_contexts(excluding='ContextCpu')
@@ -1378,9 +1379,6 @@ def test_straighttocurved(ksolc_st):
     assert np.isclose(curved_to_straight(p1, h)["y"], p0.y)
 
 
-TPSA_COORDS = ('x', 'px', 'y', 'py', 'zeta', 'delta')
-
-
 @pytest.mark.parametrize('h', [0., 0.3])
 @pytest.mark.parametrize('pkin_const', [False, True])
 def test_bfieldexpansion_tpsa(h, pkin_const):
@@ -1401,7 +1399,8 @@ def test_bfieldexpansion_tpsa(h, pkin_const):
         assert p.state[0] == 1
         return np.array([getattr(p, cc)[0] for cc in TPSA_COORDS])
 
-    m = xtpsa.ParticlesTpsa(order=2, p0c=1e9, mass0=xt.PROTON_MASS_EV, **x0)
+    m = xtpsa.ParticlesTpsa(truncation_order=2, p0c=1e9, mass0=xt.PROTON_MASS_EV, **x0)
+    x0 = dict(zip(TPSA_COORDS, m.const_part))
     line.track(m)
     xo.assert_allclose(m.const_part, orbit(x0), rtol=0, atol=1e-15)
 
@@ -1412,4 +1411,4 @@ def test_bfieldexpansion_tpsa(h, pkin_const):
         plus[cc] += step
         minus[cc] -= step
         jac[:, jj] = (orbit(plus) - orbit(minus)) / (2 * step)
-    xo.assert_allclose(m.jacobian(), jac, rtol=0, atol=1e-7)
+    xo.assert_allclose(m.evaluate_jacobian(), jac, rtol=0, atol=1e-7)

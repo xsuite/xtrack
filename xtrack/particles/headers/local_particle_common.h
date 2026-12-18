@@ -210,6 +210,22 @@ void LocalParticle_update_pzeta(LocalParticle* part, xt_float_or_tpsa_arg new_pz
     LocalParticle_set_rpp(part, new_rpp);
 }
 
+// Derive delta, rvv, rpp in the same order as xt.Particles,
+// to avoid rounding errors to native tracking.
+GPUFUN
+void LocalParticle_derive_delta_rvv_rpp_from_pzeta(LocalParticle* part) {
+    double const beta0 = LocalParticle_get_beta0(part);
+    xt_float_or_tpsa const ptau = LocalParticle_get_pzeta(part) * beta0;
+    xt_float_or_tpsa const delta = sqrt(ptau * ptau + 2.0 * ptau / beta0 + 1.0) - 1.0;
+    xt_float_or_tpsa const delta_beta0 = delta * beta0;
+    xt_float_or_tpsa const ptau_beta0 = sqrt(
+        delta_beta0 * delta_beta0 + 2.0 * delta_beta0 * beta0 + 1.0) - 1.0;
+
+    LocalParticle_set_delta(part, delta);
+    LocalParticle_set_rvv(part, (1.0 + delta) / (1.0 + ptau_beta0));
+    LocalParticle_set_rpp(part, 1.0 / (1.0 + delta));
+}
+
 // ptau is not stored: it is derived from pzeta as ptau = pzeta * beta0.
 GPUFUN
 xt_float_or_tpsa LocalParticle_get_ptau(LocalParticle* part) {

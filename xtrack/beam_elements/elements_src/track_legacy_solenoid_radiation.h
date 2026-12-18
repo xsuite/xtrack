@@ -155,7 +155,7 @@ void legacy_solenoid_apply_radiation_single_particle(
             double Omega_BMT_mod = sqrt(Omega_BMT_x * Omega_BMT_x +
                 Omega_BMT_y * Omega_BMT_y + Omega_BMT_z * Omega_BMT_z);
 
-            if (Omega_BMT_mod > 1e-10){
+            if (Omega_BMT_mod > 0.){
 
                 double const omega_x = Omega_BMT_x / Omega_BMT_mod;
                 double const omega_y = Omega_BMT_y / Omega_BMT_mod;

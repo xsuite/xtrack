@@ -9,12 +9,13 @@ kernel assembly. CPU only.
     el = xt.DriftExact(length=2.5)
 
     # TPSA map: track the element's own physics through it
-    m = xtpsa.ParticlesTpsa(order=3, x=1e-4, px=1.5e-4, y=-1e-4, py=1e-4,
+    m = xtpsa.ParticlesTpsa(truncation_order=3, x=1e-4, px=1.5e-4, y=-1e-4, py=1e-4,
                             zeta=1e-3, delta=2e-3, p0c=7e12)
     el.track(m)                        # m.const_part (orbit), m.jacobian() (first-order)
 """
 
 from .particles import COORDS, ParticlesTpsa
 from .optics import TpsaOptics
+from .knobs import KnobParameters
 
-__all__ = ["COORDS", "ParticlesTpsa", "TpsaOptics"]
+__all__ = ["COORDS", "KnobParameters", "ParticlesTpsa", "TpsaOptics"]

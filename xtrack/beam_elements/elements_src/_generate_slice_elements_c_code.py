@@ -224,6 +224,11 @@ for td in to_do:
         out_lines = [line for line in out_lines
                      if not ('EDGE_LOAD_' in line
                              and any(f'({face}_face,' in line for face in removed_faces))]
+        # Keep resetting absent faces, but do not bind their unused return values.
+        for face in removed_faces:
+            out_lines = [line.replace(
+                    f'MagnetFace {face}_face = MagnetPlan_set_{face}_face(',
+                    f'MagnetPlan_set_{face}_face(') for line in out_lines]
 
         if parent_class == 'Multipole' and generating == 'thin_slice':
             out_lines = [line for line in out_lines

@@ -109,22 +109,27 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     xt_float_or_tpsa_arg k1s,  // total skew quadrupole strength
     const double g1,
     const double g2,
-    xt_float_or_tpsa_arg bz,   // solenoid strength at the face
+    xt_float_or_tpsa_arg ks,  // reference-normalized solenoid strength [m^-1]
     const double x0,
     const double y0
 ) {
     const double chi = LocalParticle_get_chi(part);
+    const xt_float_or_tpsa ks_eff = chi * ks;
+    const xt_float_or_tpsa half_ks_eff = ks_eff / 2;
     const xt_float_or_tpsa rvv = LocalParticle_get_rvv(part);
     const xt_float_or_tpsa p = 1 + LocalParticle_get_delta(part);
     const xt_float_or_tpsa x_in = LocalParticle_get_x(part);
     const xt_float_or_tpsa y_in = LocalParticle_get_y(part);
-    const xt_float_or_tpsa px_in = LocalParticle_get_px(part) - bz / 2 * y0;
-    const xt_float_or_tpsa py_in = LocalParticle_get_py(part) + bz / 2 * x0;
+    const xt_float_or_tpsa px_in = LocalParticle_get_px(part) - half_ks_eff * y0;
+    const xt_float_or_tpsa py_in = LocalParticle_get_py(part) + half_ks_eff * x0;
 
     // Rotate skew quadrupoles to their upright frame; keep signed k1 when k1s = 0.
     xt_float_or_tpsa b2 = k1, c = 1., s = 0.;
     if (!xt_float_or_tpsa_is_zero(k1s)) {
-        b2 = sqrt(POW2(k1) + POW2(k1s));
+        // Keep the signed upright gradient so the half-angle never
+        // subtracts nearly equal terms for a near-normal quadrupole.
+        const double sign = xt_float_or_tpsa_const_part(k1) < 0. ? -1. : 1.;
+        b2 = sign * sqrt(POW2(k1) + POW2(k1s));
         c = sqrt((1 + k1 / b2) / 2);
         s = k1s / (2 * b2 * c);
     }
@@ -137,24 +142,23 @@ void MagnetEdge_quad_lw_fringe_solenoid_single_particle(
     const xt_float_or_tpsa a = chi * b2 * g1 / p;
     const xt_float_or_tpsa bp = chi * b2 * g2 / POW2(p);
     const xt_float_or_tpsa ea = exp(a);
-    const xt_float_or_tpsa bzph = bz / 2;
-    const xt_float_or_tpsa bb = bp * bzph;
+    const xt_float_or_tpsa bb = bp * half_ks_eff;
     const xt_float_or_tpsa f = 1 / ((1 - bb) * (1 + bb));
-    const xt_float_or_tpsa xf = (ea * x + bp * (px + bzph * y / ea - bb * py)) * f;
-    const xt_float_or_tpsa yf = (y / ea - bp * (py - bzph * x * ea - bb * px)) * f;
-    const xt_float_or_tpsa pxf = (px + bzph * yf) / ea;
-    const xt_float_or_tpsa pyf = (py - bzph * xf) * ea;
+    const xt_float_or_tpsa xf = (ea * x + bp * (px + half_ks_eff * y / ea - bb * py)) * f;
+    const xt_float_or_tpsa yf = (y / ea - bp * (py - half_ks_eff * x * ea - bb * px)) * f;
+    const xt_float_or_tpsa pxf = (px + half_ks_eff * yf) / ea;
+    const xt_float_or_tpsa pyf = (py - half_ks_eff * xf) * ea;
     const xt_float_or_tpsa dz =
         -((a * ea * x + bp * ea * (1 + 0.5 * a) * pxf) * pxf
           - (a * y / ea + bp / ea * (1 - 0.5 * a) * pyf) * pyf) / p;
-    const xt_float_or_tpsa px_out = pxf - bzph * y;
-    const xt_float_or_tpsa py_out = pyf + bzph * x;
+    const xt_float_or_tpsa px_out = pxf - half_ks_eff * y;
+    const xt_float_or_tpsa py_out = pyf + half_ks_eff * x;
 
     // Back to the frame of the magnet
     LocalParticle_set_x(part, c * xf + s * yf);
     LocalParticle_set_y(part, -s * xf + c * yf);
-    LocalParticle_set_px(part, c * px_out + s * py_out + bz / 2 * y0);
-    LocalParticle_set_py(part, -s * px_out + c * py_out - bz / 2 * x0);
+    LocalParticle_set_px(part, c * px_out + s * py_out + half_ks_eff * y0);
+    LocalParticle_set_py(part, -s * px_out + c * py_out - half_ks_eff * x0);
     // SAD uses z = zeta * rvv.
     LocalParticle_add_to_zeta(part, dz / rvv);
 }
@@ -186,16 +190,18 @@ void MagnetField_prepare(MagnetField field) {
     XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)) = k1;
     XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1s(field)) = k1s;
 
+    // The bend fringe handles the normal dipole, including knl[0].
     uint8_t has_mult = 0;
-    for (int64_t ii = 1; ii <= k_order && !has_mult; ii++) {
+    for (int64_t ii = 0; ii <= k_order && !has_mult; ii++) {
         has_mult =
-            !xt_float_or_tpsa_is_zero(
-                XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, ii)))
+            (ii > 0 && !xt_float_or_tpsa_is_zero(
+                XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, ii))))
             || !xt_float_or_tpsa_is_zero(
                 XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, ii)));
     }
-    for (int64_t ii = 1; ii <= kl_order && !has_mult; ii++) {
-        has_mult = !xt_float_or_tpsa_is_zero(knl[ii]) || !xt_float_or_tpsa_is_zero(ksl[ii]);
+    for (int64_t ii = 0; ii <= kl_order && !has_mult; ii++) {
+        has_mult = (ii > 0 && !xt_float_or_tpsa_is_zero(knl[ii]))
+            || !xt_float_or_tpsa_is_zero(ksl[ii]);
     }
     MagnetField_set_has_mult(field, has_mult);
 }
@@ -452,7 +458,7 @@ void MagnetFace_mult_fringe_single_particle(
         MagnetField_get_length(field),
         taper,
         MagnetFace_get_is_exit_face(f),
-        /* min_order */ 1
+        /* min_order */ 0
     );
 }
 
@@ -464,8 +470,8 @@ void MagnetFace_quad_lw_fringe_single_particle(
     double taper
 ) {
     if (!MagnetFace_get_do_quad_lw(f)) return;
-    const xt_float_or_tpsa bz = MagnetFace_ks(f, field);
-    if (xt_float_or_tpsa_is_zero(bz)) {
+    const xt_float_or_tpsa ks = MagnetFace_ks(f, field);
+    if (xt_float_or_tpsa_is_zero(ks) || LocalParticle_get_chi(part) == 0.) {
         MagnetEdge_quad_lw_fringe_single_particle(
             part,
             taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)),
@@ -478,7 +484,7 @@ void MagnetFace_quad_lw_fringe_single_particle(
             part,
             taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)),
             taper * XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1s(field)),
-            MagnetFace_get_quad_lw_g1(f), MagnetFace_get_quad_lw_g2(f), bz,
+            MagnetFace_get_quad_lw_g1(f), MagnetFace_get_quad_lw_g2(f), ks,
             MagnetField_get_x0_solenoid(field), MagnetField_get_y0_solenoid(field)
         );
     }

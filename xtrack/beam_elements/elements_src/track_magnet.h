@@ -917,7 +917,9 @@ void track_magnet_particles(LocalParticle* part0, const MagnetPlan plan) {
 
     if (body_active) {
         const double length = MagnetBody_get_length(body);
+        #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
         double dp_record_exit, dpx_record_exit, dpy_record_exit;
+        #endif
         // The integrator advances all particles through each slice before the next one.
         #define MAGNET_SLICE(step_length, code) \
             START_PER_PARTICLE_BLOCK(part0, part); \

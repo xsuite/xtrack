@@ -8,7 +8,7 @@ import xtrack.tpsa as xtpsa
 
 P0C = 7e12
 MASS0 = xt.PROTON_MASS_EV
-COORDS = ('x', 'px', 'y', 'py', 'zeta', 'delta')
+COORDS = xtpsa.COORDS
 X0 = {'x': 1e-3, 'px': 1.5e-4, 'y': -1e-3, 'py': 1e-4, 'zeta': 1e-3, 'delta': 2e-3}
 
 
@@ -65,11 +65,32 @@ def _fd_jacobian(line, coords, backtrack, h=1e-7):
 @pytest.mark.parametrize('name', list(ELEMENTS))
 def test_fringe_tpsa_matches_scalar(name):
     line = _line(name)
-    m = xtpsa.ParticlesTpsa(order=2, p0c=P0C, mass0=MASS0, **X0)
+    m = xtpsa.ParticlesTpsa(truncation_order=2, p0c=P0C, mass0=MASS0, **X0)
+    coords = dict(zip(COORDS, m.const_part))
     line.track(m)
 
-    xo.assert_allclose(m.const_part, _orbit(line, X0, False), rtol=0, atol=1e-15)
-    xo.assert_allclose(m.jacobian(), _fd_jacobian(line, X0, False), rtol=0, atol=1e-7)
+    xo.assert_allclose(m.const_part, _orbit(line, coords, False), rtol=0, atol=1e-15)
+    xo.assert_allclose(m.evaluate_jacobian(), _fd_jacobian(line, coords, False), rtol=0, atol=1e-7)
+
+
+@pytest.mark.parametrize('skew', [-0.05, 0.05])
+def test_skew_dipole_tpsa_matches_explicit_multipole_edges(skew):
+    def track(elements):
+        line = xt.Line(elements=elements)
+        line.particle_ref = xt.Particles(p0c=P0C, mass0=MASS0)
+        line.build_tracker()
+        m = xtpsa.ParticlesTpsa(truncation_order=3, p0c=P0C, mass0=MASS0, **X0)
+        line.track(m)
+        return [getattr(m, coord).monomial_coeffs(tol=0) for coord in COORDS]
+
+    field = dict(length=0.5, k0s=skew / 2, ksl=[skew / 4])
+    native = xt.Magnet(**field, **_faces(model='full', active=True))
+    body = xt.Magnet(**field, **_faces(model='suppressed'))
+    entry = xt.MultipoleEdge(ks=[skew], order=0)
+    exit_ = xt.MultipoleEdge(ks=[skew], order=0, is_exit=True)
+    for actual, expected in zip(track([native]), track([entry, body, exit_])):
+        for term in actual.keys() | expected.keys():
+            assert abs(actual.get(term, 0) - expected.get(term, 0)) < 2e-14
 
 
 # A strength that is a TPSA parameter of value zero keeps its sensitivity
@@ -103,7 +124,7 @@ def test_fringe_strength_sensitivity(name):
     element = make(value)
     line = xt.Line(elements=[element])
     line.particle_ref = xt.Particles(p0c=P0C, mass0=MASS0)
-    descriptor = madng_tpsa.Descriptor(6, 1, num_params=1, param_order=1)
+    descriptor = madng_tpsa.Descriptor(COORDS, 1, param_names=[field], param_order=1)
     setattr(element, field, descriptor.param(1, value))
     line.build_tracker()
     m = xtpsa.ParticlesTpsa(descriptor=descriptor, p0c=P0C, mass0=MASS0, **X0)
@@ -111,5 +132,5 @@ def test_fringe_strength_sensitivity(name):
 
     h = 1e-5
     fd = (scalar_orbit(value + h) - scalar_orbit(value - h)) / (2 * h)
-    xo.assert_allclose(m.param_jacobian()[:, 0], fd, rtol=1e-4, atol=1e-9)
+    xo.assert_allclose(m.evaluate_jacobian(wrt='params')[:, 0], fd, rtol=1e-4, atol=1e-9)
 
