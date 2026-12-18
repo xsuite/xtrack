@@ -3,7 +3,7 @@ import pathlib
 import numpy as np
 import pytest
 import xobjects as xo
-from madng_tpsa import Descriptor, Tpsa, TpsaMap
+from madng_tpsa import Descriptor, Tpsa, TpsaMap, compose
 from xobjects.test_helpers import allow_kernel_compilation
 
 import xtrack as xt
@@ -1637,8 +1637,9 @@ def test_particles_tpsa_inherits_map_operations():
         mass0=MASS0,
     )
     identity = TpsaMap(particles.descriptor)
-    result = particles << identity
-    assert isinstance(result, TpsaMap)
+    result = compose(particles, identity)
+    assert type(result) is TpsaMap
+    assert (particles ** identity).is_close(result)
     for c in COORDS:
         result_c = getattr(result, c)
         particles_c = getattr(particles, c)

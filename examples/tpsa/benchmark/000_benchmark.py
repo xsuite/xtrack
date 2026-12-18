@@ -20,7 +20,7 @@ import madng_tpsa
 
 
 HERE = Path(__file__).resolve().parent
-XTRACK_ROOT = HERE.parents[1]
+XTRACK_ROOT = HERE.parents[2]
 COLLIDER_JSON = (
     XTRACK_ROOT / "test_data" / "hllhc15_thick" / "hllhc15_collider_thick.json"
 )

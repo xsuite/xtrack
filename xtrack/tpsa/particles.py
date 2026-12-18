@@ -514,8 +514,8 @@ class ParticlesTpsa(TpsaMap[Tpsa]):
 
     # Map operations that are epxected to lose Particles metadata
 
-    def compose(self, other: TpsaMap) -> TpsaMap:
-        return self.to_map().compose(other)
+    def _composition_operand(self) -> TpsaMap:
+        return self.to_map()
 
     def inverse(self) -> TpsaMap:
         return self.to_map().inverse()

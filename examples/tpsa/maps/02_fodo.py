@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import xtrack as xt
 from xtrack.tpsa import ParticlesTpsa, COORDS
-from madng_tpsa import Descriptor, TpsaMap
+from madng_tpsa import Descriptor, TpsaMap, compose
 
 
 P0C = 7e12
@@ -96,10 +96,10 @@ print('Maximum absolute difference: evaluated TPSA map versus native tracking:',
 temp = [mp.copy()]
 start = perf_counter()
 for turn in range(steps - 1):
-    temp.append(mp << temp[-1])
+    temp.append(compose(mp, temp[-1]))
 print('Stepwise self-composition time for TPSA map:', perf_counter() - start)
 start = perf_counter()
-full_map = mp ^ steps  # Much quicker; scales as O(log n) instead of O(n) for stepwise composition
+full_map = mp.composition_power(steps)  # Binary powering where regrouping is safe
 print('Direct self-composition time for TPSA map:', perf_counter() - start)
 compose_path = np.array([initial] + [mm.evaluate(initial, param_values=[0, 0]) for mm in temp])
 print('Maximum absolute difference: composed TPSA map versus native tracking:',
@@ -190,11 +190,11 @@ def manual_power(map_, N):
     count = 0
     while N:
         if N & 1:
-            result = result << power
+            result = compose(result, power)
             count += 1
         N //= 2
         if N:
-            power = power << power
+            power = compose(power, power)
             count += 1
     return result, count
 
@@ -207,10 +207,10 @@ lin_power, count = manual_power(lin, N)
 elapsed = perf_counter() - start
 
 start = perf_counter()
-lin_power_built_in = lin^N
+lin_power_built_in = lin.composition_power(N)
 elapsed_built_in = perf_counter() - start
 
-assert lin_power == lin_power_built_in
+assert lin_power.is_close(lin_power_built_in)
 
 print(f'100,000-turn linear map built with {count} compositions in {elapsed:.4g} s')
 print(f'This took {elapsed_built_in:.4g} s with the built-in function')
