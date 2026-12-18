@@ -97,6 +97,33 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
         np.testing.assert_allclose(end, ends[0], rtol=0, atol=2e-15)
 
 
+@pytest.mark.parametrize('length_offset, voltage', [(0., 1e-10), (1e-3, 100.)],
+                         ids=['zero gain', 'finite gain'])
+def test_single_wave_voltage_calibration_at_a_transit_time_zero(length_offset, voltage):
+    frequency = 1e9
+    # At v=c, the single forward wave slips by 2*pi over 3*lambda/2.
+    length = 1.5 * clight / frequency * (1. + length_offset)
+    common = dict(length=length, frequency=frequency, voltage=voltage, phase=.6,
+                  _rf_edge_entry_active=False, _rf_edge_exit_active=False)
+    cavity = xt.Cavity(model='_phase-resolved', n_cells=1, counter_wave_amplitude=0.,
+                       **common)
+    expansion = xt.FieldExpansionCavity(wave_numbers=[np.pi / length], amplitudes=[1.],
+                                        **common)
+    start = xt.Particles('electron', gamma0=100., x=1e-3, zeta=.01)
+    ends = []
+    for element in (cavity, expansion):
+        particles = start.copy()
+        element.track(particles)
+        if length_offset == 0.:
+            assert particles.state[0] == -61  # XT_RF_MODEL_NOT_SUPPORTED
+        else:
+            assert particles.state[0] == 1
+            assert abs(particles.delta[0]) > 1e-8
+            ends.append([getattr(particles, name)[0] for name in COORDS])
+    if ends:
+        np.testing.assert_allclose(ends[0], ends[1], rtol=0, atol=1e-13)
+
+
 def test_sampled_rf_with_static_fields_matches_uniform_overlap():
     """The same RF and static fields give the same orbit, spin and loss,
     including when the sampled cavity is tracked in thick slices."""

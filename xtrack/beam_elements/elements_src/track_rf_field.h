@@ -229,9 +229,8 @@ int track_rf_field_prepare(
     const xt_float_or_tpsa imag = fast * sin(counter_phase);
     const xt_float_or_tpsa magnitude_square = real * real + imag * imag;
 
-    // A crest gain cancelled to rounding cannot be calibrated.
-    const double threshold = 64. * DBL_EPSILON
-        * (fabs(xt_float_or_tpsa_const_part(slow)) + fabs(xt_float_or_tpsa_const_part(fast)));
+    // The two unintegrated wave weights sum to one.
+    const double threshold = 64. * DBL_EPSILON * 2. * xt_float_or_tpsa_const_part(H);
     if (!track_rf_scalar_finite(magnitude_square)
         || xt_float_or_tpsa_const_part(magnitude_square) <= threshold * threshold)
         return RF_MODEL_ARGUMENT;
