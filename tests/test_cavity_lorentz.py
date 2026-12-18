@@ -435,6 +435,19 @@ def test_cavity_rf_model_short_cavity_counter_wave_gain(model, amplitude, counte
     xo.assert_allclose(particles.energy, truth.energy, rtol=0, atol=1e-6 * voltage)
 
 
+def test_phase_averaged_resolves_the_direct_gain_in_one_cell():
+    frequency, voltage, phase = 1e9, 1e6, 1.2
+    # The counter wave slips by 33*pi at the calibration speed.
+    length = 8.25 * clight / frequency
+    cavity = xt.Cavity(model='_phase-averaged', length=length, frequency=frequency,
+                       voltage=voltage, phase=phase, num_kicks=1)
+    particles = xt.Particles('electron', gamma0=1e6)
+    initial_ptau = particles.ptau[0]
+    cavity.track(particles)
+    gain = (particles.ptau[0] - initial_ptau) * particles.p0c[0]
+    np.testing.assert_allclose(gain, voltage * np.sin(phase), rtol=1e-9)
+
+
 @pytest.mark.parametrize('radial_order', [2, 4, 6, 8])
 @allow_kernel_compilation
 def test_cavity_phase_resolved_radial_orders(radial_order):

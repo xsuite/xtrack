@@ -265,28 +265,15 @@ int track_rf_phase_averaged_plane(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z,
     return status;
 }
 
-// Eight-point Gauss-Legendre integral of exp(i detuning Z) over the step.
-// Retain the counter-wave gain even in a phase-averaged map.
+// Integrate exp(i detuning Z) over a signed step on the reference clock.
 GPUFUN
 void track_rf_phase_averaged_wave_gain(xt_float_or_tpsa_arg h, xt_float_or_tpsa_arg z_mid,
                                        xt_float_or_tpsa_arg detuning,
                                        xt_float_or_tpsa_arg amplitude, xt_float_or_tpsa out[2]) {
-    const double nodes[4] = {.1834346424956498, .5255324099163290, .7966664774136267,
-                             .9602898564975363};
-    const double weights[4] = {.3626837833783620, .3137066458778873, .2223810344533745,
-                               .1012285362903763};
-    out[0] = 0.;
-    out[1] = 0.;
-    for (int i = 0; i < 4; ++i) {
-        for (int side = -1; side <= 1; side += 2) {
-            const xt_float_or_tpsa z = z_mid + side * nodes[i] * h * .5;
-            const xt_float_or_tpsa w = weights[i] * h * .5;
-            out[0] += w * cos(detuning * z);
-            out[1] += w * sin(detuning * z);
-        }
-    }
-    out[0] *= amplitude;
-    out[1] *= amplitude;
+    const xt_float_or_tpsa gain = amplitude * h * track_rf_sinc(.5 * detuning * h);
+    const xt_float_or_tpsa phase = detuning * z_mid;
+    out[0] = gain * cos(phase);
+    out[1] = gain * sin(phase);
 }
 
 // Apply the static body, ponderomotive and forward radial half steps around
