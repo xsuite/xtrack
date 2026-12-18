@@ -64,23 +64,36 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
     # Read the RF settings and save the values needed to restore the line on
     # failure. Only phase_taper is adjusted; base phases and RF strengths stay fixed.
     # cavity_mask selects elements in the line, cav_active selects powered cavities.
-    voltage = cache['_own_voltage'].multisetter.get_values()
+    # Other elements can share some of these attribute names (for example the
+    # lag of an ACDipole), so all RF values are read on the same elements.
+    cavity_mask = cache['_own_voltage'].mask & cache['_own_phase_taper'].mask
+
+    def _on_cavities(key):
+        return cache[key].get_full_array()[cavity_mask]
+
+    voltage = _on_cavities('_own_voltage')
     cav_active = voltage != 0
-    cavity_mask = cache['_own_voltage'].mask
     phase_setter = cache['_own_phase_taper'].multisetter
     phase_original = phase_setter.get_values().copy()
-    base_phase = (cache['_own_phase'].multisetter.get_values()
-                  + np.deg2rad(cache['_own_lag'].multisetter.get_values()
-                               + cache['_own_lag_taper'].multisetter.get_values()))
+    # Positions of the cavities among the elements that have a phase_taper
+    phase_taper_on_cavities = cavity_mask[cache['_own_phase_taper'].mask]
+
+    def _set_phase_taper(values):
+        all_values = phase_original.copy()
+        all_values[phase_taper_on_cavities] = values
+        phase_setter.set_values(all_values)
+
+    base_phase = (_on_cavities('_own_phase')
+                  + np.deg2rad(_on_cavities('_own_lag')
+                               + _on_cavities('_own_lag_taper')))
     beta0 = float(line.particle_ref.beta0[0])
     p0c = float(line.particle_ref.p0c[0])
     line_length = line.tracker._tracker_data_base.line_length
     energy_tol = float(line.particle_ref.energy0[0]) * rtol_eneloss
     # Include both frequency and harmonic contributions. wave_number converts
     # a change in zeta into the corresponding RF phase shift.
-    frequency = (cache['_own_frequency'].multisetter.get_values()
-                 + cache['_own_harmonic'].multisetter.get_values()
-                 * beta0 * clight / line_length)
+    frequency = (_on_cavities('_own_frequency')
+                 + _on_cavities('_own_harmonic') * beta0 * clight / line_length)
     wave_number = 2 * np.pi * frequency / (beta0 * clight)
     zero_mean = delta0 == 'zero_mean'
     delta_start = 0. if zero_mean else float(delta0)
@@ -117,12 +130,12 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
             target_rf_energy_gain = current_total_energy_loss * partition
             if np.any(np.abs(target_rf_energy_gain[cav_active]) >= np.abs(voltage[cav_active])):
                 raise ValueError('Insufficient RF voltage to compensate radiation energy loss')
-            phase_taper = phase_original.copy()
+            phase_taper = phase_original[phase_taper_on_cavities].copy()
             phase_taper[cav_active] = (
                 np.pi - np.arcsin(target_rf_energy_gain[cav_active] / voltage[cav_active])
                 + wave_number[cav_active] * mon.zeta[0, :-1][cavity_mask][cav_active]
                 - base_phase[cav_active])
-            phase_setter.set_values(phase_taper)
+            _set_phase_taper(phase_taper)
             line.tracker.track_flags.XS_FLAG_KILL_CAVITY_KICK = False
             particle_on_co_guess = particle_on_co_no_rad.copy()
 
@@ -176,7 +189,7 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
                 phase_taper[cav_active] -= wave_number[cav_active] * particle_on_co.zeta[0]
 
                 # Set the adjusted RF phases in the cavity elements
-                phase_setter.set_values(phase_taper)
+                _set_phase_taper(phase_taper)
 
                 converged = (abs(energy_error) < energy_tol
                              and sharing_error < energy_tol
@@ -193,7 +206,7 @@ def compensate_radiation_energy_loss(line, delta0='zero_mean', rtol_eneloss=1e-1
                 phase_target = np.pi - np.arcsin(
                     target_rf_energy_gain[cav_active] / voltage[cav_active])
                 phase_taper[cav_active] += phase_target - phase_current
-                phase_setter.set_values(phase_taper)
+                _set_phase_taper(phase_taper)
 
                 if zero_mean:
                     # Shift the starting momentum to remove the measured mean.
