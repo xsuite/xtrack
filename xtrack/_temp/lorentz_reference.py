@@ -1137,13 +1137,15 @@ class LorentzIntegrator:
             rates.extend(np.cross(Omega, blocks[6:9], axis=0) * E / Pz)
 
         if self.radiation:
-            # Lienard power (2/3) r q^2 gamma^2 [(E + v x B)^2 - (beta . E)^2] / (m c),
-            # per unit z, with r the classical radius of a unit charge of mass m.
-            beta = np.array([Px, Py, Pz]) / E
+            # Lienard power per unit z, with gamma^2 weighting the transverse force.
+            momentum = np.array([Px, Py, Pz])
+            beta = momentum / E
+            direction = momentum / np.sqrt(np.sum(momentum**2, axis=0))
             force = field + np.cross(beta, cB, axis=0)
-            along = np.sum(beta * field, axis=0)
-            power = (2 / 3 * _COULOMB / mass * charge**2 * (E / mass)**2
-                     * (np.sum(force * force, axis=0) - along**2) / mass)
+            along = np.sum(direction * field, axis=0)
+            across = np.cross(direction, force, axis=0)
+            power = (2 / 3 * _COULOMB / mass * charge**2
+                     * ((E / mass)**2 * np.sum(across**2, axis=0) + along**2) / mass)
             rates.append(power * E / Pz)
 
         return np.concatenate(rates)

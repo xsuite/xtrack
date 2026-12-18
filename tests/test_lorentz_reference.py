@@ -561,6 +561,21 @@ def test_uniform_longitudinal_field_gives_the_closed_form_orbit(backend):
 
 
 @pytest.mark.parametrize('backend', BACKENDS)
+def test_uniform_longitudinal_radiation_at_high_gamma(backend):
+    gradient, length = 1e6, 1e-3
+    particles = xt.Particles('electron', gamma0=1e9)
+    wave = HarmonicField([K], [gradient], FREQUENCY)
+    motion = LorentzIntegrator(length, rf=wave, faces=False, radiation=True,
+                               backend=backend, rtol=1e-12)
+    motion.track(particles)
+
+    # With longitudinal acceleration, gamma^2 (1 - beta^2) = 1.
+    radius = qe / (4 * np.pi * epsilon_0) / ELECTRON
+    expected = (2 / 3) * radius / ELECTRON * gradient**2 * length / particles.beta0[0]
+    np.testing.assert_allclose(motion.radiated_energy[0], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize('backend', BACKENDS)
 def test_uniform_dipole_gives_the_circle_its_spin_turn_and_synchrotron_loss(backend):
     """In a uniform B_y continuing past the planes the orbit is a circle of radius
     rho = P / (q B); the spin turns (1 + a gamma) times as far as the momentum

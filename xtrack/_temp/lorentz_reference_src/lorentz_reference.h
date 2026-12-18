@@ -425,15 +425,20 @@ static int lorentz_rates(const LorentzSetup *f, double z, const double *s, int f
     }
 
     if (f->radiation) {
-        // Lienard power (2/3) r q^2 gamma^2 [(E + v x B)^2 - (beta . E)^2] / (m c),
-        // per unit z.
+        // Lienard power per unit z, with gamma^2 weighting the transverse force.
         const double force[3] = {field[0] + beta[1] * cB[2] - beta[2] * cB[1],
                                  field[1] + beta[2] * cB[0] - beta[0] * cB[2],
                                  field[2] + beta[0] * cB[1] - beta[1] * cB[0]};
-        const double along = beta[0] * field[0] + beta[1] * field[1] + beta[2] * field[2];
-        rate[next] = 2. / 3. * f->radius * q * q * gamma * gamma
-                     * (force[0] * force[0] + force[1] * force[1] + force[2] * force[2]
-                        - along * along) / f->mass * E / pz;
+        const double p = sqrt(px * px + py * py + pz * pz);
+        const double n[3] = {px / p, py / p, pz / p};
+        const double along = n[0] * field[0] + n[1] * field[1] + n[2] * field[2];
+        const double across[3] = {n[1] * force[2] - n[2] * force[1],
+                                  n[2] * force[0] - n[0] * force[2],
+                                  n[0] * force[1] - n[1] * force[0]};
+        const double across2 = across[0] * across[0] + across[1] * across[1]
+                             + across[2] * across[2];
+        rate[next] = 2. / 3. * f->radius * q * q * (gamma * gamma * across2 + along * along)
+                     / f->mass * E / pz;
     }
     return 1;
 }
