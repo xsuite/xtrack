@@ -49,6 +49,23 @@ def ends(line):
 
 
 @pytest.mark.parametrize('element', ELEMENTS)
+def test_reversal_negates_rf_taper_offsets(element):
+    line = xt.Line(elements={'rf': ELEMENTS[element]()})
+    line.vars['dlag'], line.vars['dphase'] = 10., .15
+    line.set('rf', lag_taper='dlag', phase_taper='dphase')
+
+    _reverse_element(line, 'rf')
+    rf = line['rf']
+    assert (rf.lag_taper, rf.phase_taper) == (-10., -.15)
+    line.vars['dlag'], line.vars['dphase'] = 20., .25
+    assert (rf.lag_taper, rf.phase_taper) == (-20., -.25)
+
+    _reverse_element(line, 'rf')
+    line.vars['dlag'], line.vars['dphase'] = 15., .2
+    assert (rf.lag_taper, rf.phase_taper) == (15., .2)
+
+
+@pytest.mark.parametrize('element', ELEMENTS)
 def test_reversal_reads_the_field_from_the_exit(element):
     """The flags follow their physical faces, as the magnets'; twice, the element
     and its tracking are restored exactly."""

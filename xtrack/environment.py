@@ -3209,12 +3209,10 @@ def _reverse_element(env, name):
     if ee.__class__.__name__ == 'CrabCavity':
         ee_ref.crab_voltage = -(ee_ref.crab_voltage._expr or ee_ref.crab_voltage._value)
 
-    if hasattr(ee, 'lag'):
-        # +PI is applied on phase, not needed on lag, so we just change the sign of lag
-        if ee_ref.lag._expr is not None:
-            ee_ref.lag = -(ee_ref.lag._expr)
-        else:
-            ee_ref.lag = -(ee_ref.lag._value)
+    _reverse_field('lag')
+    if isinstance(ee, (xt.Cavity, xt.FieldExpansionCavity)):
+        _reverse_field('lag_taper')
+        _reverse_field('phase_taper')
 
     if hasattr(ee, 'phase'):
         if ee_ref.phase._expr is not None:
