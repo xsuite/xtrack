@@ -39,22 +39,28 @@ void track_magnet_overlapped_cavity_body_single_particle(
     const double lag,
     const double phase,
     const int64_t absolute_time,
-    const uint8_t kill_energy_kick
+    const uint8_t kill_energy_kick,
+    const int backtrack
 ) {
 
     #define MOC_DRIFT(part, dlength) \
         track_magnet_drift_single_particle(part, (dlength), 0., 0., ks, 0., 0., 0., drift_model)
 
-    // Zero voltage bypasses the RF kick, avoiding round-off in energy updates.
+    #define MOC_RF_KICK(part, weight) \
+        track_rf_kick_single_particle( \
+            part, voltage * (weight), frequency, harmonic, lag, phase, 0., 0., 0., \
+            absolute_time, -1, 0., NULL, NULL, NULL, NULL, NULL, NULL, kill_energy_kick)
+
+    // Invert the RF momentum scaling before undoing the magnetic kick.
+    // Skip the RF kick at zero voltage to avoid round-off in energy updates.
     #define MOC_KICK(part, weight) \
         do { \
+            if (backtrack && voltage != 0.) MOC_RF_KICK(part, weight); \
             track_magnet_kick_single_particle( \
                 part, length, order, inv_factorial_order, knl, ksl, -1, 0., NULL, NULL, 0., \
                 factor_knl_ksl, (weight), 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., \
                 kick_rot_frame, do_drift_correction, kick_is_empty); \
-            if (voltage != 0.) track_rf_kick_single_particle( \
-                part, voltage * (weight), frequency, harmonic, lag, phase, 0., 0., 0., \
-                absolute_time, -1, 0., NULL, NULL, NULL, NULL, NULL, NULL, kill_energy_kick); \
+            if (!backtrack && voltage != 0.) MOC_RF_KICK(part, weight); \
         } while (0)
 
     #if defined(XTRACK_TPSA_TRACK) || defined(XTRACK_MULTIPOLE_NO_SYNRAD)
@@ -100,6 +106,7 @@ void track_magnet_overlapped_cavity_body_single_particle(
     RUN_INTEGRATOR(integrator, length, num_kicks, part, MOC_DRIFT, MOC_KICK, MOC_STEP);
 
     #undef MOC_DRIFT
+    #undef MOC_RF_KICK
     #undef MOC_KICK
     #undef MOC_STEP
 }
@@ -225,7 +232,7 @@ void track_magnet_overlapped_cavity_particles(
                 ks_drift, num_kicks, kick_rot_frame, drift_model, do_drift_correction,
                 kick_is_empty, integrator, radiation_flag, radiation_record, &dp_record_exit,
                 &dpx_record_exit, &dpy_record_exit, voltage * weight, frequency, harmonic, lag,
-                phase, absolute_time, kill_energy_kick);
+                phase, absolute_time, kill_energy_kick, backtrack);
         END_PER_PARTICLE_BLOCK;
     }
 

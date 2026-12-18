@@ -58,6 +58,28 @@ def test_longitudinal_kick_is_the_magnet_with_a_thin_rf_kick_at_each_kick(test_c
     np.testing.assert_allclose(end['element'], end['chain'], rtol=0, atol=1e-15)
 
 
+@pytest.mark.parametrize('preserve_angle', [False, True])
+def test_longitudinal_kick_backtracks_with_angle_preservation(preserve_angle):
+    rf = xt.MagnetOverlappedCavity(
+        length=.3, voltage=20e6, frequency=100e6, phase=1.3,
+        model='longitudinal-kick', knl=[.02, .03], ksl=[.005, -.007],
+        num_kicks=3, edge_entry_active=False, edge_exit_active=False)
+    line = xt.Line(elements=[rf], particle_ref=xt.Particles('proton', kinetic_energy0=100e6))
+    line.config.XTRACK_CAVITY_PRESERVE_ANGLE = preserve_angle
+    start = line.build_particles(**LAUNCH)
+    particles = start.copy()
+
+    line.track(particles)
+    assert abs(particles.delta[0] - start.delta[0]) > .01
+    assert abs(particles.px[0] - start.px[0]) > .01
+    line.track(particles, backtrack=True)
+
+    assert particles.state[0] == 1
+    for name in COORDS:
+        np.testing.assert_allclose(getattr(particles, name), getattr(start, name),
+                                   rtol=0, atol=1e-14)
+
+
 @for_all_test_contexts
 @pytest.mark.parametrize('integrator, case', [
     ('uniform', 'no static fields'),
