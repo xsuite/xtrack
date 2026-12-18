@@ -221,6 +221,20 @@ def test_cavity_frozen_invalid_nominal_programme():
     assert p.state[0] == 1
 
 
+def test_cavity_frozen_invalid_nominal_yoshida_stage():
+    # The nominal programme has gamma = 2 and 12 at its endpoints, but the
+    # negative Yoshida stage takes it below rest energy. The tracked particle
+    # starts at a higher momentum to isolate the nominal programme.
+    cavity = xt.Cavity(model='_phase-resolved-frozen', frequency=FREQUENCY, length=.107,
+                       voltage=10 * xt.ELECTRON_MASS_EV, phase=np.pi / 2,
+                       counter_wave_amplitude=0., num_kicks=1, integrator='yoshida-4')
+    line = xt.Line(elements=[cavity], particle_ref=xt.Particles('positron', gamma0=2.))
+    for backtrack in (False, True):
+        particles = xt.Particles('positron', gamma0=2., delta=5.)
+        line.track(particles, backtrack=backtrack)
+        assert particles.state[0] == -61
+
+
 @pytest.mark.parametrize('model, species, gamma, half_waves, voltage, amplitude', [
     ('_phase-resolved', 'electron', 400., 5., 5e6, 1.),
     ('_phase-averaged', 'electron', 400., 5., 5e6, 1.),
