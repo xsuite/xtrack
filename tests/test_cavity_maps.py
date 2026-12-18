@@ -371,10 +371,46 @@ def test_cavity_phase_resolved_fixed_mesh_backtracking():
         xo.assert_allclose(p.zeta, start.zeta, rtol=0, atol=1e-12)
 
 
+@pytest.mark.parametrize('periods', [8, 7], ids=['synchronous', 'detuned'])
+def test_cavity_slow_wave_secular_focusing(periods):
+    """Compare the even-in-field transverse kick over whole seen periods."""
+    beta_sync, n_cells = .6, 8
+    nu = 1 / beta_sync
+    k = 2 * np.pi * FREQUENCY / clight
+    length = n_cells * beta_sync * HALF_WAVE
+    beta = 1 / (2 * np.pi * periods / (k * length) - nu)
+    gamma = 1 / np.sqrt(1 - beta * beta)
+    p = beta * gamma
+    x = 1e-7 / k
+    g = 1e-3  # Peak |d gamma / d(k s)| for the single wave.
+    cavity = xt.Cavity(model='_phase-resolved', length=length, frequency=FREQUENCY,
+                       phase=.3, n_cells=n_cells, counter_wave_amplitude=0.,
+                       num_kicks=512, _rf_reversed=True,
+                       _rf_edge_entry_active=False, _rf_edge_exit_active=False)
+    # Reverse an open single-wave cavity to get a pure counter wave. Its
+    # forward calibration before reversing is synchronous, so V/(mc^2) = g k L.
+    m21 = []
+    for model in ('_phase-resolved', '_phase-averaged'):
+        cavity.model = model
+        for sign in (-1, 1):
+            cavity.voltage = sign * g * k * length * xt.PROTON_MASS_EV
+            particles = xt.Particles('proton', gamma0=gamma, x=[-x, x])
+            cavity.track(particles)
+            assert np.all(particles.state == 1)
+            # Convert Xtrack px to rest-momentum units, and x to X = k x.
+            m21.append(p * (particles.px[1] - particles.px[0]) / (2 * k * x))
+    resolved, averaged = np.mean(np.reshape(m21, (2, 2)), axis=1)
+    # Allow finite-amplitude, mesh and averaging-boundary errors. The
+    # luminal coefficient would give residuals above 0.03 in both cases.
+    residual = (averaged - resolved) / (g * g * k * length)
+    assert abs(residual) < 1e-3
+
+
 @pytest.mark.parametrize('model, integrator, species, gamma, amplitude', [
     *((model, 'adaptive', 'electron', 20., amplitude) for model in MODELS
       for amplitude in (0., 1.)),
     ('_phase-resolved', '_gauss-6', 'electron', 20., 1.),
+    pytest.param('_phase-averaged', 'uniform', 'proton', 1.25, 1., id='averaged-slow-wave'),
     ('_phase-resolved-frozen', 'adaptive', 'electron', 20., 0.),
     ('_phase-resolved-frozen', 'adaptive', 'proton', 1.2, 0.)])
 def test_cavity_rf_model_symplectic(model, integrator, species, gamma, amplitude):
@@ -383,6 +419,10 @@ def test_cavity_rf_model_symplectic(model, integrator, species, gamma, amplitude
     if model == '_phase-resolved-frozen':
         settings = dict(length=5 * reference.beta0[0] * HALF_WAVE,
                         voltage=.03 * reference.energy0[0], counter_wave_amplitude=0.)
+    elif model == '_phase-averaged' and gamma == 1.25:
+        settings = dict(length=3 * reference.beta0[0] * HALF_WAVE, n_cells=3,
+                        voltage=.01 * reference.energy0[0], counter_wave_amplitude=amplitude,
+                        num_kicks=64)
     else:
         settings = dict(length=5 * HALF_WAVE, voltage=5e6,
                         n_cells=5, counter_wave_amplitude=amplitude)

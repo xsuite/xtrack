@@ -57,10 +57,13 @@ int track_rf_phase_averaged_magnet_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_
     return RF_MODEL_OK;
 }
 
-// Flow of c R^2 / p.
+// Averaged counter-wave Hamiltonian H_p = g_b^2 F(E, nu) R^2 / (16 p),
+// with charge-weighted amplitude g_b, R^2 = X^2 + Y^2 and p = sqrt(E^2 - 1).
+// Each half-kick integrates G = (h/2) H_p for signed cell length h in Z.
+// Its increments are Delta P_perp = -grad_perp G and Delta T = -dG/dE.
 GPUFUN
 int track_rf_phase_averaged_ponderomotive(xt_float_or_tpsa q[6],
-                                          xt_float_or_tpsa_arg coefficient, int freeze_zeta,
+                                          xt_float_or_tpsa_arg coefficient, const RFSource* source,
                                           const RFEffects* effects) {
     const double px0 = xt_float_or_tpsa_const_part(q[3]);
     const double py0 = xt_float_or_tpsa_const_part(q[4]);
@@ -68,12 +71,30 @@ int track_rf_phase_averaged_ponderomotive(xt_float_or_tpsa q[6],
     if (xt_float_or_tpsa_const_part(square) <= 0.) return RF_MODEL_DOMAIN;
     const xt_float_or_tpsa p = sqrt(square);
     const xt_float_or_tpsa r2 = q[0] * q[0] + q[1] * q[1];
-    if (!freeze_zeta) q[2] += coefficient * q[5] * r2 / (p * p * p);
+    if (!source->freeze_zeta) q[2] += coefficient * q[5] * r2 / (p * p * p);
     q[3] -= 2. * coefficient * q[0] / p;
     q[4] -= 2. * coefficient * q[1] / p;
     track_rf_spin_kick(effects, xt_float_or_tpsa_const_part(q[3]) - px0,
                        xt_float_or_tpsa_const_part(q[4]) - py0,
                        xt_float_or_tpsa_const_part(q[5]), 1);
+
+    // The spin impulse uses the luminal kick. The orbital correction assumes
+    // longitudinal quiver, so also keep the original kick if either variable is frozen.
+    const xt_float_or_tpsa nu = source->carrier;
+    const xt_float_or_tpsa nu_minus_one = nu - 1.;
+    if (source->freeze_zeta || source->freeze_energy || xt_float_or_tpsa_is_zero(nu_minus_one)
+        || xt_float_or_tpsa_is_zero(coefficient)) return RF_MODEL_OK;
+
+    // The slow-wave quiver gives F - 1 = 3 (nu^2 - 1)/(E + nu p)^2.
+    // The clock derivative holds the structure's wavenumber ratio nu = k_z/k fixed.
+    const xt_float_or_tpsa inv_p = 1. / p;
+    const xt_float_or_tpsa u = q[5] * inv_p;
+    const xt_float_or_tpsa inv_d = 1. / (q[5] + nu * p);
+    const xt_float_or_tpsa extra = 3. * coefficient * (nu_minus_one * inv_d)
+                                             * ((nu + 1.) * inv_d) * inv_p;
+    q[2] += extra * (u * inv_p + 2. * (1. + nu * u) * inv_d) * r2;
+    q[3] -= 2. * extra * q[0];
+    q[4] -= 2. * extra * q[1];
     return RF_MODEL_OK;
 }
 
@@ -282,7 +303,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
     const int inverse = xt_float_or_tpsa_const_part(h) < 0.;
     int status = track_rf_phase_averaged_magnet_body(q, .5 * h, source, field, effects);
     if (status == RF_MODEL_OK)
-        status = track_rf_phase_averaged_ponderomotive(q, coefficient, freeze_zeta, effects);
+        status = track_rf_phase_averaged_ponderomotive(q, coefficient, source, effects);
     // Centre the radial kick on the energy gain to preserve symmetry.
     for (int side = 0; side < 2 && status == RF_MODEL_OK; ++side) {
         const xt_float_or_tpsa r2 = q[0] * q[0] + q[1] * q[1];
@@ -340,7 +361,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                            xt_float_or_tpsa_const_part(q[5]));
     }
     if (status == RF_MODEL_OK)
-        status = track_rf_phase_averaged_ponderomotive(q, coefficient, freeze_zeta, effects);
+        status = track_rf_phase_averaged_ponderomotive(q, coefficient, source, effects);
     if (status == RF_MODEL_OK)
         status = track_rf_phase_averaged_magnet_body(q, .5 * h, source, field, effects);
     return status;
