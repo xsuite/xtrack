@@ -190,16 +190,18 @@ void MagnetField_prepare(MagnetField field) {
     XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1(field)) = k1;
     XT_FLOAT_OR_TPSA_REF(MagnetField_getp_k1s(field)) = k1s;
 
+    // The bend fringe handles the normal dipole, including knl[0].
     uint8_t has_mult = 0;
-    for (int64_t ii = 1; ii <= k_order && !has_mult; ii++) {
+    for (int64_t ii = 0; ii <= k_order && !has_mult; ii++) {
         has_mult =
-            !xt_float_or_tpsa_is_zero(
-                XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, ii)))
+            (ii > 0 && !xt_float_or_tpsa_is_zero(
+                XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_knorm(field, ii))))
             || !xt_float_or_tpsa_is_zero(
                 XT_FLOAT_OR_TPSA_REF(MagnetField_getp1_kskew(field, ii)));
     }
-    for (int64_t ii = 1; ii <= kl_order && !has_mult; ii++) {
-        has_mult = !xt_float_or_tpsa_is_zero(knl[ii]) || !xt_float_or_tpsa_is_zero(ksl[ii]);
+    for (int64_t ii = 0; ii <= kl_order && !has_mult; ii++) {
+        has_mult = (ii > 0 && !xt_float_or_tpsa_is_zero(knl[ii]))
+            || !xt_float_or_tpsa_is_zero(ksl[ii]);
     }
     MagnetField_set_has_mult(field, has_mult);
 }
@@ -456,7 +458,7 @@ void MagnetFace_mult_fringe_single_particle(
         MagnetField_get_length(field),
         taper,
         MagnetFace_get_is_exit_face(f),
-        /* min_order */ 1
+        /* min_order */ 0
     );
 }
 

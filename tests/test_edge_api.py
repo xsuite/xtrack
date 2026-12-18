@@ -386,6 +386,57 @@ def _track_face(line, name, face):
     return np.array([p.x, p.px, p.y, p.py, p.zeta])
 
 
+@pytest.mark.parametrize('face', ['entry', 'exit'])
+@pytest.mark.parametrize('cls, geometry, knl, ksl', [
+    pytest.param(xt.Multipole, dict(isthick=True), [0.], [0.025], id='pure-skew-dipole'),
+    pytest.param(xt.Bend, dict(angle=0.1), [0.012, 0., 0.5], [0., 0., -0.1],
+                 id='bend-without-skew-dipole'),
+    pytest.param(xt.Bend, dict(angle=0.1), [0.012, 0., 0.5], [0.025, 0., -0.1],
+                 id='bend-with-skew-dipole'),
+])
+def test_full_face_matches_pole_and_hard_multipole_fringes(face, cls, geometry, knl, ksl):
+    length = 1.
+
+    def sliced(**field):
+        magnet = cls(
+            length=length, **geometry, **field, **ACTIVE,
+            edge_entry_model='full', edge_exit_model='full',
+            edge_entry_fint=0.5, edge_entry_hgap=0.03,
+            edge_exit_fint=0.4, edge_exit_hgap=0.02,
+        )
+        line = xt.Line(elements={'m': magnet}, element_names=['m'])
+        line.set_particle_ref('proton', p0c=1e9)
+        line.slice_thick_elements([xt.Strategy(slicing=xt.Teapot(1, mode='thick'))])
+        line.build_tracker()
+        return line
+
+    native = sliced(knl=knl, ksl=ksl)
+    # Keep the entire normal dipole in the pole reference, including knl[0].
+    pole = sliced(knl=[knl[0]])
+    edge = xt.Line(elements=[xt.MultipoleEdge(
+        kn=np.array([0., *knl[1:]]) / length,
+        ks=np.array(ksl) / length,
+        is_exit=(face == 'exit'),
+    )])
+    launch = native.build_particles(x=0.03, px=0.01, y=0.02, py=-0.015, delta=0.025)
+    pole_only = launch.copy()
+    expected = launch.copy()
+    actual = launch.copy()
+    name = f'm..{face}_map'
+    pole.track(pole_only, ele_start=name, num_elements=1)
+    if face == 'exit':
+        edge.track(expected)
+    pole.track(expected, ele_start=name, num_elements=1)
+    if face == 'entry':
+        edge.track(expected)
+    native.track(actual, ele_start=name, num_elements=1)
+
+    reference = np.array([getattr(expected, cc) for cc in COORDS])
+    assert np.max(np.abs(reference - [getattr(pole_only, cc) for cc in COORDS])) > 1e-8
+    np.testing.assert_allclose([getattr(actual, cc) for cc in COORDS],
+                               reference, rtol=0, atol=1e-15)
+
+
 @pytest.mark.parametrize('cls', [xt.Quadrupole, xt.Sextupole, xt.Octupole])
 def test_straight_magnet_soft_dipole_fringe(cls):
     model = 'full'
