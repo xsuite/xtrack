@@ -123,14 +123,14 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
     const double pz = sqrt(pz2), p = sqrt(p2);
     const double n[3] = {px / p, py / p, pz / p};
     const double beta[3] = {px / gamma, py / gamma, pz / gamma};
-    RFSpinField field;
+    RFFields field;
     const int status = polynomials
-        ? track_rf_spin_fields_from_polynomials(q, source, polynomials, &field)
-        : track_rf_spin_fields(q, Z, source, &field);
+        ? track_rf_fields_from_polynomials(q, source, polynomials, &field)
+        : track_rf_fields(q, Z, source, &field);
     if (status != RF_MODEL_OK) return status;
     // Project the total RF and static Lorentz force along and across the velocity.
     double force[3], along = 0., across2 = 0.;
-    track_rf_cross(beta, field.B, force);
+    track_rf_cross(beta, field.cB, force);
     for (int j = 0; j < 3; ++j) {
         force[j] += field.E[j];
         along += n[j] * force[j];

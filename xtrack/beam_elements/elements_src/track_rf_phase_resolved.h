@@ -180,8 +180,8 @@ int track_rf_phase_resolved_spin_generator(
     double anomaly,
     double G[9]
 ) {
-    RFSpinField field;
-    int status = track_rf_spin_fields_from_polynomials(q, source, polynomials, &field);
+    RFFields field;
+    int status = track_rf_fields_from_polynomials(q, source, polynomials, &field);
     if (status != RF_MODEL_OK) return status;
 
     RFPotential potential;

@@ -364,10 +364,10 @@ int track_rf_edge_hard(
     for (int j = 0; j < 6; ++j) mid[j] = (before[j] + q[j]) * .5;
     const int status = track_rf_edge_generator(mid, source, Q, prepared->values, jump, gradient, line);
     if (status != RF_MODEL_OK) return status;
-    RFSpinField field;
+    RFFields field;
     for (int j = 0; j < 3; ++j) {
         field.E[j] = sign * line[j];
-        field.B[j] = j < 2 ? sign * line[j + 3] : 0.;
+        field.cB[j] = j < 2 ? sign * line[j + 3] : 0.;
     }
     const double gauge = .5 * Q * source->magnetic_scale * source->ks / source->k;
     const double px = mid[3] + gauge * mid[1], py = mid[4] - gauge * mid[0];

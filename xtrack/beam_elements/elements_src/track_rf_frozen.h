@@ -40,11 +40,11 @@ int track_rf_frozen_face(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg voltage
     if (status != RF_MODEL_OK) return status;
     const xt_float_or_tpsa psi = wave_number * (state[2] - delay) - phase;
     const xt_float_or_tpsa kick = slowness * voltage * sin(psi) / (2. * length);
-    xt_float_or_tpsa dh = -slowness * wave_number * voltage
-                          * (state[0] * state[0] + state[1] * state[1]) * cos(psi) / (4. * length);
-    if (open) dh = -dh;
-    if (freeze_energy) dh = 0.;
-    const xt_float_or_tpsa energy = inverse ? state[5] - dh : state[5] + dh;
+    xt_float_or_tpsa d_energy = -slowness * wave_number * voltage
+        * (state[0] * state[0] + state[1] * state[1]) * cos(psi) / (4. * length);
+    if (open) d_energy = -d_energy;
+    if (freeze_energy) d_energy = 0.;
+    const xt_float_or_tpsa energy = inverse ? state[5] - d_energy : state[5] + d_energy;
     if (xt_float_or_tpsa_const_part(energy) <= 1.) return RF_MODEL_DOMAIN;
     for (int plane = 0; plane < 2 && !open; ++plane) {
         if (inverse) state[plane + 3] -= kick * state[plane];
@@ -99,16 +99,18 @@ int track_rf_frozen_kick(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight,
 // Advance the nominal particle's clock at its own velocity to keep the wave synchronous.
 GPUFUN
 int track_rf_frozen_advance(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
-                            xt_float_or_tpsa_arg h0, xt_float_or_tpsa_arg p0, int freeze_zeta,
-                            const RFFrozen* frozen, const RFEffects* effects,
+                            xt_float_or_tpsa_arg reference_energy, xt_float_or_tpsa_arg p0,
+                            int freeze_zeta, const RFFrozen* frozen, const RFEffects* effects,
                             xt_float_or_tpsa nominal[2]) {
-    const xt_float_or_tpsa h = nominal[1];
-    const xt_float_or_tpsa p = sqrt((h - 1.) * (h + 1.));
+    const xt_float_or_tpsa nominal_energy = nominal[1];
+    const xt_float_or_tpsa p = sqrt((nominal_energy - 1.) * (nominal_energy + 1.));
     // 1/beta - 1/beta0 without cancellation.
-    nominal[0] -= distance * (h - h0) * (h + h0) / (p * p0 * (p0 * h + h0 * p));
+    nominal[0] -= distance * (nominal_energy - reference_energy)
+        * (nominal_energy + reference_energy)
+        / (p * p0 * (p0 * nominal_energy + reference_energy * p));
     if (!state) return RF_MODEL_OK;
-    return track_rf_magnet_body(state, distance, p0 / h0, frozen->solenoid, frozen->gradient, p0,
-                                freeze_zeta, effects);
+    return track_rf_magnet_body(state, distance, p0 / reference_energy, frozen->solenoid,
+                                frozen->gradient, p0, freeze_zeta, effects);
 }
 
 // Use the node's mean nominal energy for radial = voltage k^2/(4 p_nom^2)
@@ -118,12 +120,12 @@ int track_rf_frozen_node(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight, i
                          double share, xt_float_or_tpsa_arg gain, xt_float_or_tpsa_arg phase,
                          const RFSource* source, const RFFrozen* frozen,
                          const RFEffects* effects, xt_float_or_tpsa nominal[2]) {
-    xt_float_or_tpsa step = weight * gain;
-    if (inverse) step = -step;
+    xt_float_or_tpsa energy_step = weight * gain;
+    if (inverse) energy_step = -energy_step;
     int status = RF_MODEL_OK;
     if (state) {
-        const xt_float_or_tpsa h = nominal[1] + .5 * step;
-        const xt_float_or_tpsa p2 = (h - 1.) * (h + 1.);
+        const xt_float_or_tpsa midpoint_energy = nominal[1] + .5 * energy_step;
+        const xt_float_or_tpsa p2 = (midpoint_energy - 1.) * (midpoint_energy + 1.);
         const xt_float_or_tpsa radial = .25 * frozen->voltage * source->k * source->k / p2;
         xt_float_or_tpsa length = weight * share * source->length;
         if (inverse) length = -length;
@@ -133,14 +135,14 @@ int track_rf_frozen_node(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight, i
                                            frozen->Q, length, quadrupole_body, effects,
                                            xt_float_or_tpsa_const_part(state[5]));
         status = track_rf_frozen_kick(state, weight * share, frozen->voltage, radial, source->k,
-                                      phase, nominal[0], h / sqrt(p2), inverse,
+                                      phase, nominal[0], midpoint_energy / sqrt(p2), inverse,
                                       source->freeze_energy, frozen->solenoid, effects);
         if (!inverse && status == RF_MODEL_OK)
             track_rf_magnet_multipole_kick(state[0], state[1], &state[3], &state[4], source,
                                            frozen->Q, length, quadrupole_body, effects,
                                            xt_float_or_tpsa_const_part(state[5]));
     }
-    nominal[1] += step;
+    nominal[1] += energy_step;
     return status;
 }
 
@@ -151,7 +153,7 @@ GPUFUN
 int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* source,
                          const RFFrozen* frozen, int64_t count, double entrance, double share,
                          xt_float_or_tpsa_arg length, xt_float_or_tpsa_arg gain,
-                         xt_float_or_tpsa_arg h0, xt_float_or_tpsa_arg phase,
+                         xt_float_or_tpsa_arg reference_energy, xt_float_or_tpsa_arg phase,
                          const RFEffects* effects, xt_float_or_tpsa nominal[2]) {
     const xt_float_or_tpsa p0 = frozen->nominal_momentum;
     const int freeze_zeta = source->freeze_zeta;
@@ -179,14 +181,16 @@ int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* s
 #endif
         for (int m = 0; m < substeps && status == RF_MODEL_OK; ++m) {
             const double w = weights[inverse ? substeps - 1 - m : m] / count;
-            status = track_rf_frozen_advance(state, sign * .5 * (previous + w) * length, h0, p0,
-                                             freeze_zeta, frozen, effects, nominal);
+            status = track_rf_frozen_advance(state, sign * .5 * (previous + w) * length,
+                                             reference_energy, p0, freeze_zeta, frozen, effects,
+                                             nominal);
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
             double stage[6];
             if (status == RF_MODEL_OK && radiating) {
                 if (wave.forward != 0.) {
-                    const double h = nominal[1] + .5 * w * gain;
-                    wave.carrier = h / sqrt((h - 1.) * (h + 1.));
+                    const double midpoint_energy = nominal[1] + .5 * w * gain;
+                    wave.carrier = midpoint_energy
+                        / sqrt((midpoint_energy - 1.) * (midpoint_energy + 1.));
                     // Local field phase psi + pi/2, so E_z is proportional to -sin(psi).
                     radiation_phase = source->k * (state[2] - nominal[0]) - phase + .5 * PI;
                 }
@@ -216,8 +220,8 @@ int track_rf_frozen_mesh(xt_float_or_tpsa* state, int inverse, const RFSource* s
 #endif
     }
     if (status == RF_MODEL_OK)
-        status = track_rf_frozen_advance(state, sign * .5 * previous * length, h0, p0,
-                                         freeze_zeta, frozen, effects, nominal);
+        status = track_rf_frozen_advance(state, sign * .5 * previous * length, reference_energy,
+                                         p0, freeze_zeta, frozen, effects, nominal);
     return status;
 }
 
@@ -243,23 +247,26 @@ int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source
     if (xt_float_or_tpsa_const_part(frozen->nominal_momentum) <= 0. || cells < 1)
         return RF_MODEL_ARGUMENT;
     const xt_float_or_tpsa p0 = frozen->nominal_momentum;
-    const xt_float_or_tpsa h0 = sqrt(1. + p0 * p0), beta0 = p0 / h0;
+    const xt_float_or_tpsa reference_energy = sqrt(1. + p0 * p0);
+    const xt_float_or_tpsa beta0 = p0 / reference_energy;
     const xt_float_or_tpsa k = source->k, L = source->length;
     const xt_float_or_tpsa phase = PI - frozen->phase;
-    const xt_float_or_tpsa ha = h0 + frozen->nominal_gain * entrance;
-    const xt_float_or_tpsa hb = h0 + frozen->nominal_gain * exit;
-    if (xt_float_or_tpsa_const_part(ha) <= 1. || xt_float_or_tpsa_const_part(hb) <= 1.)
+    const xt_float_or_tpsa entry_energy = reference_energy + frozen->nominal_gain * entrance;
+    const xt_float_or_tpsa exit_energy = reference_energy + frozen->nominal_gain * exit;
+    if (xt_float_or_tpsa_const_part(entry_energy) <= 1.
+        || xt_float_or_tpsa_const_part(exit_energy) <= 1.)
         return RF_MODEL_ARGUMENT;
-    const xt_float_or_tpsa pa = sqrt((ha - 1.) * (ha + 1.));
+    const xt_float_or_tpsa entry_momentum = sqrt((entry_energy - 1.) * (entry_energy + 1.));
     const xt_float_or_tpsa gain = frozen->nominal_gain * (exit - entrance);
     const xt_float_or_tpsa length = L * (exit - entrance);
 
     // Initialize the nominal delay D = int (1/beta_nom - 1/beta0) ds
     // analytically at each slice entrance. The mesh then approximates this
     // integral inside the slice, with quadrature error that depends on the mesh.
-    const xt_float_or_tpsa entry_delay =
-        -entrance * L * (ha - h0) * (ha + h0) / (p0 * (pa + p0) * (p0 * ha + h0 * pa));
-    xt_float_or_tpsa nominal[2] = {entry_delay, ha};
+    const xt_float_or_tpsa entry_delay = -entrance * L * (entry_energy - reference_energy)
+        * (entry_energy + reference_energy)
+        / (p0 * (entry_momentum + p0) * (p0 * entry_energy + reference_energy * entry_momentum));
+    xt_float_or_tpsa nominal[2] = {entry_delay, entry_energy};
     const int entry_open = !(entry_face && entrance == 0.);
     const int exit_open = !(exit_face && exit == 1.);
 
@@ -272,13 +279,13 @@ int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source
     int status = track_rf_magnet_shell(state, frozen->solenoid, &p, &ps);
     if (status != RF_MODEL_OK) return status;
     if (!reverse) {
-        status = track_rf_frozen_face(state, frozen->voltage, L, k, phase, ha / pa, entry_delay,
-                                      0, entry_open, source->freeze_energy,
-                                      frozen->solenoid, effects);
+        status = track_rf_frozen_face(state, frozen->voltage, L, k, phase,
+                                      entry_energy / entry_momentum, entry_delay, 0, entry_open,
+                                      source->freeze_energy, frozen->solenoid, effects);
         if (status == RF_MODEL_OK)
             status = track_rf_frozen_mesh(state, 0, source, frozen, cells, entrance,
-                                          exit - entrance, length, gain, h0, phase, effects,
-                                          nominal);
+                                          exit - entrance, length, gain, reference_energy,
+                                          phase, effects, nominal);
         if (status == RF_MODEL_OK)
             status = track_rf_frozen_face(state, -frozen->voltage, L, k, phase,
                                           nominal[1] / sqrt((nominal[1] - 1.) * (nominal[1] + 1.)),
@@ -288,18 +295,19 @@ int track_rf_frozen_interval(const xt_float_or_tpsa q[6], const RFSource* source
     else {
         // Reproduce the forward mesh's exit delay before inverting the face.
         track_rf_frozen_mesh(NULL, 0, source, frozen, cells, entrance, exit - entrance, length,
-                             gain, h0, phase, effects, nominal);
+                             gain, reference_energy, phase, effects, nominal);
         status = track_rf_frozen_face(state, -frozen->voltage, L, k, phase,
                                       nominal[1] / sqrt((nominal[1] - 1.) * (nominal[1] + 1.)),
                                       nominal[0], 1, exit_open, source->freeze_energy,
                                       frozen->solenoid, effects);
         if (status == RF_MODEL_OK)
             status = track_rf_frozen_mesh(state, 1, source, frozen, cells, entrance,
-                                          exit - entrance, length, gain, h0, phase, effects,
-                                          nominal);
+                                          exit - entrance, length, gain, reference_energy,
+                                          phase, effects, nominal);
         if (status == RF_MODEL_OK)
-            status = track_rf_frozen_face(state, frozen->voltage, L, k, phase, ha / pa,
-                                          entry_delay, 1, entry_open, source->freeze_energy,
+            status = track_rf_frozen_face(state, frozen->voltage, L, k, phase,
+                                          entry_energy / entry_momentum, entry_delay, 1,
+                                          entry_open, source->freeze_energy,
                                           frozen->solenoid, effects);
     }
     if (status != RF_MODEL_OK) return status;

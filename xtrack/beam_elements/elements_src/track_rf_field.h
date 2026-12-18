@@ -648,9 +648,10 @@ void track_rf_spin_carrier(const RFEffects* effects, double strength, double nu,
 }
 
 #ifndef XTRACK_TPSA_TRACK
+// Fields shared by spin and radiation, in m0 c^2 k/e.
 typedef struct {
-    double E[3], B[3];  // E and cB in m0 c^2 k/e, shared by spin and radiation.
-} RFSpinField;
+    double E[3], cB[3];
+} RFFields;
 
 GPUFUN
 void track_rf_cross(const double a[3], const double* b, double c[3]) {
@@ -663,90 +664,92 @@ void track_rf_cross(const double a[3], const double* b, double c[3]) {
 // E_perp = -r_perp Re[e^(-i Theta) sum b_n r^(2n)],
 // c B_phi = r Im[e^(-i Theta) sum_{n<M} a_n r^(2n)/(2(n+1))].
 GPUFUN
-int track_rf_spin_fields_from_polynomials(
+int track_rf_fields_from_polynomials(
     const double q[6],
     const RFSource* source,
     const RFFieldPolynomials* polynomials,
-    RFSpinField* field
+    RFFields* field
 ) {
     const int M = (int)(source->radial_order / 2);
     const double x = q[0], y = q[1], r2 = x * x + y * y;
     const double T = q[2] + source->clock_origin;
     const double sine = sin(T), cosine = cos(T);
-    double Ez = 0., K = 0., L = 0.;
+    // Evaluate -E_r/r and -cB_phi/r by Horner's rule.
+    double Ez = 0., radial_coefficient = 0., azimuthal_coefficient = 0.;
     for (int n = M; n >= 0; --n) {
         const double re = polynomials->axial[0][n], im = polynomials->axial[1][n];
         Ez = Ez * r2 + re * cosine + im * sine;
         if (n < M) {
-            K = K * r2 + polynomials->radial[0][n] * cosine
-                       + polynomials->radial[1][n] * sine;
-            L = L * r2 + (re * sine - im * cosine) / (2. * (n + 1.));
+            radial_coefficient = radial_coefficient * r2 + polynomials->radial[0][n] * cosine
+                                + polynomials->radial[1][n] * sine;
+            azimuthal_coefficient = azimuthal_coefficient * r2
+                                  + (re * sine - im * cosine) / (2. * (n + 1.));
         }
     }
-    field->E[0] = -x * K;
-    field->E[1] = -y * K;
+    field->E[0] = -x * radial_coefficient;
+    field->E[1] = -y * radial_coefficient;
     field->E[2] = Ez;
-    field->B[0] = y * L;
-    field->B[1] = -x * L;
-    field->B[2] = 0.;
-    // Curl of the static potential: B_z, and B_y + i B_x = c sum (kn + i sn) w^n/n!,
-    // where w = (X + iY)/k.
-    field->B[2] += source->magnetic_scale * source->ks / source->k;
+    field->cB[0] = y * azimuthal_coefficient;
+    field->cB[1] = -x * azimuthal_coefficient;
+    field->cB[2] = 0.;
+    // The static potential gives a solenoid cB_z and
+    // cB_y + i cB_x = scale sum (kn + i sn) w^n/n!, with w = (X + iY)/k.
+    field->cB[2] += source->magnetic_scale * source->ks / source->k;
     if (source->order >= 0) {
-        const double k = source->k, c = source->magnetic_scale / (source->length * k);
+        const double k = source->k, scale = source->magnetic_scale / (source->length * k);
         const double wx = x / k, wy = y / k;
         double re = 1., im = 0., by = 0., bx = 0.;
         for (int64_t n = 0; n <= source->order; ++n) {
             const double kn = track_rf_magnet_coefficient(source, n, 0);
             const double sn = track_rf_magnet_coefficient(source, n, 1);
-            by += c * (kn * re - sn * im);
-            bx += c * (kn * im + sn * re);
+            by += scale * (kn * re - sn * im);
+            bx += scale * (kn * im + sn * re);
             const double next = (re * wx - im * wy) / (n + 1.);
             im = (re * wy + im * wx) / (n + 1.);
             re = next;
         }
-        field->B[0] += bx;
-        field->B[1] += by;
+        field->cB[0] += bx;
+        field->cB[1] += by;
     }
     for (int j = 0; j < 3; ++j)
-        if (!isfinite(field->E[j]) || !isfinite(field->B[j])) return RF_MODEL_NONFINITE;
+        if (!isfinite(field->E[j]) || !isfinite(field->cB[j])) return RF_MODEL_NONFINITE;
     return RF_MODEL_OK;
 }
 
 GPUFUN
-int track_rf_spin_fields(
+int track_rf_fields(
     const double q[6],
     double z,
     const RFSource* source,
-    RFSpinField* field
+    RFFields* field
 ) {
     RFFieldPolynomials polynomials;
     track_rf_field_polynomials(z, source, &polynomials);
-    return track_rf_spin_fields_from_polynomials(q, source, &polynomials, field);
+    return track_rf_fields_from_polynomials(q, source, &polynomials, field);
 }
 
 // Thomas-BMT: dS/dT = Omega x S at kinetic momentum u, with a the anomaly.
-// Omega = -Q [(a+1/gamma) B - a gamma/(gamma+1) (beta.B) beta
+// Omega = -Q [(a+1/gamma) cB - a gamma/(gamma+1) (beta.cB) beta
 //             - (a+1/(gamma+1)) beta x E], using the scaled E and cB.
 GPUFUN
 int track_rf_spin_precession(
     const double u[3],
     double Q,
     double anomaly,
-    const RFSpinField* field,
+    const RFFields* field,
     double omega[3]
 ) {
     const double gamma = sqrt(1. + u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
     if (!(u[2] > 0.) || !isfinite(gamma)) return RF_MODEL_DOMAIN;
-    double beta[3], beta_x_E[3], beta_B = 0.;
+    double beta[3], beta_x_E[3], beta_dot_cB = 0.;
     for (int j = 0; j < 3; ++j) {
         beta[j] = u[j] / gamma;
-        beta_B += beta[j] * field->B[j];
+        beta_dot_cB += beta[j] * field->cB[j];
     }
     track_rf_cross(beta, field->E, beta_x_E);
     for (int j = 0; j < 3; ++j) {
-        omega[j] = -Q * ((anomaly + 1. / gamma) * field->B[j]
-                         - anomaly * gamma / (gamma + 1.) * beta_B * beta[j]
+        omega[j] = -Q * ((anomaly + 1. / gamma) * field->cB[j]
+                         - anomaly * gamma / (gamma + 1.) * beta_dot_cB * beta[j]
                          - (anomaly + 1. / (gamma + 1.)) * beta_x_E[j]);
         if (!isfinite(omega[j])) return RF_MODEL_NONFINITE;
     }
