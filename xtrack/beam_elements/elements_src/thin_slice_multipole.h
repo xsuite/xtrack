@@ -25,8 +25,8 @@ void ThinSliceMultipole_prepare_magnet(
 ) {
 
     const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
-    MagnetFace entry_face = MagnetPlan_set_entry_face(plan, backtrack);
-    MagnetFace exit_face = MagnetPlan_set_exit_face(plan, backtrack);
+    MagnetPlan_set_entry_face(plan, backtrack);
+    MagnetPlan_set_exit_face(plan, backtrack);
     // The faces (none on a thin multipole), one line each for the slice generator
 
     // clang-format off

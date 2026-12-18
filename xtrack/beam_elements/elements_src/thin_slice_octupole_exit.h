@@ -25,7 +25,7 @@ void ThinSliceOctupoleExit_prepare_magnet(
 ) {
 
     const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
-    MagnetFace entry_face = MagnetPlan_set_entry_face(plan, backtrack);
+    MagnetPlan_set_entry_face(plan, backtrack);
     MagnetFace exit_face = MagnetPlan_set_exit_face(plan, backtrack);
     EDGE_LOAD_STRAIGHT(exit_face, ThinSliceOctupoleExitData_get__parent_, el, exit);
 
