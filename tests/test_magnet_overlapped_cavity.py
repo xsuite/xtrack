@@ -355,6 +355,30 @@ def test_reduced_static_spin_resolves_the_static_phase_advance(model):
     np.testing.assert_allclose(spins[0], spins[1], rtol=0, atol=1e-5)
 
 
+@pytest.mark.parametrize('integrator', ['adaptive', '_gauss-8'])
+def test_phase_resolved_auto_mesh_resolves_a_solenoid_helix(integrator):
+    length = .1
+    x, y, u, v, zeta = .00091, -.00057, .00035, -.00049, .00025
+    p = xt.Particles('electron', kinetic_energy0=30e3, x=x, y=y, zeta=zeta)
+    ks = clight / p.p0c[0]  # A 1 T solenoid.
+    ax, ay = -.5 * ks * y, .5 * ks * x
+    p.ax[:], p.ay[:] = ax, ay
+    p.px[:], p.py[:] = u + ax, v + ay
+    rf = xt.MagnetOverlappedCavity(length=length, ks=ks, model='_phase-resolved',
+                                   integrator=integrator, edge_entry_active=False,
+                                   edge_exit_active=False)
+    rf.track(p)
+    assert p.state[0] == 1
+
+    inverse_pz = 1. / np.sqrt(1. - u*u - v*v)  # p0 / pz, constant in the body
+    theta = ks * length * inverse_pz
+    sn, cs = np.sin(theta), np.cos(theta)
+    expected = [x + (u*sn + v*(1. - cs)) / ks, y + (v*sn - u*(1. - cs)) / ks,
+                u*cs + v*sn, v*cs - u*sn, zeta + length*(1. - inverse_pz)]
+    actual = [p.x[0], p.y[0], (p.px - p.ax)[0], (p.py - p.ay)[0], p.zeta[0]]
+    np.testing.assert_allclose(actual, expected, atol=4e-10, rtol=0.)
+
+
 def test_rf_models_follow_a_solenoid_with_large_canonical_momenta():
     """A particle parallel to the field has zero transverse kinetic momentum."""
     ks = 300.

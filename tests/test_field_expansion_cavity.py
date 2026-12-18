@@ -136,6 +136,34 @@ def test_sampled_rf_with_static_fields_matches_uniform_overlap():
         np.testing.assert_allclose(loss, losses[0], rtol=2e-12, atol=0)
 
 
+def test_field_expansion_auto_mesh_with_static_fields():
+    length, frequency, voltage = .3, .35e9, .2e6
+    ref = xt.Particles('electron', kinetic_energy0=1.5e6)
+    ks = .3 * clight / ref.p0c[0]
+    knl, ksl = [0., 12.], [0., 5.]
+    settings = dict(length=length, frequency=frequency, voltage=voltage, phase=.87,
+                    wave_numbers=(2 * np.pi * frequency / clight) * np.array([.85, -1.16, 1.8]),
+                    amplitudes=[.91+.13j, .34-.23j, -.17+.16j], field_table_points=0,
+                    ks=ks, knl=knl, ksl=ksl)
+    auto = xt.Line(elements=[xt.FieldExpansionCavity(**settings)], particle_ref=ref)
+    sliced = auto.copy()
+    sliced.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))])
+
+    fine = xt.Line(elements=[xt.FieldExpansionCavity(num_kicks=288, **settings)],
+                   particle_ref=ref)
+
+    launch = xt.Particles('electron', kinetic_energy0=1.5e6, **LAUNCH, **SPIN_LAUNCH)
+    ends = []
+    for line in (auto, fine, sliced):
+        line.configure_spin(True)
+        particles = launch.copy()
+        line.track(particles)
+        assert np.all(particles.state == 1)
+        ends.append(np.array([getattr(particles, name) for name in COORDS + SPIN]))
+    np.testing.assert_allclose(ends[0], ends[1], rtol=0., atol=2e-8)
+    np.testing.assert_allclose(ends[2], ends[1], rtol=0., atol=2e-8)
+
+
 @pytest.mark.parametrize('field, reversed, integrator', [
     ('TESLA', 0, 'adaptive'), ('harmonics', 1, 'adaptive'),
     ('harmonics', 0, '_gauss-6'), ('cell', 1, '_gauss-6')])

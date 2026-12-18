@@ -372,7 +372,9 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
     if (status == RF_MODEL_OK) {
         double inverse_beta_z = 1. / beta0;
         double slow_momentum = kappa;
-        if (el->num_kicks == 0 && !source.freeze_zeta) {
+        const int phase_resolved_magnet = el->num_kicks == 0 && el->model == RF_MODEL_PHASE_RESOLVED
+                                        && (el->ks != 0. || el->order >= 1);
+        if (el->num_kicks == 0 && (!source.freeze_zeta || phase_resolved_magnet)) {
             // Reference-based mesh: allow 5% momentum margin and crest energy loss,
             // with a floor of 25% of reference momentum. This estimates resolution,
             // not an aperture; use num_kicks for more extreme trajectories.
@@ -381,21 +383,30 @@ void track_rf_model_single_particle(const RFSettings* el, LocalParticle* part,
                                       sqrt(1. + .25 * .25 * kappa * kappa));
             if (slow > 1.) {
                 slow_momentum = sqrt((slow - 1.) * (slow + 1.));
-                inverse_beta_z = fmax(inverse_beta_z, slow / slow_momentum);
+                if (!source.freeze_zeta)
+                    inverse_beta_z = fmax(inverse_beta_z, slow / slow_momentum);
             }
         }
         int64_t parent_cells = track_rf_model_cells(el, frequency, voltage_over_energy, kappa,
                                         xt_float_or_tpsa_const_part(nominal_gain), inverse_beta_z);
-        if (el->num_kicks == 0 && el->model != RF_MODEL_PHASE_RESOLVED
-                && (el->voltage != 0. || effects.radiation_flag > 0 || effects.spin)) {
-            // The reduced maps sample radiation near the kick and use net body kicks for spin.
+        const int reduced_magnet = el->num_kicks == 0 && el->model != RF_MODEL_PHASE_RESOLVED
+                                && (el->voltage != 0. || effects.radiation_flag > 0 || effects.spin);
+        if (phase_resolved_magnet || reduced_magnet) {
             const double scale = fabs(chi) * kappa / slow_momentum;
             const double quadrupole = el->order >= 1 ? hypot(
                 track_rf_magnet_coefficient(&source, 1, 0),
                 track_rf_magnet_coefficient(&source, 1, 1)) : 0.;
             const double advance = sqrt(scale * quadrupole * el->length)
                                    + scale * fabs(el->ks) * el->length;
-            parent_cells = (int64_t)fmax((double)parent_cells, ceil(advance / .05));
+            if (phase_resolved_magnet) {
+                // Resolve the solenoid rotation and the linear quadrupole scale on the parent mesh.
+                const double per_half = el->integrator == RF_INTEGRATOR_ADAPTIVE ? 12. : 16.;
+                parent_cells = (int64_t)fmax((double)parent_cells, ceil(per_half * advance / PI));
+            }
+            else {
+                // The reduced maps sample radiation near the kick and use net body kicks for spin.
+                parent_cells = (int64_t)fmax((double)parent_cells, ceil(advance / .05));
+            }
         }
         cells = (int64_t)fmax(1., ceil(el->weight * (double)parent_cells - 1e-9));
     }

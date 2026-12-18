@@ -58,7 +58,8 @@ class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
         an Environment; assigning `amplitudes` with `env.set` replaces them.
     integrator, num_kicks, radial_order
         As for Cavity's "_phase-resolved" model; the automatic cell count also
-        accounts for the wave numbers of the field harmonics.
+        accounts for the wave numbers of the field harmonics and the linear
+        static focusing.
     field_table_points : int or None
         The field and its derivatives are tabulated over the element at this
         many points and interpolated while tracking, which makes the cost per
