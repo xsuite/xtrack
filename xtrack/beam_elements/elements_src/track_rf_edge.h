@@ -48,43 +48,33 @@ void track_rf_edge_open(
     q[4] += charge * q[1] * radial;
 }
 
-// Sum divided differences for f_S = -i (1 - w^2)^n and f_R = w (1 - w^2)^n.
-// The factor -i of f_S is applied later in the edge series.
-// For f(u) = sum_l f_l u^l the divided difference is
-// f[alpha,w] = (f(w)-f(alpha))/(w-alpha)
-//            = sum_{l>=1} f_l sum_{j<l} w^j alpha^(l-1-j).
-// Sum over harmonics first: the coefficient of w^j is sum_l f_l M_(l-1-j),
-// M_r = i^(-r) P^(r)(Z0). Horner shift gives the derivatives at w.
+// Divided differences for S_n(w) = (1-w^2)^n and R_n(w) = w S_n(w).
+// For each harmonic alpha, S_(n+1)[alpha,w] = (1-w^2) S_n[alpha,w]
+// - (w+alpha) S_n(alpha), and R_n[alpha,w] = w S_n[alpha,w] + S_n(alpha).
+// Store the w derivatives of these two differences. The summed S_n(alpha)
+// and alpha S_n(alpha) depend only on the face.
 GPUFUN
 void track_rf_edge_divided(
-    int n,
+    int n, int moment_index,
     const xt_float_or_tpsa (*moments)[RF_MODEL_JETS],
     xt_float_or_tpsa_arg w,
+    xt_float_or_tpsa_arg one_minus_w2,
     xt_float_or_tpsa derivatives[2][2][RF_MODEL_FACE_LENGTH]
 ) {
-    double f[RF_MODEL_FACE_LENGTH];   // f_S, ascending in w
-    double binomial = 1.;
-    for (int i = 0; i <= 2 * n; ++i) f[i] = 0.;
-    for (int i = 0; i <= n; ++i) {
-        f[2 * i] = i % 2 ? -binomial : binomial;
-        binomial *= (double)(n - i) / (i + 1.);
-    }
-    for (int kind = 0; kind < 2; ++kind) {
-        const int degree = 2 * n + kind - 1;
-        for (int part = 0; part < 2; ++part) {
-            xt_float_or_tpsa* t = derivatives[kind][part];
-            for (int j = 0; j < RF_MODEL_FACE_LENGTH; ++j) t[j] = 0.;
-            for (int j = 0; j <= degree; ++j)
-                for (int l = j + 1; l <= degree + 1; ++l)
-                    t[j] += (kind ? f[l - 1] : f[l]) * moments[part][l - 1 - j];
-            for (int k = 0; k < degree; ++k)
-                for (int i = degree - 1; i >= k; --i) t[i] += w * t[i + 1];
-            double factorial = 1.;
-            for (int k = 1; k <= degree; ++k) {
-                factorial *= k;
-                t[k] *= factorial;
-            }
+    for (int part = 0; part < 2; ++part) {
+        xt_float_or_tpsa* s = derivatives[0][part];
+        xt_float_or_tpsa* r = derivatives[1][part];
+        if (n > 0) {
+            const int degree = 2 * n - 1;
+            for (int j = degree; j >= 2; --j)
+                s[j] = one_minus_w2 * s[j] - (2. * j) * w * s[j - 1]
+                       - (j * (j - 1.)) * s[j - 2];
+            s[1] = one_minus_w2 * s[1] - 2. * w * s[0] - moments[part][moment_index + 2];
+            s[0] = one_minus_w2 * s[0] - w * moments[part][moment_index + 2]
+                   - moments[part][moment_index + 1];
         }
+        r[0] = w * s[0] + moments[part][moment_index];
+        for (int j = 1; j <= 2 * n; ++j) r[j] = w * s[j] + j * s[j - 1];
     }
 }
 
@@ -135,11 +125,15 @@ void track_rf_edge_series(
         if (tangent) fields[i][0] = fields[i][1] = 0.;
     }
 
+    xt_float_or_tpsa D[2][2][L];
+    for (int kind = 0; kind < 2; ++kind)
+        for (int part = 0; part < 2; ++part)
+            for (int j = 0; j < L; ++j) D[kind][part][j] = 0.;
+    const xt_float_or_tpsa one_minus_w2 = (1. - w) * (1. + w);
     double along = 1., across = 1.;
     for (int n = 0;; ++n) {
         if (n == M) across = 0.;
-        xt_float_or_tpsa D[2][2][L];
-        track_rf_edge_divided(n, moments, w, D);
+        track_rf_edge_divided(n, 2 * (M - n), moments, w, one_minus_w2, D);
 
         // Q_n = (r^2)^n and its rho derivatives; use Q_(n+1)' for E_perp.
         const int count[2] = {2 * n + 1, 2 * n + 2};
@@ -310,7 +304,9 @@ int track_rf_edge_flow(
     return RF_MODEL_OK;
 }
 
-// Exact field moments for one face of an unchanged source.
+// Face moments of S_n(alpha) and alpha S_n(alpha), in descending radial order.
+// At radial order n, the first moment is at 2*(M-n). The second moment is
+// one slot lower and is needed only for n < M.
 typedef struct {
     int valid;
     xt_float_or_tpsa values[2][RF_MODEL_JETS];
@@ -343,15 +339,17 @@ int track_rf_edge_hard(
         prepared = &face;
     }
     if (!prepared->valid) {
-        const int orders = source->radial_order + 1;
         // The hard face uses the exact harmonic profile, even with a body table.
-        track_rf_field_profile_direct(z, source, prepared->values[0], prepared->values[1], orders);
-        for (int j = 0; j < orders; ++j) {
-            const xt_float_or_tpsa re = prepared->values[0][j], im = prepared->values[1][j];
-            switch (j % 4) {
-                case 1: prepared->values[0][j] = im; prepared->values[1][j] = -re; break;
-                case 2: prepared->values[0][j] = -re; prepared->values[1][j] = -im; break;
-                case 3: prepared->values[0][j] = -im; prepared->values[1][j] = re; break;
+        xt_float_or_tpsa (*values)[RF_MODEL_JETS] = prepared->values;
+        track_rf_field_profile_direct(z, source, values[0], values[1], source->radial_order + 1);
+        for (int last = source->radial_order; last > 0; last -= 2) {
+            const xt_float_or_tpsa axial[2] = {values[0][0], values[1][0]};
+            const xt_float_or_tpsa slope[2] = {values[1][1], -values[0][1]};
+            for (int part = 0; part < 2; ++part) {
+                // Apply 1 + d_Z^2, saving the current moments in the vacated slots.
+                for (int j = 0; j + 2 <= last; ++j) values[part][j] += values[part][j + 2];
+                values[part][last] = axial[part];
+                values[part][last - 1] = slope[part];
             }
         }
         prepared->valid = 1;
