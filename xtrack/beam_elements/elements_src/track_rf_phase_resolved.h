@@ -310,7 +310,7 @@ int track_rf_phase_resolved_cell(
     const GaussLegendreRule* rule,
     xt_float_or_tpsa endpoint_flow[6],
     xt_float_or_tpsa out[6],
-    double mean_loss[5]
+    double* mean_loss
 ) {
     xt_float_or_tpsa* stage_states = NULL;
 #ifndef XTRACK_TPSA_TRACK

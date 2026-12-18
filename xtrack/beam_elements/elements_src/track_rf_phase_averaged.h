@@ -275,7 +275,7 @@ int track_rf_phase_averaged_step(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg h,
                                  xt_float_or_tpsa_arg z_mid, xt_float_or_tpsa_arg gradient,
                                  xt_float_or_tpsa_arg counter_gradient, xt_float_or_tpsa_arg Q,
                                  const RFSource* source, const RFAveragedMagnet* field,
-                                 const RFEffects* effects, double mean_loss[5]) {
+                                 const RFEffects* effects, double* mean_loss) {
     const int freeze_energy = source->freeze_energy, freeze_zeta = source->freeze_zeta;
     const xt_float_or_tpsa coefficient = h * counter_gradient * counter_gradient / 32.;
     const xt_float_or_tpsa phase = source->carrier * z_mid;

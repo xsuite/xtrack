@@ -13,8 +13,10 @@
 //   P = forward exp(i carrier Z) + backward exp(-i (carrier Z + counter_phase))
 //     or forward sum_m c_m exp(i kappa_m Z).
 // carrier = k_z/k and kappa_m = k_m/k are dimensionless wave numbers.
+#ifndef XO_CONTEXT_CL
 #include <math.h>
 #include <stdint.h>
+#endif
 #include "xtrack/headers/track.h"
 #include "xtrack/headers/constants.h"
 
@@ -514,7 +516,7 @@ void track_rf_field_potential_from_polynomials(
 // Positive knl[1] focuses x for the reference charge.
 GPUFUN
 void track_rf_magnet_potential(
-    const xt_float_or_tpsa q[6],
+    const xt_float_or_tpsa* q,
     const RFSource* source,
     RFPotential* potential
 ) {
@@ -561,7 +563,7 @@ typedef struct {
 
 // Rotation of the spin by the vector (ax, ay, az), its length the angle.
 GPUFUN
-void track_rf_spin_rotate(double spin[3], double ax, double ay, double az) {
+void track_rf_spin_rotate(double* spin, double ax, double ay, double az) {
     const double angle = sqrt(ax * ax + ay * ay + az * az);
     if (angle == 0.) return;
     const double n[3] = {ax / angle, ay / angle, az / angle};
@@ -646,7 +648,7 @@ typedef struct {
 } RFSpinField;
 
 GPUFUN
-void track_rf_cross(const double a[3], const double b[3], double c[3]) {
+void track_rf_cross(const double a[3], const double* b, double c[3]) {
     c[0] = a[1] * b[2] - a[2] * b[1];
     c[1] = a[2] * b[0] - a[0] * b[2];
     c[2] = a[0] * b[1] - a[1] * b[0];

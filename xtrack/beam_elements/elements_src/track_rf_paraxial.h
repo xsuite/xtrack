@@ -184,9 +184,9 @@ void track_rf_paraxial_prepare_step(const RFSource* source, xt_float_or_tpsa_arg
     RFComplex samples[3][RF_MAGNUS_NODES];
     RFComplex cumulative[3][3][RF_MAGNUS_NODES];
     track_rf_paraxial_samples(source, z_mid, width, tau, samples);
-    const xt_float_or_tpsa half = width * .5;
+    const xt_float_or_tpsa half_width = width * .5;
     for (int i = 0; i < RF_MAGNUS_NODES; ++i) {
-        weight[i] = node_weight[i] * half;
+        weight[i] = node_weight[i] * half_width;
         step->tau[i] = xt_float_or_tpsa_const_part(tau[i]);
         step->weight[i] = xt_float_or_tpsa_const_part(weight[i]);
         for (int k = 0; k < 3; ++k) {
@@ -199,7 +199,7 @@ void track_rf_paraxial_prepare_step(const RFSource* source, xt_float_or_tpsa_arg
             for (int i = 0; i < RF_MAGNUS_NODES; ++i) {
                 RFComplex sum = track_rf_complex_make(0., 0.);
                 for (int j = 0; j < RF_MAGNUS_NODES; ++j) {
-                    xt_float_or_tpsa scale = half * integral[i][j];
+                    xt_float_or_tpsa scale = half_width * integral[i][j];
                     for (int m = 0; m < p; ++m) scale = scale * tau[j];
                     sum.re += scale * samples[k][j].re;
                     sum.im += scale * samples[k][j].im;
@@ -293,7 +293,7 @@ RFComplex track_rf_paraxial_edge_amplitude(const RFSource* source, xt_float_or_t
 ////////////////////////////////////////
 // Gradient of Omega with respect to (X, Y, T, U, V, E).
 GPUFUN
-int track_rf_paraxial_gradient(const RFComplex term[RF_MAGNUS_TERMS], xt_float_or_tpsa_arg Q,
+int track_rf_paraxial_gradient(const RFComplex* term, xt_float_or_tpsa_arg Q,
                                const xt_float_or_tpsa q[6], xt_float_or_tpsa_arg clock_origin,
                                xt_float_or_tpsa out[6]) {
     const int layout[RF_MAGNUS_TERMS][4] = RF_MAGNUS_LAYOUT_VALUES;
@@ -348,7 +348,7 @@ int track_rf_paraxial_gradient(const RFComplex term[RF_MAGNUS_TERMS], xt_float_o
 
 // Implicit midpoint flow of Omega in pairs (X,U), (Y,V), (-T,E).
 GPUFUN
-int track_rf_paraxial_flow(xt_float_or_tpsa q[6], const RFComplex term[RF_MAGNUS_TERMS],
+int track_rf_paraxial_flow(xt_float_or_tpsa q[6], const RFComplex* term,
                            xt_float_or_tpsa_arg Q, double sign, int freeze_energy,
                            int freeze_zeta, xt_float_or_tpsa_arg clock_origin) {
     xt_float_or_tpsa next[6], mid[6], g[6];
@@ -494,7 +494,7 @@ void track_rf_paraxial_spin_step(const RFEffects* effects, const RFMagnusStep* s
         rate[4][i] = -H_Y;
         rate[5][i] = H_T;
     }
-    const double half =
+    const double half_width =
         (step->tau[RF_MAGNUS_NODES - 1] - step->tau[0]) / (node[RF_MAGNUS_NODES - 1] - node[0]);
     double theta[3] = {0., 0., 0.};
     for (int i = 0; i < RF_MAGNUS_NODES; ++i) {
@@ -502,7 +502,7 @@ void track_rf_paraxial_spin_step(const RFEffects* effects, const RFMagnusStep* s
         for (int a3 = 0; a3 < 3; ++a3)
             for (int j = 0; j < 6; ++j) cum_gw[a3][j] = 0.;
         for (int l = 0; l < RF_MAGNUS_NODES; ++l) {
-            const double s = integral[i][l] * half;
+            const double s = integral[i][l] * half_width;
             for (int j = 0; j < 6; ++j) {
                 cum_rate[j] += s * rate[j][l];
                 for (int a3 = 0; a3 < 3; ++a3) cum_gw[a3][j] += s * gw[a3][j][l];
@@ -636,18 +636,18 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             position += w * sign * (end - start);
             const xt_float_or_tpsa width = fabs(w) * (end - start);
             const double sub_sign = w > 0 ? sign : -sign;
-            const xt_float_or_tpsa half = .5 * sub_sign * width;
-            RFMagnusStep local;
-            const RFMagnusStep* step = &local;
+            const xt_float_or_tpsa half_step = .5 * sub_sign * width;
+            RFMagnusStep local_step;
+            const RFMagnusStep* step = &local_step;
 #ifdef RF_MAGNUS_CACHE
             if (cached && substeps == 1) step = &cache->step[j];
 #endif
             if (!(cached && substeps == 1))
-                track_rf_paraxial_prepare_step(source, (sub_start + position) * .5, width, &local);
-            status = track_rf_phase_averaged_magnet_body(q, half, source, &field, effects);
+                track_rf_paraxial_prepare_step(source, (sub_start + position) * .5, width, &local_step);
+            status = track_rf_phase_averaged_magnet_body(q, half_step, source, &field, effects);
             if (status == RF_MODEL_OK)
                 track_rf_magnet_multipole_kick(q[0] / source->k, q[1] / source->k, &q[3], &q[4],
-                                               source, Q, half / source->k, quadrupole_body,
+                                               source, Q, half_step / source->k, quadrupole_body,
                                                effects, xt_float_or_tpsa_const_part(q[5]));
             double before[6], mid[6];
             for (int i = 0; i < 6; ++i) before[i] = xt_float_or_tpsa_const_part(q[i]);
@@ -673,10 +673,10 @@ int track_rf_paraxial_body(xt_float_or_tpsa q[6], xt_float_or_tpsa_arg z_start,
             }
             if (status == RF_MODEL_OK)
                 track_rf_magnet_multipole_kick(q[0] / source->k, q[1] / source->k, &q[3], &q[4],
-                                               source, Q, half / source->k, quadrupole_body,
+                                               source, Q, half_step / source->k, quadrupole_body,
                                                effects, xt_float_or_tpsa_const_part(q[5]));
             if (status == RF_MODEL_OK)
-                status = track_rf_phase_averaged_magnet_body(q, half, source, &field, effects);
+                status = track_rf_phase_averaged_magnet_body(q, half_step, source, &field, effects);
         }
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
         if (status == RF_MODEL_OK && !reverse)

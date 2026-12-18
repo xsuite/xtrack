@@ -38,7 +38,7 @@ void track_rf_magnet_cs(xt_float_or_tpsa_arg u, xt_float_or_tpsa* cosine,
 }
 
 GPUFUN
-int track_rf_magnet_shell(const xt_float_or_tpsa state[6], xt_float_or_tpsa_arg solenoid,
+int track_rf_magnet_shell(const xt_float_or_tpsa* state, xt_float_or_tpsa_arg solenoid,
                           xt_float_or_tpsa* momentum, xt_float_or_tpsa* longitudinal) {
     if (!track_rf_vector_finite(state, 6)) return RF_MODEL_NONFINITE;
     const xt_float_or_tpsa p2 = (state[5] - 1.) * (state[5] + 1.);
@@ -54,7 +54,7 @@ int track_rf_magnet_shell(const xt_float_or_tpsa state[6], xt_float_or_tpsa_arg 
 }
 
 GPUFUN
-int track_rf_magnet_drift(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
+int track_rf_magnet_drift(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                           xt_float_or_tpsa_arg beta0, int freeze_zeta) {
     xt_float_or_tpsa p, ps;
     const int status = track_rf_magnet_shell(state, 0., &p, &ps);
@@ -68,7 +68,7 @@ int track_rf_magnet_drift(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distan
 // The exact helix in A = S (-y, x) / 2, S = Q B_z / (m c) [1/m], between two
 // planes inside the uniform field.
 GPUFUN
-int track_rf_magnet_solenoid(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
+int track_rf_magnet_solenoid(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                              xt_float_or_tpsa_arg beta0, xt_float_or_tpsa_arg solenoid,
                              int freeze_zeta) {
     const xt_float_or_tpsa px = state[3] + .5 * solenoid * state[1];
@@ -79,10 +79,10 @@ int track_rf_magnet_solenoid(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg dis
     const xt_float_or_tpsa angle = solenoid * distance / ps;
     const xt_float_or_tpsa sine = sin(angle), cosine = cos(angle), sinc = track_rf_sinc(angle);
     const xt_float_or_tpsa half_sinc = track_rf_sinc(.5 * angle);
-    const xt_float_or_tpsa half = .5 * angle * half_sinc * half_sinc;
+    const xt_float_or_tpsa cross_term = .5 * angle * half_sinc * half_sinc;
     const xt_float_or_tpsa linear = distance / ps;
-    state[0] += linear * (sinc * px + half * py);
-    state[1] += linear * (-half * px + sinc * py);
+    state[0] += linear * (sinc * px + cross_term * py);
+    state[1] += linear * (-cross_term * px + sinc * py);
     state[3] = cosine * px + sine * py - .5 * solenoid * state[1];
     state[4] = -sine * px + cosine * py + .5 * solenoid * state[0];
     if (!freeze_zeta) state[2] += distance * (state[5] / ps - 1. / beta0);
@@ -92,7 +92,7 @@ int track_rf_magnet_solenoid(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg dis
 // The exact flow of -p + P_perp^2 / (2 p) + g (x^2 - y^2) / 2, with its energy
 // derivative: the path-length terms integrate P_x(s)^2 and P_y(s)^2.
 GPUFUN
-int track_rf_magnet_quadratic(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
+int track_rf_magnet_quadratic(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                               xt_float_or_tpsa_arg beta0, xt_float_or_tpsa_arg gradient,
                               int freeze_zeta) {
     xt_float_or_tpsa p, ps;
@@ -124,7 +124,7 @@ int track_rf_magnet_quadratic(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg di
 // The exact shear of -sqrt(p^2 - P_perp^2) + p - P_perp^2 / (2 p), the drift's
 // remainder beyond the paraxial term.
 GPUFUN
-int track_rf_magnet_remainder(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
+int track_rf_magnet_remainder(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                               int freeze_zeta) {
     xt_float_or_tpsa p, ps;
     const int status = track_rf_magnet_shell(state, 0., &p, &ps);
@@ -142,7 +142,7 @@ int track_rf_magnet_remainder(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg di
 // and kinematic remainder R. Use 1 + floor(|g s^2/p0|/0.2) substeps,
 // with reference momentum p0 and body length s.
 GPUFUN
-int track_rf_magnet_quadrupole(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
+int track_rf_magnet_quadrupole(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                                xt_float_or_tpsa_arg beta0, xt_float_or_tpsa_arg gradient,
                                xt_float_or_tpsa_arg reference_momentum, int freeze_zeta,
                                const RFEffects* effects) {
@@ -169,7 +169,7 @@ int track_rf_magnet_quadrupole(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg d
 
 // Solenoid helix or split normal quadrupole body; spin from kinetic momenta.
 GPUFUN
-int track_rf_magnet_body(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg distance,
+int track_rf_magnet_body(xt_float_or_tpsa* state, xt_float_or_tpsa_arg distance,
                          xt_float_or_tpsa_arg beta0, xt_float_or_tpsa_arg solenoid,
                          xt_float_or_tpsa_arg gradient, xt_float_or_tpsa_arg reference_momentum,
                          int freeze_zeta, const RFEffects* effects) {

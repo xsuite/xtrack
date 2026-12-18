@@ -57,7 +57,7 @@ int track_rf_frozen_face(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg voltage
 }
 
 GPUFUN
-int track_rf_frozen_kick(xt_float_or_tpsa state[6], xt_float_or_tpsa_arg weight,
+int track_rf_frozen_kick(xt_float_or_tpsa* state, xt_float_or_tpsa_arg weight,
                          xt_float_or_tpsa_arg voltage, xt_float_or_tpsa_arg radial,
                          xt_float_or_tpsa_arg wave_number, xt_float_or_tpsa_arg phase,
                          xt_float_or_tpsa_arg delay, xt_float_or_tpsa_arg slowness, int inverse,

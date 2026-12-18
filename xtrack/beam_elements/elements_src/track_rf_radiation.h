@@ -8,7 +8,6 @@
 // Coherent RF and static-field radiation, applied as one collinear recoil
 // per forward cell. Recoil energies in m c^2, equivalent magnetic fields
 // in tesla, and photon energies in eV.
-#include <math.h>
 #include "xtrack/headers/track.h"
 #include "xtrack/headers/particle_states.h"
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
@@ -59,7 +58,7 @@ int track_rf_radiate_photons(const RFEffects* effects, double mass, double criti
                                double delta, double mean_loss, double* loss) {
     LocalParticle* part = effects->part;
     const double average_nphotons = mean_loss * mass / (critical * 8. / (15. * SQRT3));
-    if (!(average_nphotons >= 0. && average_nphotons < (double)INT64_MAX))
+    if (!(average_nphotons >= 0. && average_nphotons < 0x1p63))
         return RF_MODEL_ARGUMENT;
     const int64_t count = synrad_gen_photon_count(part, average_nphotons);
     if (effects->radiation_flag == 3) {
@@ -108,7 +107,7 @@ int track_rf_radiate_static(const RFEffects* effects, const RFSource* source, do
 GPUFUN
 int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, double Q,
                             const double q[6], double Z, const RFFieldPolynomials* polynomials,
-                            double solenoid, double length, double loss[5]) {
+                            double solenoid, double length, double* loss) {
     LocalParticle* part = effects->part;
     if (effects->reference_replay && part->ipart != 0) return RF_MODEL_OK;
     const double charge_ratio = LocalParticle_get_charge_ratio(part);
@@ -163,13 +162,13 @@ int track_rf_radiation_mean(const RFEffects* effects, const RFSource* source, do
 GPUFUN
 int track_rf_radiation_interval(const RFEffects* effects, const RFSource* source, double Q,
                                 const double q[6], double Z, double solenoid, double length,
-                                double loss[5]) {
+                                double* loss) {
     if (effects->reference_replay && effects->part->ipart != 0) return RF_MODEL_OK;
     if (source->forward == 0. && source->backward == 0.)
         return track_rf_radiation_mean(effects, source, Q, q, Z, NULL, solenoid, length, loss);
     const double phase_span = 2. * fabs(length * source->k)
                               * (1. / source->reference_beta + fabs(source->carrier));
-    if (!(phase_span / (.5 * PI) < (double)INT64_MAX)) return RF_MODEL_ARGUMENT;
+    if (!(phase_span / (.5 * PI) < 0x1p63)) return RF_MODEL_ARGUMENT;
     const int64_t cells = (int64_t)fmax(1., ceil(phase_span / (.5 * PI)));
     const double width = source->k * length / cells;
     const double nodes[4] = {-0.8611363115940526, -0.3399810435848563,
@@ -199,13 +198,13 @@ int track_rf_radiation_interval(const RFEffects* effects, const RFSource* source
 GPUFUN
 int track_rf_radiate_state(
     const RFEffects* effects,
-    const double q[6],
-    double canonical[6],
-    const double start[2],
+    const double* q,
+    double* canonical,
+    const double* start,
     double k,
     double solenoid,
     const RFSource* source,
-    const double mean_loss[5]
+    const double* mean_loss
 ) {
     if (!effects || effects->radiation_flag <= 0) return RF_MODEL_OK;
     LocalParticle* part = effects->part;
