@@ -8,6 +8,7 @@
 #include "xtrack/headers/track.h"
 #include "xtrack/beam_elements/elements_src/absolute_rf_phase.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_drift.h"
+#include "xtrack/beam_elements/elements_src/track_magnet_edge.h"
 #include "xtrack/beam_elements/elements_src/track_magnet_configure.h"
 #include "xtrack/beam_elements/elements_src/integrator.h"
 #include "xtrack/beam_elements/elements_src/track_rf_field.h"
@@ -59,6 +60,26 @@ typedef struct {
     RFEdgeMoments face[2];
     RFGaussCache gauss;
 } RFSourceCache;
+
+// Static multipole fringe and solenoid vector potential at an RF element face.
+GPUFUN
+void track_rf_magnet_face(
+    LocalParticle* part0,
+    const int is_exit,
+    const int backtrack,
+    const double length,
+    const int64_t order,
+    GPUGLMEM const double* knl,
+    GPUGLMEM const double* ksl,
+    const double factor_knl_ksl,
+    const double ks
+) {
+    const double knorm[] = {0., 0., 0., 0.};
+    const double kskew[] = {0., 0., 0., 0.};
+    track_magnet_edge_particles(part0, 1, is_exit, 0., knorm, kskew, 3, knl, ksl, factor_knl_ksl,
+                                order, NULL, NULL, 0., -1, ks, 0., 0., length, 0., 0., 0.,
+                                backtrack ? -1. : 1.);
+}
 
 // Automatic mesh: resolve the spatial harmonics and reference phase slip.
 // The paraxial kick error scales as (dE/E per step)^2.
@@ -1012,6 +1033,9 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
                                  int64_t integrator, int64_t radiation_flag,
                                  int64_t radiation_flag_parent,
                                  SynchrotronRadiationRecordData radiation_record,
+                                 double ks, int64_t order, GPUGLMEM const double* knl,
+                                 GPUGLMEM const double* ksl, double delta_taper,
+                                 int64_t magnet_edge_entry_active, int64_t magnet_edge_exit_active,
                                  double slice_offset) {
     RFSettings rf;
     rf.weight = weight;
@@ -1031,11 +1055,25 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
     rf.num_kicks = num_kicks;
     rf.model = model == 0 ? RF_MODEL_PHASE_RESOLVED : model;
     rf.integrator = integrator;
-    rf.ks = 0.;
-    rf.knl = rf.ksl = NULL;
-    rf.order = -1;
+    int64_t last_multipole = order;
+    while (last_multipole >= 0 && knl[last_multipole] == 0. && ksl[last_multipole] == 0.)
+        --last_multipole;
+    const int has_magnet = last_multipole >= 0 || ks != 0.;
+    rf.ks = ks;
+    rf.knl = knl;
+    rf.ksl = ksl;
+    rf.order = last_multipole >= 0 ? order : -1;
     rf.multipole_scale = 1.;
     rf.radiation_flag = radiation_flag == 10 ? radiation_flag_parent : radiation_flag;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    if (rf.order >= 0 && rf.radiation_flag) {
+        if (LocalParticle_check_track_flag(part0, XS_FLAG_SR_TAPER)) {
+            part0->ipart = 0;  // one particle when tapering
+            delta_taper = LocalParticle_get_delta(part0);
+        }
+        rf.multipole_scale += delta_taper;
+    }
+#endif
     rf.record = radiation_record;
     rf.num_harmonics = num_harmonics;
     rf.wave_numbers = wave_numbers;
@@ -1051,7 +1089,18 @@ void track_rf_harmonic_particles(LocalParticle* part0, double weight,
     if (num_kicks == 0)
         for (int64_t m = 0; m < num_harmonics; ++m)
             rf.harmonic_half_waves = fmax(rf.harmonic_half_waves, fabs(wave_numbers[m]) * length / PI);
+    const int backtrack = has_magnet && LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    const int entry = has_magnet && magnet_edge_entry_active
+        && slice_offset <= 1e-9 * length;
+    const int exit = has_magnet && magnet_edge_exit_active
+        && slice_offset + weight * length >= (1. - 1e-9) * length;
+    if (backtrack ? exit : entry)
+        track_rf_magnet_face(part0, backtrack, backtrack, length, rf.order,
+                             knl, ksl, rf.multipole_scale, ks);
     track_rf_settings_particles(part0, &rf);
+    if (backtrack ? entry : exit)
+        track_rf_magnet_face(part0, !backtrack, backtrack, length, rf.order,
+                             knl, ksl, rf.multipole_scale, ks);
 }
 
 #endif

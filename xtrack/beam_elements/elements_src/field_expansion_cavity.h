@@ -43,6 +43,13 @@ void FieldExpansionCavity_track_local_particle(FieldExpansionCavityData el, Loca
         /*radiation_flag*/        FieldExpansionCavityData_get_radiation_flag(el),
         /*radiation_flag_parent*/ 0, // not used here
         /*radiation_record*/      (SynchrotronRadiationRecordData) FieldExpansionCavityData_getp_internal_record(el, part0),
+        /*ks*/                    FieldExpansionCavityData_get_ks(el),
+        /*order*/                 FieldExpansionCavityData_get_order(el),
+        /*knl*/                   FieldExpansionCavityData_getp1_knl(el, 0),
+        /*ksl*/                   FieldExpansionCavityData_getp1_ksl(el, 0),
+        /*delta_taper*/           FieldExpansionCavityData_get_delta_taper(el),
+        /*magnet_edge_entry_active*/ FieldExpansionCavityData_get_edge_entry_active(el),
+        /*magnet_edge_exit_active*/  FieldExpansionCavityData_get_edge_exit_active(el),
         /*slice_offset*/          0.
     );
 }

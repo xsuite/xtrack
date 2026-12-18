@@ -29,6 +29,11 @@ not a peak field. The calibration speed is c for `n_cells=0`, the synchronous
 speed capped at c for pi-mode cells, and `calibration_beta * c` for
 `FieldExpansionCavity`. Inside a solenoid `px` and `py` are canonical.
 
+Set `knl`, `ksl` and `ks` on either overlap element to track static fields
+alongside the RF field. The strengths describe uniform fields along the
+parent, with multipoles integrated over its length. The magnetic face flags
+`edge_entry_active` and `edge_exit_active` are independent of the RF flags.
+
 The neutral-particle limit of the RF models is an exact drift, neglecting any
 intrinsic magnetic moment. A neutral reference (`q0=0`) cannot define nonzero
 normalized static-field strengths. A neutral particle with a charged reference

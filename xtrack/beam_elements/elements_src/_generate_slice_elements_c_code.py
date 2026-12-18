@@ -27,7 +27,7 @@ to_do = [
 ]
 
 no_edge_for = ["Cavity", "CrabCavity", "Multipole", "FieldExpansionCavity"]
-# RF elements without the magnets' static strengths; CrabCavity has no radiation.
+# RF wrappers that use num_kicks. CrabCavity has no radiation record.
 rf_parents = ["Cavity", "CrabCavity", "FieldExpansionCavity"]
 # Elements with thick slices only: a solenoid's drift slices would drop its
 # field, and an RF model has no thin slices.
@@ -272,7 +272,7 @@ for td in to_do:
         else:
             assert found_num_multipole_kicks, "Did not find num_multipole_kicks line to modify"
             assert found_radiation_record, "Did not find radiation_record line to modify"
-        # A field of space harmonics has no static fields to switch off.
+        # FieldExpansionCavity has only thick slices and no body toggle.
         assert found_enable_body or parent_class == "FieldExpansionCavity", \
             "Did not find enable_body line to modify"
 

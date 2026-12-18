@@ -104,26 +104,6 @@ void track_magnet_overlapped_cavity_body_single_particle(
     #undef MOC_STEP
 }
 
-// Full quadrupole face and solenoid vector potential, with inverse on backtrack.
-GPUFUN
-void track_magnet_overlapped_cavity_face(
-    LocalParticle* part0,
-    const int is_exit,
-    const int backtrack,
-    const double length,
-    const int64_t order,
-    GPUGLMEM const double* knl,
-    GPUGLMEM const double* ksl,
-    const double factor_knl_ksl,
-    const double ks
-) {
-    const double knorm[] = {0., 0., 0., 0.};
-    const double kskew[] = {0., 0., 0., 0.};
-    track_magnet_edge_particles(part0, 1, is_exit, 0., knorm, kskew, 3, knl, ksl, factor_knl_ksl,
-                                order, NULL, NULL, 0., -1, ks, 0., 0., length, 0., 0., 0.,
-                                backtrack ? -1. : 1.);
-}
-
 GPUFUN
 void track_magnet_overlapped_cavity_particles(
     const double weight,
@@ -196,8 +176,8 @@ void track_magnet_overlapped_cavity_particles(
     }
 
     if (backtrack ? edge_exit_active : edge_entry_active)
-        track_magnet_overlapped_cavity_face(part0, backtrack, backtrack, length, order, knl, ksl,
-                                            factor_knl_ksl_edge, ks);
+        track_rf_magnet_face(part0, backtrack, backtrack, length, order, knl, ksl,
+                             factor_knl_ksl_edge, ks);
 
     if (body_active && rf_model)
         track_rf_model_particles(part0, weight, slice_offset, length, voltage, frequency,
@@ -250,8 +230,8 @@ void track_magnet_overlapped_cavity_particles(
     }
 
     if (backtrack ? edge_entry_active : edge_exit_active)
-        track_magnet_overlapped_cavity_face(part0, !backtrack, backtrack, length, order, knl, ksl,
-                                            factor_knl_ksl_edge, ks);
+        track_rf_magnet_face(part0, !backtrack, backtrack, length, order, knl, ksl,
+                             factor_knl_ksl_edge, ks);
 }
 
 #endif  // XTRACK_TRACK_MAGNET_OVERLAPPED_CAVITY_H

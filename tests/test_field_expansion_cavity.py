@@ -97,6 +97,45 @@ def test_cavity_is_the_two_harmonic_case(species, gamma, n_cells, ratio, counter
         np.testing.assert_allclose(end, ends[0], rtol=0, atol=2e-15)
 
 
+def test_sampled_rf_with_static_fields_matches_uniform_overlap():
+    """The same RF and static fields give the same orbit, spin and loss,
+    including when the sampled cavity is tracked in thick slices."""
+    frequency = 1.3e9
+    counter_amplitude, counter_phase = .4, .7
+    theta = np.linspace(-np.pi, np.pi, 33)
+    samples = np.exp(1j * theta) + counter_amplitude * np.exp(-1j * (theta + counter_phase))
+    settings = dict(length=clight / frequency, frequency=frequency, voltage=4e6,
+                    phase=.4, integrator='_gauss-6', num_kicks=120, ks=.3,
+                    knl=[.001, .08, .3], ksl=[-.001, .03, -.1], _rf_edge_entry_active=0)
+    uniform = xt.MagnetOverlappedCavity(
+        model='_phase-resolved', counter_wave_amplitude=counter_amplitude,
+        counter_wave_phase=counter_phase, **settings)
+    sampled = xt.FieldExpansionCavity.from_samples(
+        samples, num_harmonics=1, field_table_points=0, **settings)
+    whole = xt.Line(elements=[sampled])
+    sliced = whole.copy()
+    sliced.slice_thick_elements([xt.Strategy(xt.Uniform(3, mode='thick'))])
+
+    start = xt.Particles('electron', gamma0=40., **LAUNCH, **SPIN_LAUNCH)
+    ends, losses = [], []
+    for line in (xt.Line(elements=[uniform]), whole, sliced):
+        line.particle_ref = xt.Particles('electron', gamma0=40.)
+        line.configure_spin(True)
+        line.configure_radiation(model='mean')
+        particles = start.copy()
+        line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+        assert np.all(particles.state == 1)
+        np.testing.assert_array_equal(particles.ax, 0.)
+        np.testing.assert_array_equal(particles.ay, 0.)
+        ends.append(np.array([getattr(particles, name) for name in COORDS + SPIN]))
+        losses.append(line.record_last_track.cumulative_radiated_energy[:, -1].copy())
+
+    assert np.all(losses[0] > 0.)
+    for end, loss in zip(ends[1:], losses[1:]):
+        np.testing.assert_allclose(end, ends[0], rtol=0, atol=2e-14)
+        np.testing.assert_allclose(loss, losses[0], rtol=2e-12, atol=0)
+
+
 @pytest.mark.parametrize('field, reversed, integrator', [
     ('TESLA', 0, 'adaptive'), ('harmonics', 1, 'adaptive'),
     ('harmonics', 0, '_gauss-6'), ('cell', 1, '_gauss-6')])

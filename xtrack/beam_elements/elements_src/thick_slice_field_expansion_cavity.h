@@ -52,6 +52,13 @@ void ThickSliceFieldExpansionCavity_track_local_particle(ThickSliceFieldExpansio
         /*radiation_flag*/        ThickSliceFieldExpansionCavityData_get_radiation_flag(el),
         /*radiation_flag_parent*/ ThickSliceFieldExpansionCavityData_get__parent_radiation_flag(el),
         /*radiation_record*/      (SynchrotronRadiationRecordData) ThickSliceFieldExpansionCavityData_getp_internal_record(el, part0),
+        /*ks*/                    ThickSliceFieldExpansionCavityData_get__parent_ks(el),
+        /*order*/                 ThickSliceFieldExpansionCavityData_get__parent_order(el),
+        /*knl*/                   ThickSliceFieldExpansionCavityData_getp1__parent_knl(el, 0),
+        /*ksl*/                   ThickSliceFieldExpansionCavityData_getp1__parent_ksl(el, 0),
+        /*delta_taper*/           ThickSliceFieldExpansionCavityData_get_delta_taper(el),
+        /*magnet_edge_entry_active*/ ThickSliceFieldExpansionCavityData_get__parent_edge_entry_active(el),
+        /*magnet_edge_exit_active*/  ThickSliceFieldExpansionCavityData_get__parent_edge_exit_active(el),
         /*slice_offset*/          ThickSliceFieldExpansionCavityData_get_slice_offset(el)
     );
 }

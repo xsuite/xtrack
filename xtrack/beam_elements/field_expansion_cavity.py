@@ -12,7 +12,7 @@ import xtrack as xt
 from ..base_element import BeamElement
 from ..footprint import _trapezoid
 from ..random import RandomExponential, RandomUniformAccurate
-from ._common import SynchrotronRadiationRecord, _HasIntegrator, _NOEXPR_FIELDS
+from ._common import SynchrotronRadiationRecord, _HasIntegrator, _HasKnlKsl, _NOEXPR_FIELDS
 from .cavity import (Cavity, _PHASE_RESOLVED, _PHASE_RESOLVED_UNSUPPORTED_INTEGRATORS,
                      _RADIAL_ORDER, _RADIAL_ORDERS)
 
@@ -23,7 +23,7 @@ _FEC_MODELS = {0: 'adaptive', _PHASE_RESOLVED: '_phase-resolved'}
 _FEC_MODEL_IDS = {name: index for index, name in _FEC_MODELS.items()}
 
 
-class FieldExpansionCavity(_HasIntegrator, BeamElement):
+class FieldExpansionCavity(_HasKnlKsl, _HasIntegrator, BeamElement):
 
     __doc__ = '''RF cavity whose on-axis field is a sum of space harmonics.
 
@@ -75,7 +75,15 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         `amplitudes_re` or `amplitudes_im` in place, the harmonics are summed
         directly while the table no longer matches.
 
-    Mean radiation uses the coherent Lienard power of the summed harmonics.
+    ks, knl, ksl, order
+        Static solenoid and integrated multipole strengths, uniform along the
+        cavity, in the units of MagnetOverlappedCavity. Default is zero field.
+    edge_entry_active, edge_exit_active
+        Apply the magnetic faces at the corresponding external boundaries.
+        Default is True. The RF face flags are independent.
+
+    Mean radiation uses the coherent Lienard power of the total RF and
+    static fields.
     Quantum radiation uses Cavity's local synchrotron spectrum of the total
     transverse force, with deterministic longitudinal loss. Hard faces use
     exact harmonic moments, independently of the body table. Each thick slice
@@ -88,7 +96,6 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
 
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
-    _radiation_diffusion_excluded = True
 
     isthick = True
     has_backtrack = True
@@ -116,6 +123,14 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         'model': xo.Int64,
         'integrator': xo.Int64,
         'radiation_flag': xo.Int64,
+        'ks': xo.Float64,
+        'order': xo.Int64,
+        'inv_factorial_order': xo.Float64,
+        'knl': xo.Float64[:],
+        'ksl': xo.Float64[:],
+        'edge_entry_active': xo.Field(xo.Int64, default=1),
+        'edge_exit_active': xo.Field(xo.Int64, default=1),
+        'delta_taper': xo.Float64,
         'radial_order': xo.Field(xo.Int64, default=_RADIAL_ORDER),
         '_rf_edge_entry_active': xo.Field(xo.Int64, default=1),
         '_rf_edge_exit_active': xo.Field(xo.Int64, default=1),
@@ -135,6 +150,7 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         'harmonic': '_harmonic',
         'lag': '_lag',
         'radial_order': '_radial_order',
+        'order': '_order',
     }
 
     # The table is derived: it is rebuilt from its size on loading.
@@ -149,6 +165,10 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
     frequency = Cavity.frequency
     harmonic = Cavity.harmonic
     lag = Cavity.lag
+
+    @property
+    def _radiation_diffusion_excluded(self):
+        return self.voltage != 0.
 
     def __init__(self, **kwargs):
         if '_xobject' in kwargs and kwargs['_xobject'] is not None:
@@ -194,6 +214,9 @@ class FieldExpansionCavity(_HasIntegrator, BeamElement):
         kwargs['amplitudes_im'] = amplitudes.imag.copy()
         kwargs['field_table'] = 2 * _FIELD_TABLE_JETS * points
         kwargs['field_table_key'] = 1 + 3 * len(wave_numbers)
+        order = kwargs.pop('order', 5)
+        kwargs.update(self._prepare_multipolar_params(
+            order, knl=kwargs.pop('knl', None), ksl=kwargs.pop('ksl', None)))
 
         self.xoinitialize(**kwargs)
         self._build_field_table()
