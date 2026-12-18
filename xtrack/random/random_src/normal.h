@@ -19,6 +19,9 @@ GPUFUN
 double RandomNormal_generate(LocalParticle* part){
     double x1 = RandomUniform_generate(part);
     while(x1==0.0){
+        if (LocalParticle_get_state(part) <= 0) {
+            return 0.0;
+        }
         x1 = RandomUniform_generate(part);
     }
     x1 = sqrt(-2.0*log(x1));

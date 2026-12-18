@@ -524,6 +524,10 @@ class LineSegmentMap(BeamElement):
         super().__init__(**nargs)
 
     @property
+    def needs_rng(self):
+        return bool(self.uncorrelated_gauss_noise or self.correlated_gauss_noise)
+
+    @property
     def absolute_time(self):
         return self._absolute_time
 

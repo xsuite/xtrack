@@ -125,3 +125,42 @@ def test_line_segment_map_absolute_time_survives_serialization():
                                 longitudinal_mode='nonlinear', voltage_rf=[1e5], frequency_rf=[4e8],
                                 phase_rf=[0.], absolute_time=True)
     assert xt.LineSegmentMap.from_dict(segment.to_dict()).absolute_time == 1
+
+
+@for_all_test_contexts
+def test_line_segment_map_with_gaussian_noise_initializes_rng(test_context):
+    ctx2np = test_context.nparray_from_context_array
+
+    m_plain = xt.LineSegmentMap(qx=0.1, qy=0.2, betx=1., bety=1.)
+    assert not m_plain.needs_rng
+    line_plain = xt.Line(elements=[m_plain])
+    line_plain.particle_ref = xt.Particles(p0c=1e9)
+    line_plain.build_tracker(_context=test_context)
+    assert not line_plain._needs_rng
+
+    for kwargs in (
+        dict(gauss_noise_matrix=np.diag([1e-12] * 6)),
+        dict(gauss_noise_ampl_x=1e-6),
+    ):
+        m = xt.LineSegmentMap(qx=0.1, qy=0.2, betx=1., bety=1., **kwargs)
+        assert m.needs_rng
+        assert m.copy().needs_rng
+
+        # Line tracking initializes RNG automatically
+        line = xt.Line(elements=[m])
+        line.particle_ref = xt.Particles(p0c=1e9)
+        line.build_tracker(_context=test_context)
+        assert line._needs_rng
+        p = line.build_particles(x=[0.0])
+        assert not p._has_valid_rng_state()
+        line.track(p, num_turns=5)
+        assert p._has_valid_rng_state()
+        assert np.all(ctx2np(p.state) == 1)
+
+        # Standalone element tracking also initializes RNG automatically
+        m_single = xt.LineSegmentMap(_context=test_context, qx=0.1, qy=0.2, betx=1., bety=1., **kwargs)
+        p_single = xt.Particles(_context=test_context, p0c=1e9, x=[0.0])
+        assert not p_single._has_valid_rng_state()
+        m_single.track(p_single)
+        assert p_single._has_valid_rng_state()
+        assert np.all(ctx2np(p_single.state) == 1)
