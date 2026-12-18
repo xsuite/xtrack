@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 import xobjects as xo
 from scipy.constants import c as clight
+from scipy.spatial.transform import Rotation
 
 import xtrack as xt
 from xobjects.test_helpers import allow_kernel_compilation, for_all_test_contexts
@@ -86,6 +87,51 @@ def assert_spin_matches_reference(particles, truth, model, reversed=False):
         tolerance *= 3.
     for name in ('spin_x', 'spin_y', 'spin_z'):
         xo.assert_allclose(getattr(particles, name), getattr(truth, name), rtol=0, atol=tolerance)
+
+
+def test_paraxial_spin_magnus_axial_commutator():
+    """Ordered transverse precession gives an axial rotation at second order."""
+    gamma = 2.
+    ref = xt.Particles('electron', gamma0=gamma)
+    beta = ref.beta0[0]
+    p = ref.p0c[0] / ref.mass0
+    h = np.pi * beta
+    k = 2 * np.pi * FREQUENCY / clight
+    rf = xt.Cavity(length=h / k, frequency=FREQUENCY, n_cells=1, num_kicks=1,
+                   model='_phase-resolved-paraxial', counter_wave_amplitude=0.,
+                   _rf_edge_entry_active=False, _rf_edge_exit_active=False)
+    line = xt.Line(elements=[rf], particle_ref=ref)
+    line.configure_spin(True)
+    # Same radius and transverse momentum, with and without angular momentum.
+    X = np.repeat([0., .01], 3)
+    Y = np.repeat([.01, 0.], 3)
+    U = .01
+    pz = np.sqrt(p**2 - U**2)
+    # At the midpoint the synchronous wave is at the E_z zero crossing.
+    zeta = .5 * rf.length * (p / pz - 1.)
+    axis = np.tile(np.eye(3), (1, 2))
+    strength = .05
+    angles = []
+    for scale in (1., -1.):
+        alpha = scale * strength
+        rf.voltage = alpha * ref.mass0 * h
+        # Set the body entrance energy to gamma after the open-plane gauge shift.
+        phase_in = .5 * np.pi - k * zeta / beta
+        phi = -alpha * (X**2 + Y**2) * np.sin(phase_in) / (4 * beta)
+        particles = line.build_particles(
+            x=X / k, y=Y / k, px=U / p, zeta=zeta,
+            ptau=-phi / p, spin_x=axis[0], spin_y=axis[1], spin_z=axis[2])
+        line.track(particles)
+        assert np.all(particles.state == 1)
+        spin = np.array([particles.spin_x, particles.spin_y, particles.spin_z])
+        matrices = spin.reshape(3, 2, 3).transpose(1, 0, 2)
+        angles.append(Rotation.from_matrix(matrices).as_rotvec()[:, 2])
+
+    # Integrate the cross product of the rates rho (Y, -X - tau U/p)
+    # at two ordered points. Averaging the two signs isolates the even term.
+    rho = strength * (1 / (gamma + 1) - 1 / gamma) / (2 * beta)
+    expected = Y[::3] * U * rho**2 * h**3 / (12 * p)
+    np.testing.assert_allclose(.5 * (angles[0] + angles[1]), expected, rtol=0, atol=2e-12)
 
 
 @for_all_test_contexts

@@ -504,10 +504,13 @@ void track_rf_paraxial_spin_step(const RFEffects* effects, const RFMagnusStep* s
     double theta[3] = {0., 0., 0.};
     for (int i = 0; i < RF_MAGNUS_NODES; ++i) {
         double cum_rate[6] = {0., 0., 0., 0., 0., 0.}, cum_gw[3][6];
+        double cum_wx = 0., cum_wy = 0.;
         for (int a3 = 0; a3 < 3; ++a3)
             for (int j = 0; j < 6; ++j) cum_gw[a3][j] = 0.;
         for (int l = 0; l < RF_MAGNUS_NODES; ++l) {
             const double s = integral[i][l] * half_width;
+            cum_wx += s * w[0][l];
+            cum_wy += s * w[1][l];
             for (int j = 0; j < 6; ++j) {
                 cum_rate[j] += s * rate[j][l];
                 for (int a3 = 0; a3 < 3; ++a3) cum_gw[a3][j] += s * gw[a3][j][l];
@@ -519,6 +522,8 @@ void track_rf_paraxial_spin_step(const RFEffects* effects, const RFMagnusStep* s
                 second += gw[a3][j][i] * cum_rate[j] - cum_gw[a3][j] * rate[j][i];
             theta[a3] += step->weight[i] * (w[a3][i] + .5 * second);
         }
+        // Axial spin commutator w x int(w), retained through quadratic order.
+        theta[2] += .5 * step->weight[i] * (w[0][i] * cum_wy - w[1][i] * cum_wx);
     }
     track_rf_spin_rotate(effects->spin, sign * theta[0], sign * theta[1], sign * theta[2]);
 }
