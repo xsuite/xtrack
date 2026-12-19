@@ -99,6 +99,13 @@ def _rms(position):
     return np.sqrt(np.mean(np.square(position)))
 
 
+def _monitor_reading(readings, name, plane):
+    # A dict keyed by monitor name, or a table with name, x and y columns
+    if isinstance(readings, dict):
+        return readings[name][plane]
+    return readings[plane, name]
+
+
 def _build_response_matrix(tw, monitor_names, corrector_names,
                            mode='closed', plane=None):
 
@@ -274,10 +281,21 @@ class OrbitCorrectionSinglePlane:
 
     def correct(self, n_iter='auto', n_micado=None, n_singular_values=None,
                 rcond=None, stop_iter_factor=0.1, verbose=True, _tw_orbit=None,
-                corrector_limits=None):
+                corrector_limits=None, readings=None):
 
         if _tw_orbit is not None and n_iter !=1:
             raise ValueError('`_tw_orbit` can only be used with `n_iter=1`')
+
+        if readings is not None:
+            if n_iter not in ('auto', 1):
+                raise ValueError('`readings` are out of date once a correction is '
+                                 'applied: measure again to iterate')
+            n_iter = 1
+            readings = np.asarray(readings, dtype=float)
+            if (readings.shape != (len(self.monitor_names),)
+                    or not np.isfinite(readings).all()):
+                raise ValueError('`readings` must be finite, one per monitor, '
+                                 'in the order of `monitor_names`')
 
         assert n_iter == 'auto' or np.isscalar(n_iter)
         if n_iter == 'auto':
@@ -290,7 +308,8 @@ class OrbitCorrectionSinglePlane:
         i_iter = 0
         while True:
             try:
-                position = self._measure_position(tw_orbit=_tw_orbit)
+                position = (readings if readings is not None
+                            else self._measure_position(tw_orbit=_tw_orbit))
             except xt.twiss.ClosedOrbitSearchError:
                 raise RuntimeError('Closed orbit not found. '
                     'Please use the `thread(...)` method to obtain a first guess, '
@@ -322,7 +341,7 @@ class OrbitCorrectionSinglePlane:
                 relative_limits = (corrector_limits[0] - current_correction,
                                          corrector_limits[1] - current_correction)
 
-        if _tw_orbit is None:
+        if _tw_orbit is None and readings is None:
             position = self._measure_position()
             self._position_after = position
             if verbose:
@@ -603,10 +622,15 @@ class TrajectoryCorrection:
 
     def correct(self, planes=None, n_micado=None, n_singular_values=None,
                 rcond=None, n_iter='auto', verbose=True, stop_iter_factor=0.1,
-                tol_position_rms=1e-10, delta0=None, tol_position_std=None):
+                tol_position_rms=1e-10, delta0=None, readings=None,
+                tol_position_std=None):
 
         '''
         Correct the trajectory in the horizontal and/or vertical plane.
+
+        By default the positions at the monitors are computed from Twiss of
+        the line. With `readings`, measured positions are used instead, for
+        example BPM records from tracking.
 
         Parameters
         ----------
@@ -638,6 +662,11 @@ class TrajectoryCorrection:
         delta0 : float or None
             Closed-orbit momentum deviation used when recomputing the orbit
             during iterative correction. Cannot be supplied with method='6d'.
+        readings : dict or Table, optional
+            Measured monitor readings keyed by monitor name, e.g.
+            ``{'bpm.1': {'x': 1e-4, 'y': -2e-5}}``, or a table with `name`,
+            `x` and `y` columns. One step is applied, as the readings are out
+            of date after it.
         tol_position_std : float
             Deprecated, use `tol_position_rms`.
 
@@ -682,6 +711,29 @@ class TrajectoryCorrection:
             planes = 'xy'
         assert planes in ['x', 'y', 'xy']
 
+        if readings is not None:
+            if n_iter not in ('auto', 1):
+                raise ValueError('`readings` are out of date once a correction is '
+                                 'applied: measure again to iterate')
+            if delta0 is not None:
+                raise ValueError('`delta0` cannot be used with `readings`, which '
+                                 'include the momentum offset of the beam')
+            # Per-plane arrays in the monitor order of each correction
+            by_plane = {}
+            for plane in planes:
+                correction = getattr(self, f'{plane}_correction')
+                if correction is None:
+                    continue
+                values = []
+                for nn in correction.monitor_names:
+                    try:
+                        values.append(_monitor_reading(readings, nn, plane))
+                    except (KeyError, NameError):
+                        raise ValueError(f'No reading in plane {plane} for '
+                                         f'monitor {nn}') from None
+                by_plane[plane] = np.array(values, dtype=float)
+            readings = by_plane
+
         i_iter = 0
         stop_x = self.x_correction is None or 'x' not in planes
         stop_y = self.y_correction is None or 'y' not in planes
@@ -694,7 +746,10 @@ class TrajectoryCorrection:
         if self.y_correction is not None:
             a_correction = self.y_correction
 
-        tw_orbit = a_correction._get_tw_orbit(delta0=delta0)
+        if readings is None:
+            tw_orbit = a_correction._get_tw_orbit(delta0=delta0)
+        else:
+            tw_orbit = None
 
         while True:
 
@@ -709,7 +764,8 @@ class TrajectoryCorrection:
                             n_singular_values=n_singular_values_x,
                             rcond=rcond_x, verbose=False, n_iter=1,
                             _tw_orbit=tw_orbit,
-                            corrector_limits=relative_limits_x)
+                            corrector_limits=relative_limits_x,
+                            readings=None if readings is None else readings['x'])
 
             if self.y_correction is not None and 'y' in planes:
                 relative_limits_y = self.y_correction.corrector_limits
@@ -721,7 +777,17 @@ class TrajectoryCorrection:
                             n_singular_values=n_singular_values_y,
                             rcond=rcond_y, verbose=False, n_iter=1,
                             _tw_orbit=tw_orbit,
-                            corrector_limits=relative_limits_y)
+                            corrector_limits=relative_limits_y,
+                            readings=None if readings is None else readings['y'])
+
+            if readings is not None:
+                if verbose:
+                    _print('Correction from readings, rms: ' + ', '.join(
+                        f'{plane} {_rms(correction._position_before):.2e}'
+                        for plane, correction in (('x', self.x_correction),
+                                                  ('y', self.y_correction))
+                        if correction is not None and plane in planes))
+                break
 
             tw_orbit_prev = tw_orbit
             tw_orbit = a_correction._get_tw_orbit(delta0=delta0)
