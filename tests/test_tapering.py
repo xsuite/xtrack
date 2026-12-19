@@ -374,3 +374,28 @@ def test_phase_compensation_invalid_selection(selection):
     line.build_tracker()
     with pytest.raises(ValueError, match='taper'):
         line.compensate_radiation_energy_loss(taper_magnets=selection)
+
+
+def test_phase_compensation_with_other_rf_like_elements():
+    # Elements such as ACDipole (lag) and CrabCavity (phase_taper, lag,
+    # frequency) share attribute names with Cavity. They must not change
+    # the cavity settings found by the compensation.
+    line = _make_line_for_phase_compensation()
+    line.compensate_radiation_energy_loss(verbose=False)
+    cavities = ['rf', 'rf1', 'rf2a', 'rf2b', 'rf3']
+    expected = {name: line[name].phase_taper for name in cavities}
+
+    tt = line.get_table()
+    s_insert = tt.rows[tt.element_type == 'Drift'].s[1]
+    line.env.elements['acd'] = xt.ACDipole(plane='x')
+    line.env.elements['crab'] = xt.CrabCavity(
+        crab_voltage=0, frequency=400e6, phase_taper=.31)
+    line.insert(['acd', 'crab'], at=s_insert)
+    line.configure_radiation(model='mean')
+    line.compensate_radiation_energy_loss(verbose=False)
+
+    for name in cavities:
+        xo.assert_allclose(line[name].phase_taper, expected[name],
+                           rtol=0, atol=1e-9)
+    assert line['crab'].phase_taper == .31
+    assert line['acd'].lag == 0
