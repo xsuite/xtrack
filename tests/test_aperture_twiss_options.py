@@ -71,6 +71,22 @@ def test_aperture_plot_twiss_options_without_rf(plot, sigmas):
     assert all(ax.lines for ax in figure.axes)
 
 
+def test_transverse_plot_without_optics():
+    Figure = pytest.importorskip('matplotlib.figure').Figure
+
+    line = xt.Line(elements={'d': xt.Drift(length=2.)})
+    aperture = line.aperture
+    aperture.new_profile('section', 'Rectangle', max_x=.002, max_y=.001)
+    aperture.new_element_pipe('d', 'section')
+    aperture.pipe_positions['d'].shift_y = .0005
+
+    ax = aperture.plot_transverse(s_positions=[1.], show_envelope=False,
+                                  ax=Figure().subplots())
+    assert len(ax.lines) == 1
+    cut = aperture.get_cross_sections_at_s([1.]).cross_section[0]
+    np.testing.assert_array_equal(ax.lines[0].get_xydata(), cut)
+
+
 def test_aperture_twiss_options_initial_conditions():
     line = _make_line_without_rf()
     aperture = line.aperture
