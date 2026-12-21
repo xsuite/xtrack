@@ -3064,6 +3064,32 @@ def test_cross_sections_at_s_wraps_profile_neighbours_on_ring(test_context):
 
 
 @for_all_test_contexts(excluding=('ContextPyopencl', 'ContextCupy'))
+def test_cross_sections_progress_respects_setting(test_context, capfd):
+    env = xt.Environment()
+    line = env.new_line(components=[env.new('d', xt.Drift, length=10.)])
+    ap = line.aperture
+    ap.context = test_context
+    ap._with_progress = False
+    ap.num_profile_points = 32
+    ap.new_profile('round', Circle, radius=.03)
+    ap.new_element_pipe('d', 'round')
+    ap.build_model()
+    positions = np.linspace(.1, 9.9, 257)
+    ap.get_cross_sections_at_s([5.])
+    capfd.readouterr()
+    quiet = ap.get_cross_sections_at_s(positions)
+    assert 'Interpolating profiles:' not in capfd.readouterr().out
+    ap._with_progress = True
+    loud = ap.get_cross_sections_at_s(positions)
+    messages = capfd.readouterr().out.splitlines()
+    percentages = [int(row.split(': ')[1].rstrip('%')) for row in messages
+                   if row.startswith('Interpolating profiles:')]
+    assert percentages[-1] == 100
+    assert percentages == sorted(set(percentages))
+    np.testing.assert_array_equal(loud.cross_section, quiet.cross_section)
+
+
+@for_all_test_contexts(excluding=('ContextPyopencl', 'ContextCupy'))
 def test_cross_sections_at_s_compare_straight_curved(test_context):
     env = xt.Environment()
     angle = np.deg2rad(35.0)

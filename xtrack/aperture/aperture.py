@@ -1841,6 +1841,7 @@ class LineAperture:
             profile_polygons=self._profile_polygons,
             aperture_bounds=self._aperture_bounds,
             survey=self._survey_data,
+            with_progress=bool(self._with_progress),
             cross_sections=cross_sections,
             tol_r=tol_r,
             tol_x=tol_x,

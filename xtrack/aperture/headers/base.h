@@ -20,6 +20,28 @@ typedef double float_type;
 #endif
 #endif
 
+#ifdef XO_CONTEXT_CPU
+#include <stdio.h>
+
+static inline void report_progress(const char* label, const uint32_t completed,
+                                   const uint32_t total, int* reported_percent)
+{
+    const int percent = 100ULL * completed / total;
+    const int previous_percent = 100ULL * (completed - 1) / total;
+    if (percent == previous_percent && completed != total)
+        return;
+
+    IF_OMP_PRAGMA("omp critical(aperture_progress)")
+    {
+        if (percent > *reported_percent) {
+            *reported_percent = percent;
+            printf("%s: %d%%\r", label, percent);
+            fflush(stdout);
+        }
+    }
+}
+#endif
+
 
 typedef struct {
     float_type x;

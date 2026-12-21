@@ -56,6 +56,7 @@ void cross_sections_at_s(
     const ProfilePolygons,
     const ApertureBounds,
     const SurveyData,
+    const int8_t with_progress,
     float_type* cross_sections,
     float_type* tol_r,
     float_type* tol_x,
@@ -440,6 +441,7 @@ void cross_sections_at_s(
     const ProfilePolygons profile_polys,
     const ApertureBounds bounds,
     const SurveyData survey,
+    const int8_t with_progress,
     float_type* cross_sections,
     float_type* tol_r,
     float_type* tol_x,
@@ -455,7 +457,8 @@ void cross_sections_at_s(
     const uint32_t len_points = ProfilePolygons_get_len_points(profile_polys);
 
     #ifdef XO_CONTEXT_CPU
-        int completed = 0;
+        uint32_t completed = 0;
+        int reported_percent = -1;
     #endif
 
     int64_t bound_idx = -1;
@@ -485,13 +488,18 @@ void cross_sections_at_s(
         );
 
         #ifdef XO_CONTEXT_CPU
-            printf("Interpolating profiles: %d%%\r", 100 * (++completed) / num_cross_sections);
-            fflush(stdout);
+            if (with_progress) {
+                uint32_t completed_now;
+                IF_OMP_PRAGMA("omp atomic capture")
+                completed_now = ++completed;
+                report_progress("Interpolating profiles", completed_now,
+                                num_cross_sections, &reported_percent);
+            }
         #endif
     }
 
     #ifdef XO_CONTEXT_CPU
-        printf("\n");
+        if (with_progress) printf("\n");
     #endif
 }
 

@@ -873,6 +873,7 @@ class LineApertureModel(xo.Struct):
                 xo.Arg(ProfilePolygons, name='profile_polygons'),
                 xo.Arg(ApertureBounds, name='aperture_bounds'),
                 xo.Arg(SurveyData, name='survey'),
+                xo.Arg(xo.Int8, name='with_progress'),
                 xo.Arg(FloatType, pointer=True, name='cross_sections'),
                 xo.Arg(FloatType, pointer=True, name='tol_r'),
                 xo.Arg(FloatType, pointer=True, name='tol_x'),
@@ -1065,6 +1066,7 @@ class LineApertureModel(xo.Struct):
         min_y=None,
         max_y=None,
         aperture_env=None,
+        with_progress=True,
         **kwargs,
     ) -> None:
         aperture_env = aperture_env or self._aperture_env
@@ -1072,6 +1074,7 @@ class LineApertureModel(xo.Struct):
         self._context.kernels.cross_sections_at_s(
             model=self,
             aperture_env=aperture_env,
+            with_progress=with_progress,
             is_convex=is_convex,
             min_x=min_x,
             max_x=max_x,
