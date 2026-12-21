@@ -2976,6 +2976,42 @@ def test_cross_sections_at_s_returns_axis_extents(test_context):
 
 
 @for_all_test_contexts(excluding=('ContextPyopencl', 'ContextCupy'))
+def test_cross_sections_independent_of_query_order(test_context):
+    env = xt.Environment()
+    env.new('b', xt.Bend, length=1., angle=.2)
+    env.new('d', xt.Drift, length=1.)
+    line = env.new_line(components=['b', 'd'])
+    ap = line.aperture
+    ap.context = test_context
+    ap.new_profile('small', Circle, radius=.03)
+    ap.new_profile('large', Circle, radius=.04)
+    ap.new_element_pipe('b', 'small')
+    ap.new_element_pipe('d', 'large')
+    ap.build_model()
+    positions = [1.8, .2, 1.8, .7, .2, 0., 2., .4,
+                 1. + 2e-6, 1. - .5e-6, np.nan, .2, 2.1, .3]
+    sections = ap.get_cross_sections_at_s(positions, extents=True)
+    np.testing.assert_array_equal(sections.s, positions)
+    for i, position in enumerate(positions):
+        expected = ap.get_cross_sections_at_s([position], extents=True)
+        for column in ('pose', 'cross_section', 'min_x', 'max_x', 'min_y',
+                       'max_y', 'tol_r', 'tol_x', 'tol_y'):
+            np.testing.assert_allclose(sections[column][i], expected[column][0],
+                                       rtol=0, atol=1e-12)
+
+    line, model = _make_pipe_table_test_ring(
+        test_context, extra_pipe_positions=[('pipe_before_regular', 'bend::0', 0.)])
+    ap = Aperture(line, model, context=test_context, _skip_validity_check=True)
+    positions = [line.get_length() - 1., 1., 50., 1.]
+    sections = ap.get_cross_sections_at_s(positions)
+    for i, position in enumerate(positions):
+        expected = ap.get_cross_sections_at_s([position])
+        np.testing.assert_allclose(sections.pose[i], expected.pose[0], atol=1e-12, rtol=0)
+        np.testing.assert_allclose(sections.cross_section[i], expected.cross_section[0],
+                                   atol=1e-12, rtol=0)
+
+
+@for_all_test_contexts(excluding=('ContextPyopencl', 'ContextCupy'))
 def test_cross_sections_at_s_invalid_section_has_nan_polygon_and_extents(test_context):
     env = xt.Environment()
     line = env.new_line(name='line', components=[env.new('drift', xt.Drift, length=3.0)])
