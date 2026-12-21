@@ -2379,11 +2379,25 @@ class LineAperture:
     def _build_aperture_bounds(self, check_validity=True, with_progress=True):
         # Pre-allocate the cross-sections with the correct sizes
         num_points = self.num_profile_points
-        num_cross_sections = sum(len(self._model.pipe_for_position(pipe_pos).positions) for pipe_pos in self._model.pipe_positions)
+        # Each placement contributes one bound per profile in its pipe.
+        pipe_indices = np.array(
+            [placement.pipe_index for placement in self._model.pipe_positions],
+            dtype=np.int64)
+        used_pipes, pipe_for_placement = np.unique(pipe_indices, return_inverse=True)
+        positions_per_pipe = np.array(
+            [len(self._model.pipes[i].positions) for i in used_pipes], dtype=np.int64)
+        bounds_per_placement = positions_per_pipe[pipe_for_placement]
+        num_cross_sections = int(bounds_per_placement.sum())
+
+        # Subtract each placement's first bound to recover its local profile index.
+        placement_starts = np.cumsum(bounds_per_placement) - bounds_per_placement
+        start_by_bound = np.repeat(placement_starts, bounds_per_placement)
         self._aperture_bounds = ApertureBounds(
             count=num_cross_sections,
-            pipe_position_indices=num_cross_sections,
-            profile_position_indices=num_cross_sections,
+            pipe_position_indices=np.repeat(
+                np.arange(len(bounds_per_placement), dtype=np.uint32),
+                bounds_per_placement),
+            profile_position_indices=(np.arange(num_cross_sections) - start_by_bound).astype(np.uint32),
             s_positions=num_cross_sections,
             s_start=num_cross_sections,
             s_end=num_cross_sections,
@@ -2398,20 +2412,6 @@ class LineAperture:
             points=(num_profile_polys, num_points),
             _context=self.context,
         )
-
-        cross_section_indices = range(num_cross_sections)
-        if with_progress:
-            cross_section_indices = progress(
-                cross_section_indices, desc='Building cross-sections',
-                total=num_cross_sections)
-        cross_section_idx_iter = iter(cross_section_indices)
-
-        for pipe_pos_idx, pipe_pos in enumerate(cast(Iterable[PipePosition], self._model.pipe_positions)):
-            pipe = self._model.pipe_for_position(pipe_pos)
-            for profile_pos_idx, profile_pos in enumerate(cast(Iterable[ProfilePosition], pipe.positions)):
-                idx = next(cross_section_idx_iter)
-                self._aperture_bounds.pipe_position_indices[idx] = pipe_pos_idx
-                self._aperture_bounds.profile_position_indices[idx] = profile_pos_idx
 
         # Fill profile polygons before the bounds kernel reads them. On CPU,
         # each slice is a contiguous numpy view; GPU support needs context arrays.
