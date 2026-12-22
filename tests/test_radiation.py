@@ -412,6 +412,146 @@ def test_radiation_analysis_preserves_loss_at_line_boundary():
     xo.assert_allclose(cycled.energy_loss, tw.energy_loss, rtol=1e-6, atol=0.)
 
 
+def test_equilibrium_emittance_full_matches_lyapunov(monkeypatch):
+    from scipy.linalg import solve_discrete_lyapunov
+    import xtrack.twiss.radiation as rad_mod
+
+    def rot2d(phi):
+        return np.array([[np.cos(phi), np.sin(phi)],
+                         [-np.sin(phi), np.cos(phi)]])
+
+    rng = np.random.default_rng(42)
+    n_elem = 20
+    n = n_elem + 1
+
+    # Coupled, damped 6x6 element-by-element maps with periodic frame twist.
+    RR_ebe = np.zeros((n, 6, 6))
+    RR_ebe[0] = np.eye(6)
+    A_base = np.eye(6)
+    A_base[0, 0] = np.sqrt(20.0)
+    A_base[1, 1] = 1.0 / np.sqrt(20.0)
+    A_base[1, 0] = -0.3
+    A_base[2, 2] = np.sqrt(10.0)
+    A_base[3, 3] = 1.0 / np.sqrt(10.0)
+    A_base[3, 2] = 0.2
+    A_base[4, 4] = np.sqrt(50.0)
+    A_base[5, 5] = 1.0 / np.sqrt(50.0)
+    A_base[0, 5] = 1.5
+    A_base[1, 5] = 0.08
+    A_base[4, 0] = -0.08
+    A_base[4, 1] = -1.5
+    A_base[0, 2] = 0.06
+    A_base[1, 3] = 0.06
+    A_base_inv = np.linalg.inv(A_base)
+
+    for ii in range(n_elem):
+        D_blk = np.zeros((6, 6))
+        D_blk[0:2, 0:2] = np.exp(-0.011 / n_elem) * rot2d(2 * np.pi * 0.23 / n_elem)
+        D_blk[2:4, 2:4] = np.exp(-0.012 / n_elem) * rot2d(2 * np.pi * 0.37 / n_elem)
+        D_blk[4:6, 4:6] = np.exp(-0.022 / n_elem) * rot2d(2 * np.pi * 0.04 / n_elem)
+        G = np.eye(6)
+        G[0, 5] = 0.4 * np.sin(2 * np.pi * ii / n_elem)
+        G[2, 5] = 0.1 * np.cos(2 * np.pi * ii / n_elem)
+        G_next = np.eye(6)
+        G_next[0, 5] = 0.4 * np.sin(2 * np.pi * (ii + 1) / n_elem)
+        G_next[2, 5] = 0.1 * np.cos(2 * np.pi * (ii + 1) / n_elem)
+        R_ii = G_next @ A_base @ D_blk @ A_base_inv @ np.linalg.inv(G)
+        RR_ebe[ii + 1] = R_ii @ RR_ebe[ii]
+
+    # Periodic non-zero slopes/ptau exercise the TT/TTinv frame transform.
+    ang = np.linspace(0.0, 2.0 * np.pi, n)
+    kin_px = 0.01 * np.sin(ang) + 0.003
+    kin_py = 0.008 * np.cos(ang) - 0.002
+    ptau = 0.004 * np.sin(2.0 * ang) - 0.001
+
+    dl = np.full(n_elem, 10.0)
+    n_dot = rng.uniform(0.0, 1e-6, size=n_elem)
+    n_dot[3] = 0.0
+
+    TT = np.zeros_like(RR_ebe)
+    TT[:, 0, 0] = 1.0
+    TT[:, 1, 1] = 1.0 - ptau
+    TT[:, 1, 5] = -kin_px
+    TT[:, 2, 2] = 1.0
+    TT[:, 3, 3] = 1.0 - ptau
+    TT[:, 3, 5] = -kin_py
+    TT[:, 4, 4] = 1.0
+    TT[:, 5, 5] = 1.0
+    TTinv = np.linalg.inv(TT)
+    TTinv0 = np.broadcast_to(TTinv[0:1], TTinv.shape).copy()
+    RR_hat = TT @ RR_ebe @ TTinv0
+    RR_hat_inv = np.linalg.inv(RR_hat)
+    M = RR_hat[-1]
+    d_delta_sq = n_dot * dl / clight
+    DSigma = np.zeros_like(RR_hat)
+    DSigma[:-1, 5, 5] = d_delta_sq
+
+    D_fwd = np.zeros((6, 6))
+    for ii in range(n_elem):
+        if d_delta_sq[ii] > 0:
+            to_end = M @ RR_hat_inv[ii]
+            D_fwd += to_end @ DSigma[ii] @ to_end.T
+
+    S_fwd_hat = solve_discrete_lyapunov(M, D_fwd)
+    S_fwd = TTinv[0] @ S_fwd_hat @ TTinv[0].T
+    _, W_inv, _, _ = xt.linear_normal_form.get_linear_normal_form(M)
+    Sn_fwd = W_inv @ S_fwd_hat @ W_inv.T
+    ex_fwd, ey_fwd, ez_fwd = (
+        0.5 * (Sn_fwd[0, 0] + Sn_fwd[1, 1]),
+        0.5 * (Sn_fwd[2, 2] + Sn_fwd[3, 3]),
+        0.5 * (Sn_fwd[4, 4] + Sn_fwd[5, 5]),
+    )
+
+    class _DummyParticleObj:
+        beta0 = np.array([1.0])
+        gamma0 = np.array([25e9 / xt.ELECTRON_MASS_EV])
+
+    class _DummyParticle:
+        _xobject = _DummyParticleObj()
+
+    class _DummyTwiss(dict):
+        particle_on_co = _DummyParticle()
+
+    dummy_tw = _DummyTwiss(
+        kin_px=kin_px, kin_py=kin_py, ptau=ptau,
+        name=np.array([f'e{ii}' for ii in range(n)]),
+    )
+    monkeypatch.setattr(
+        rad_mod,
+        '_extract_sr_distribution_properties',
+        lambda tw: {
+            'n_dot_delta_kick_sq_ave': np.concatenate([n_dot, [0.0]]),
+            'dl_radiation': np.concatenate([dl, [0.0]]),
+            'hx': np.zeros(n),
+            'hy': np.zeros(n),
+            'h0x': np.zeros(n),
+            'h0y': np.zeros(n),
+        },
+    )
+
+    res = rad_mod._get_equilibrium_emittance_full(dummy_tw, RR_ebe, 'full')
+    xo.assert_allclose(res['eq_gemitt_x'], ex_fwd, rtol=1e-10, atol=0.0)
+    xo.assert_allclose(res['eq_gemitt_y'], ey_fwd, rtol=1e-10, atol=0.0)
+    xo.assert_allclose(res['eq_gemitt_zeta'], ez_fwd, rtol=1e-10, atol=0.0)
+
+    Sigma = np.asarray(res['eq_beam_covariance_matrix']['Sigma'])
+    S0_hat = TT[0] @ Sigma[0] @ TT[0].T
+    xo.assert_allclose(
+        S0_hat - M @ S0_hat @ M.T, D_fwd, rtol=1e-10, atol=1e-12 * np.linalg.norm(D_fwd))
+    xo.assert_allclose(
+        Sigma[0], S_fwd, rtol=1e-10, atol=1e-12 * np.linalg.norm(S_fwd))
+    xo.assert_allclose(
+        Sigma[-1], Sigma[0], rtol=1e-10, atol=1e-12 * np.linalg.norm(Sigma[0]))
+
+    for ii in range(n_elem):
+        S_ii_hat = TT[ii] @ Sigma[ii] @ TT[ii].T
+        S_next_hat = TT[ii + 1] @ Sigma[ii + 1] @ TT[ii + 1].T
+        R_ii = RR_hat[ii + 1] @ RR_hat_inv[ii]
+        pred = R_ii @ (S_ii_hat + DSigma[ii]) @ R_ii.T
+        xo.assert_allclose(
+            S_next_hat, pred, rtol=1e-12, atol=1e-13 * np.linalg.norm(S_next_hat))
+
+
 @for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 @pytest.mark.parametrize('thick', [False, True])
 @fix_random_seed(8438475)
