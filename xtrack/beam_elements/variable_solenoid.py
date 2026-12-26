@@ -54,6 +54,8 @@ class VariableSolenoid(_HasEdges, _HasKnlKsl, _HasIntegrator, BeamElement):
 
     isthick = True
     has_backtrack = True
+    # No thick slice class: losses stay at the downstream aperture.
+    skip_in_loss_location_refinement = True
 
     # The faces also set the vector potential of ks_profile (when active)
     _edge_models = STRAIGHT_EDGE_MODELS

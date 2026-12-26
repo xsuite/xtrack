@@ -64,6 +64,8 @@ class LineSegmentMap(BeamElement):
 
     _depends_on = [RandomNormal]
     isthick = True
+    # No thick slice class: losses stay at the downstream aperture.
+    skip_in_loss_location_refinement = True
 
     _rename = {
         'lag_rf': '_lag_rf',

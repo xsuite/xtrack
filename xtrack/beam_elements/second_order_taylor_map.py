@@ -31,6 +31,8 @@ class SecondOrderTaylorMap(BeamElement):
     '''
 
     isthick = True
+    # No thick slice class: losses stay at the downstream aperture.
+    skip_in_loss_location_refinement = True
 
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/second_order_taylor_map.h"',
