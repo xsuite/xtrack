@@ -725,6 +725,21 @@ def test_placeholder(example_sequence):
     assert pl1.length == 1
 
 
+def test_dipedge_fint():
+    env = xt.load(string="""
+        fringe = 0.4;
+        de: dipedge, h=0.1, e1=0.05, hgap=0.03, fint=0.6;
+        de_var: de, fint:=fringe;
+        de_zero: de, fint=0;
+    """, format='madx')
+
+    assert env['de'].fint == 0.6
+    assert env['de_zero'].fint == 0
+    assert env['de_var'].fint == 0.4
+    env['fringe'] = 0.2
+    assert env['de_var'].fint == 0.2
+
+
 def test_sbend(example_sequence):
     env, positions, _ = example_sequence
     # sb: sbend, l=2, angle=2, tilt=-2, k0=3, k1=1, k2=2, e1=2, e2=1,
