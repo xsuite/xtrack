@@ -699,6 +699,45 @@ def test_multi_element_monitor(with_progress_bar, iscollective):
                     mon.data[turn,particle_id - mon.part_id_start,5,:], atol=1e-14)
 
 
+@for_all_test_contexts
+@pytest.mark.parametrize('with_progress', [None, 2])
+def test_automatic_monitors_continued_tracking(test_context, with_progress):
+    line = xt.Line(
+        elements=[xt.Drift(length=1.), xt.Marker()],
+        element_names=['drift', 'pickup'])
+    line.particle_ref = xt.Particles(p0c=7e9)
+    line.build_tracker(_context=test_context)
+    particles = line.build_particles(
+        _context=test_context, x=[1e-3, 2e-3], px=[1e-4, 2e-4])
+
+    num_turns = 3
+    for first_turn in [0, 3, 6]:
+        line.track(particles, num_turns=num_turns, turn_by_turn_monitor=True,
+                   multi_element_monitor_at=['pickup'],
+                   with_progress=with_progress)
+        turns = np.arange(first_turn, first_turn + num_turns)
+
+        mon = line.record_last_track
+        assert mon.start_at_turn == first_turn
+        assert mon.stop_at_turn == first_turn + num_turns
+        xo.assert_allclose(mon.at_turn, [turns, turns], atol=0)
+        xo.assert_allclose(
+            mon.x, [1e-3 + 1e-4 * turns, 2e-3 + 2e-4 * turns], atol=1e-14)
+
+        multi = line.record_multi_element_last_track
+        assert multi.start_at_turn == first_turn
+        assert multi.stop_at_turn == first_turn + num_turns
+        xo.assert_allclose(
+            multi.get('x', obs_name='pickup', particle_id=1),
+            2e-3 + 2e-4 * (turns + 1), atol=1e-14)
+
+    # The element-by-element monitor is indexed by element
+    line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+    mon = line.record_last_track
+    xo.assert_allclose(mon.at_element, [[0, 1, 2], [0, 1, 2]], atol=0)
+    xo.assert_allclose(mon.x[1], 2e-3 + 2e-4 * np.array([9, 10, 10]), atol=1e-14)
+
+
 def test_particles_monitor_subclass_clear():
     class PostprocessMonitor(xt.ParticlesMonitor):
         def __init__(self):
