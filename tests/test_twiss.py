@@ -16,6 +16,51 @@ test_data_folder = pathlib.Path(
     __file__).parent.joinpath('../test_data').absolute()
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+def test_reference_quantities_are_provided_by_all_twiss_modes(reverse):
+    n_cells = 4
+    env = xt.Environment()
+    components = []
+    for ii in range(n_cells):
+        components += [
+            env.new(f'm.{ii}', xt.Marker),
+            env.new(f'qf.{ii}', xt.Quadrupole, length=0.5, k1=0.3),
+            env.new(f'd1.{ii}', xt.Drift, length=4.),
+            env.new(f'qd.{ii}', xt.Quadrupole, length=0.5, k1=-0.3),
+            env.new(f'd2.{ii}', xt.Drift, length=4.)]
+    components.append(env.new('m.end', xt.Marker))
+    line = env.new_line(components=components)
+    line.particle_ref = xt.Particles(p0c=2e9, mass0=xt.PROTON_MASS_EV)
+
+    # In reverse mode the range is given in the reversed order
+    first, middle, last = (
+        ('m.3', 'm.2', 'm.1') if reverse else ('m.1', 'm.2', 'm.3'))
+
+    kwargs = dict(method='4d', reverse=reverse)
+    tw = line.twiss(**kwargs)
+    init = tw.get_twiss_init(middle)
+
+    tables = {
+        'periodic': tw,
+        'only orbit': line.twiss(only_orbit=True, **kwargs),
+        'open': line.twiss(start=middle, end=last, init=init, **kwargs),
+        'init inside range': line.twiss(
+            start=first, end=last, init=init, **kwargs),
+        'across the end of the line': line.twiss(
+            start=middle, end=first, init=init, **kwargs),
+        'one turn from init': line.twiss(start=middle, init=init, **kwargs),
+        'init from full periodic': line.twiss(
+            start=first, end=last, init='full_periodic', **kwargs),
+        'periodic with custom start': line.twiss(start=middle, **kwargs),
+    }
+
+    for label, table in tables.items():
+        for name in ['p0c', 'gamma0', 'beta0']:
+            expected = getattr(line.particle_ref, name)[0]
+            assert type(table[name]) is float, label
+            xo.assert_allclose(table[name], expected, rtol=1e-14, atol=0)
+
+
 @pytest.mark.parametrize('method', ['4d', '6d'])
 @pytest.mark.parametrize('reverse', [False, True])
 def test_twiss_stores_python_float_scalars(method, reverse):
