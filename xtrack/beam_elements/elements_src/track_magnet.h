@@ -203,6 +203,30 @@ void MagnetKick_apply(
 
 
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+// Kinetic momenta before a step of the body. In a solenoid the vector potential
+// is the one of the body field: the stored one can differ from it at the start
+// of the body (entry edge not active, or different field at the face).
+GPUFUN XT_INLINE
+void magnet_body_kinetic_momenta(
+    LocalParticle* part,
+    const MagnetBody body,
+    double* kin_px,
+    double* kin_py
+) {
+    const MagnetDrift drift = MagnetBody_getp_drift(body);
+    double const ks = XT_FLOAT_OR_TPSA_REF(MagnetDrift_getp_ks(drift));
+    double ax = LocalParticle_get_ax(part);
+    double ay = LocalParticle_get_ay(part);
+    if (ks != 0.) {
+        double const sk = 0.5 * LocalParticle_get_chi(part) * ks;
+        ax = -sk * (LocalParticle_get_y(part) - MagnetDrift_get_y0_solenoid(drift));
+        ay = sk * (LocalParticle_get_x(part) - MagnetDrift_get_x0_solenoid(drift));
+    }
+    *kin_px = LocalParticle_get_px(part) - ax;
+    *kin_py = LocalParticle_get_py(part) - ay;
+}
+
+
 // Spin and radiation over a step of length step_length of the body, from the
 // coordinates before it (old_*) and after it (the particle).
 GPUFUN XT_NOINLINE
@@ -256,7 +280,8 @@ void magnet_body_spin_radiation(
     );
     double const dzeta = LocalParticle_get_zeta(part) - old_zeta;
     double const l_path = LocalParticle_get_rvv(part) * (step_length - dzeta);
-    magnet_spin(part, Bx_T, By_T, Bz_T, MagnetBody_get_h_radiation(body), step_length, l_path);
+    magnet_spin(part, old_kin_px, old_kin_py, Bx_T, By_T, Bz_T,
+                MagnetBody_get_h_radiation(body), step_length, l_path);
     int64_t const radiation_flag = MagnetBody_get_radiation_flag(body);
     if (radiation_flag) {
         double const B_perp_T = compute_b_perp_mod(
@@ -949,8 +974,8 @@ void track_magnet_particles(LocalParticle* part0, const MagnetPlan plan) {
                 double const old_x = LocalParticle_get_x(part); \
                 double const old_y = LocalParticle_get_y(part); \
                 double const old_zeta = LocalParticle_get_zeta(part); \
-                double const old_kin_px = LocalParticle_get_px(part) - LocalParticle_get_ax(part); \
-                double const old_kin_py = LocalParticle_get_py(part) - LocalParticle_get_ay(part); \
+                double old_kin_px, old_kin_py; \
+                magnet_body_kinetic_momenta(part, body, &old_kin_px, &old_kin_py); \
                 code; \
                 if (length > 0) { /* spin always, radiation if radiation_flag */ \
                     magnet_body_spin_radiation( \

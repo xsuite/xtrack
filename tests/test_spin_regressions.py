@@ -45,6 +45,88 @@ def test_uniform_solenoid_spin_mechanical_momentum(species, charge):
     np.testing.assert_allclose(np.linalg.norm(spin, axis=1), 1., atol=1e-12, rtol=0)
 
 
+@pytest.mark.parametrize('species', ['proton', 'electron'])
+@pytest.mark.parametrize('ks', [0.5, -5.])
+@pytest.mark.parametrize('num_multipole_kicks', [0, 1, 3])
+@pytest.mark.parametrize('set_vector_potential', [True, False])
+def test_uniform_solenoid_spin_is_exact(
+        species, ks, num_multipole_kicks, set_vector_potential):
+    length = 1.2
+    line = xt.Line(elements=[xt.UniformSolenoid(
+        length=length, ks=ks, num_multipole_kicks=num_multipole_kicks,
+        edge_entry_active=False, edge_exit_active=False)])
+    line.configure_spin('auto')
+
+    delta = np.array([0., 1e-3, -0.1])
+    kin_px = np.array([2e-3, -0.1, 0.])
+    kin_py = np.array([1e-3, 0.05, -3e-3])
+    x = np.array([1e-3, -2e-3, 5e-4])
+    y = np.array([-1.5e-3, 1e-3, 0.])
+    ax = -ks * y / 2
+    ay = ks * x / 2
+    spin = np.array([[.6, 0., .8], [0., .6, .8], [.8, 0., .6]])
+    p = xt.Particles(
+        species, p0c=1e9, x=x, y=y,
+        # The result does not depend on the vector potential stored at the entry
+        ax=ax if set_vector_potential else 0.,
+        ay=ay if set_vector_potential else 0.,
+        px=kin_px + ax, py=kin_py + ay, delta=delta,
+        spin_x=spin[:, 0], spin_y=spin[:, 1], spin_z=spin[:, 2])
+
+    # In a frame rotating with the momentum, BMT has a constant rotation axis.
+    gamma = p.gamma0 * (1 + p.beta0 * p.ptau)
+    g = p.anomalous_magnetic_moment
+    expected = []
+    for ii in range(3):
+        direction = np.array([kin_px[ii], kin_py[ii], 0.]) / (1 + delta[ii])
+        direction[2] = np.sqrt(1 - np.sum(direction**2))
+        orbital_angle = -ks * length / (1 + delta[ii]) / direction[2]
+        spin_rotvec = orbital_angle * g[ii] * (
+            gamma[ii] * np.array([0., 0., 1.])
+            + (1 - gamma[ii]) * direction[2] * direction)
+        expected.append(Rotation.from_rotvec([0., 0., orbital_angle]).apply(
+            Rotation.from_rotvec(spin_rotvec).apply(spin[ii])))
+
+    line.track(p)
+    assert np.all(p.state == 1)
+    np.testing.assert_allclose(
+        np.array([p.spin_x, p.spin_y, p.spin_z]).T, expected,
+        atol=5e-13, rtol=0)
+
+
+@pytest.mark.parametrize('kind', [
+    'bend', 'solenoid_with_quadrupole', 'variable_solenoid'])
+def test_spin_converges_quadratically_with_number_of_kicks(kind):
+
+    def track(num_kicks):
+        no_edges = dict(edge_entry_active=False, edge_exit_active=False)
+        if kind == 'bend':
+            element = xt.Bend(
+                length=1., angle=0.2, k0=0.2, k1=0.5, model='bend-kick-bend',
+                integrator='uniform', num_multipole_kicks=num_kicks, **no_edges)
+        elif kind == 'solenoid_with_quadrupole':
+            element = xt.UniformSolenoid(
+                length=1., ks=1., knl=[0., 0.5], integrator='uniform',
+                num_multipole_kicks=num_kicks, **no_edges)
+        else:
+            element = xt.VariableSolenoid(
+                length=1., ks_profile=[0.2, 2.], integrator='uniform',
+                num_multipole_kicks=num_kicks)
+        line = xt.Line(elements=[element])
+        line.configure_spin('auto')
+        p = xt.Particles(
+            'proton', p0c=1e9, x=1e-3, px=2e-3, y=-1.5e-3, py=1e-3,
+            spin_x=.6, spin_z=.8)
+        line.track(p)
+        assert p.state[0] == 1
+        return np.array([p.spin_x[0], p.spin_y[0], p.spin_z[0]])
+
+    reference = track(5000)
+    errors = [np.max(np.abs(track(nn) - reference)) for nn in (10, 20, 40)]
+    for coarse, fine in zip(errors[:-1], errors[1:]):
+        assert 3.5 < coarse / fine < 4.5
+
+
 @pytest.mark.parametrize('axis', ['vertical', 'tilted', 'horizontal', 'longitudinal', 'identity', 'small_angle'])
 def test_spin_fixed_point_all_components(axis):
     if axis in ['longitudinal', 'identity']:

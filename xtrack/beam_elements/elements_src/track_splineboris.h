@@ -93,8 +93,9 @@ void track_splineboris_step_single_particle(
     const double half_ds = 0.5 * ds;
 
     #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
-    // Variables for radiation tracking (if needed)
-    double old_kin_px = 0.0, old_kin_py = 0.0;
+    // Kinetic momenta before the step, for spin and radiation (px/py minus ax/ay)
+    double const old_kin_px = px / P0 - LocalParticle_get_ax(part);
+    double const old_kin_py = py / P0 - LocalParticle_get_ay(part);
     #endif
 
     // Recalculate energy, gamma and total momentum each step
@@ -107,18 +108,6 @@ void track_splineboris_step_single_particle(
     const double gamma = energy / mass;
 
     const double P = P0 * (1.0 + delta);  // [kg m / s]
-
-    // Save state for radiation tracking
-    #ifndef XTRACK_MULTIPOLE_NO_SYNRAD
-    if (radiation_flag && ds > 0) {
-        // Get kinetic momenta (px/py minus ax/ay)
-        // Convert physical momenta back to dimensionless, then subtract ax/ay
-        double ax_old = LocalParticle_get_ax(part);
-        double ay_old = LocalParticle_get_ay(part);
-        old_kin_px = (px / P0) - ax_old;
-        old_kin_py = (py / P0) - ay_old;
-    }
-    #endif
 
     // --------------------------------------------------------------
     //  (0) Longitudinal momentum from constant |p| = P
@@ -281,7 +270,7 @@ void track_splineboris_step_single_particle(
 
     // Track spin over this step
     // Field is evaluated at midpoint (xh, yh), track over step length ds
-    magnet_spin(part, Bx, By, Bs, 0.0, ds, l_path);
+    magnet_spin(part, old_kin_px, old_kin_py, Bx, By, Bs, 0.0, ds, l_path);
 
     // Track radiation over this step
     if (radiation_flag && ds > 0) {
