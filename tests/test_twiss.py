@@ -549,6 +549,51 @@ def test_knl_ksl_in_twiss(test_context):
         assert tt['k2l', 'ms.30r5.b1'] == line['ms.30r5.b1'].knl[2]
         assert tt['k0sl', 'mcbrdv.4r5.b1'] == line['mcbrdv.4r5.b1'].ksl[0]
 
+@pytest.mark.parametrize('method', ['4d', '6d'])
+def test_reverse_twiss_transfer_matrices(method):
+    longitudinal = dict(qs=0.01, bets=3.) if method == '6d' else {}
+    line = xt.Line(
+        elements=[
+            xt.LineSegmentMap(length=1., qx=0.13, qy=0.17,
+                              betx=(2., 3.), alfx=(0.2, -0.4), **longitudinal),
+            xt.Multipole(ksl=[0., 0.12]),
+            xt.LineSegmentMap(length=2., qx=0.18, qy=0.21,
+                              betx=(3., 2.), alfx=(-0.4, 0.2), **longitudinal),
+        ],
+        element_names=['a', 'skew', 'b'],
+        particle_ref=xt.Particles(p0c=1e9))
+    tw = line.twiss(method=method, reverse=True, chrom=False)
+
+    # Track in the proper frame. Reverse entries correspond to forward exits.
+    tracked = line.get_R_matrix(
+        line.particle_ref, element_by_element=True)['R_matrix_ebe']
+    S = np.diag([-1, 1, 1, -1, -1, 1])
+    expected = S @ tracked[::-1] @ np.linalg.inv(tracked[-1]) @ S
+    xo.assert_allclose(tw.get_R_matrix_table().R_matrix, expected,
+                       rtol=0, atol=1e-9)
+    xo.assert_allclose(tw.get_R_matrix('skew', '_end_point'),
+                       S @ np.linalg.inv(tracked[2]) @ S, rtol=0, atol=1e-9)
+
+
+def test_reverse_twiss_chromatic_derivatives():
+    rf = dict(momentum_compaction_factor=0.03, voltage_rf=0., frequency_rf=0.)
+    line = xt.Line(
+        elements=[
+            xt.LineSegmentMap(length=1., qx=0.13, qy=0.17,
+                              dqx=1., dqy=-0.5, **rf),
+            xt.LineSegmentMap(length=2., qx=0.18, qy=0.21,
+                              dqx=-0.2, dqy=2., **rf),
+        ],
+        particle_ref=xt.Particles(p0c=1e9))
+    tw = line.twiss4d(reverse=True)
+
+    # Chromaticity and slippage accumulate from the new first row.
+    xo.assert_allclose(tw.dmux, [0., -0.2, 0.8], rtol=0, atol=1e-8)
+    xo.assert_allclose(tw.dmuy, [0., 2., 1.5], rtol=0, atol=1e-8)
+    dzeta = (1 / tw.gamma0**2 - 0.03) * np.array([0., 2., 3.])
+    xo.assert_allclose(tw.dzeta, dzeta, rtol=0, atol=1e-8)
+
+
 def test_get_R_matrix():
     fname_line_particles = test_data_folder / 'hllhc15_noerrors_nobb/line_and_particle.json'
     line = xt.load(fname_line_particles)

@@ -1018,9 +1018,10 @@ class TwissTable(Table):
         longitudinal coordinates are transformed as ``x -> -x``, ``y -> y``,
         and ``zeta -> -zeta``. The momenta and longitudinal position are
         transformed as ``px -> px``, ``py -> -py``, and
-        ``s -> line_length - s``. The phase advances are transformed as
-        ``mux -> mux[0] - mux`` and ``muy -> muy[0] - muy``. The reference frame
-        is switched between ``"proper"`` and ``"reverse"``.
+        ``s -> line_length - s``. After reversing the rows, the phase advances
+        and their momentum derivatives (``dmux``, ``dmuy``) are measured from
+        the new first row as ``v[0] - v``. The same applies to ``dzeta``.
+        The reference frame is switched between ``"proper"`` and ``"reverse"``.
 
         Returns
         -------
@@ -1105,8 +1106,6 @@ class TwissTable(Table):
             out.dpx = out.dpx
             out.dy = out.dy
             out.dpy = -out.dpy
-            if 'dzeta' in out:
-                out.dzeta = -out.dzeta
 
             if 'dx_zeta' in out._col_names:
                 out.dx_zeta = out.dx_zeta
@@ -1137,14 +1136,15 @@ class TwissTable(Table):
             out.W_matrix[:, 4, :] = -out.W_matrix[:, 4, :]
             out.W_matrix[:, 5, :] = out.W_matrix[:, 5, :]
 
+            # With W_rev = S @ W, reversing the rows already gives the
+            # inverse rotation in get_R_matrix. Keep the raw phases unchanged.
             out.mux = out.mux[0] - out.mux
             out.muy = out.muy[0] - out.muy
             out.muzeta = out.muzeta[0] - out.muzeta
-            out.phix = -out.phix
-            out.phiy = -out.phiy
 
-            if 'dzeta' in out:
-                out.dzeta = out.dzeta[0] - out.dzeta
+            for name in ('dmux', 'dmuy', 'dzeta'):
+                if name in out:
+                    out[name] = out[name][0] - out[name]
 
         if 'ax_chrom' in out._col_names:
             out.ax_chrom = -out.ax_chrom
