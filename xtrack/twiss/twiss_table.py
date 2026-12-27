@@ -1208,6 +1208,12 @@ class TwissTable(Table):
             _add_strengths_to_twiss_res(self, line)
         return self
 
+    def _add_particle_on_co(self, particle_on_co):
+        """Store the particle on closed orbit and its reference quantities."""
+        self._data['particle_on_co'] = particle_on_co
+        for kk in ('p0c', 'gamma0', 'beta0'):
+            self._data[kk] = float(getattr(particle_on_co._xobject, kk)[0])
+
     @classmethod
     def concatenate(cls, tables_to_concat):
         """
@@ -1290,7 +1296,7 @@ class TwissTable(Table):
         new_table = cls(new_data)
         new_table._data['values_at'] = tables_to_concat[0].values_at
         new_table._data['reference_frame'] = tables_to_concat[0].reference_frame
-        new_table._data['particle_on_co'] = tables_to_concat[0].particle_on_co
+        new_table._add_particle_on_co(tables_to_concat[0].particle_on_co)
 
         return new_table
 

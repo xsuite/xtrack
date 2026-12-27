@@ -326,6 +326,8 @@ def twiss_line(line, particle_ref=None, method=None,
           chromatic functions, see physics guide for definitions (ebe)
         - `particle_on_co`: particle on closed orbit or reference trajectory, placed
           at the first element in the selected range.
+        - `p0c`, `gamma0`, `beta0`: reference momentum and relativistic factors
+          of `particle_on_co`
         - `reference_frame`: reference frame used for the output (can be `proper`
           or `reverse`)
         - `periodic`: True if periodic twiss, False if open twiss
@@ -338,7 +340,6 @@ def twiss_line(line, particle_ref=None, method=None,
         - `dqx`, `dqy`: linear chromaticities
         - `ddqx`, `ddqy`: second-order chromaticities
         - `line_length`: length of the beam line
-        - `p0c`, `gamma0`, `beta0`: reference momentum and relativistic factors
         - `t_rev0`: reference revolution period
         - `slip_factor`: slip factor, i.e. eta = -(dfrev / frev) / ddelta
         - `momentum_compaction_factor`: momentum compaction factor (d C / C) / ddelta
