@@ -1965,6 +1965,12 @@ class Tracker:
     def _get_default_monitor_class():
         return xt.ParticlesMonitor
 
+    @staticmethod
+    def _get_first_active_turn(particles):
+        ctx2np = particles._buffer.context.nparray_from_context_array
+        mask_active = ctx2np(particles.state) > 0
+        return int(np.min(ctx2np(particles.at_turn)[mask_active]))
+
     def _get_monitor(self, particles, turn_by_turn_monitor, num_turns):
 
         if turn_by_turn_monitor is None or turn_by_turn_monitor is False:
@@ -1974,20 +1980,24 @@ class Tracker:
             offset_monitor = 0
         elif turn_by_turn_monitor is True:
             flag_monitor = 1
-            # TODO Assumes at_turn starts from zero, to be generalized
+            start_at_turn = self._get_first_active_turn(particles)
             monitor = self.particles_monitor_class(
                 _context=particles._buffer.context,
-                start_at_turn=0,
-                stop_at_turn=num_turns,
+                start_at_turn=start_at_turn,
+                stop_at_turn=start_at_turn + num_turns,
                 particle_id_range=particles.get_active_particle_id_range()
             )
             buffer_monitor = monitor._buffer.buffer
             offset_monitor = monitor._offset
         elif turn_by_turn_monitor == 'ONE_TURN_EBE':
+            num_records = len(self.line.element_names) + 1
             (_, monitor, buffer_monitor, offset_monitor
                 ) = self._get_monitor(particles, turn_by_turn_monitor=True,
-                                      num_turns=len(self.line.element_names)+1)
+                                      num_turns=num_records)
             monitor.ebe_mode = 1
+            # In this mode the window refers to the elements and not to the turns
+            monitor.start_at_turn = 0
+            monitor.stop_at_turn = num_records
             flag_monitor = 2
         elif isinstance(turn_by_turn_monitor, self.particles_monitor_class):
             if turn_by_turn_monitor.ebe_mode == 1:
@@ -2100,8 +2110,10 @@ class Tracker:
         # Very simple constructor for now, can be made more solid and flexible later
         if tpsa_descriptor is None:
             part_id_start, part_id_end = particles.get_active_particle_id_range()
+            start_at_turn = self._get_first_active_turn(particles)
         else:
             part_id_start = int(particles.particle_id)
+            start_at_turn = int(particles.at_turn)
             part_id_end = part_id_start + 1  # a map is a single particle
         num_particles = part_id_end - part_id_start
         # Preserve scalar monitor's delta while storing canonical pzeta.
@@ -2117,9 +2129,8 @@ class Tracker:
                 tpsa_descriptor, num_elements, num_turns, particles.truncation_order)
 
         multi_element_monitor = xt.MultiElementMonitor(
-            start_at_turn=(int(particles.at_turn) if tpsa_descriptor is not None else 0),
-            stop_at_turn=(int(particles.at_turn) + num_turns
-                          if tpsa_descriptor is not None else num_turns),
+            start_at_turn=start_at_turn,
+            stop_at_turn=start_at_turn + num_turns,
             part_id_start=part_id_start,
             part_id_end=part_id_end,
             at_element_mapping=at_element_mapping,
