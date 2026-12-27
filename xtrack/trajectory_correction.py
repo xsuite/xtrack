@@ -251,26 +251,42 @@ class OrbitCorrectionSinglePlane:
         self.s_correctors = tw_table_local.s[self._indices_correctors]
         self.s_monitors = tw_table_local.s[self._indices_monitor]
 
-        self.shift_x_monitors = 0*self.s_monitors
-        self.shift_y_monitors = 0*self.s_monitors
-        self.rot_s_rad_monitors = 0*self.s_monitors
-
         self.monitor_alignment = monitor_alignment
-        if monitor_alignment is not None:
-            unknown = set(monitor_alignment) - set(line.element_names)
-            if unknown:
-                raise ValueError('`monitor_alignment` contains names that are '
-                                 f'not elements of the line: {sorted(unknown)}')
-            for nn, alignment in monitor_alignment.items():
-                for kk in alignment.keys():
-                    assert kk in ['shift_x', 'shift_y', 'rot_s_rad']
-                if nn in self.monitor_names:
-                    i_monitor = self.monitor_names.index(str(nn))
-                    self.shift_x_monitors[i_monitor] = alignment.get('shift_x', 0)
-                    self.shift_y_monitors[i_monitor] = alignment.get('shift_y', 0)
-                    self.rot_s_rad_monitors[i_monitor] = alignment.get('rot_s_rad', 0)
 
         self._add_correction_knobs()
+
+    @property
+    def monitor_alignment(self):
+        return self._monitor_alignment
+
+    @monitor_alignment.setter
+    def monitor_alignment(self, value):
+        self._set_monitor_arrays(value)
+        self._monitor_alignment = value
+
+    def _set_monitor_arrays(self, monitor_alignment):
+        monitor_alignment = monitor_alignment or {}
+
+        unknown = set(monitor_alignment) - set(self.line.element_names)
+        if unknown:
+            raise ValueError('`monitor_alignment` contains names that are '
+                             f'not elements of the line: {sorted(unknown)}')
+
+        shift_x = 0*self.s_monitors
+        shift_y = 0*self.s_monitors
+        rot_s_rad = 0*self.s_monitors
+        for nn, alignment in monitor_alignment.items():
+            for kk in alignment.keys():
+                assert kk in ['shift_x', 'shift_y', 'rot_s_rad']
+            if nn in self.monitor_names:
+                i_monitor = self.monitor_names.index(str(nn))
+                shift_x[i_monitor] = alignment.get('shift_x', 0)
+                shift_y[i_monitor] = alignment.get('shift_y', 0)
+                rot_s_rad[i_monitor] = alignment.get('rot_s_rad', 0)
+
+        self.shift_x_monitors = shift_x
+        self.shift_y_monitors = shift_y
+        self.rot_s_rad_monitors = rot_s_rad
 
     def correct(self, n_iter='auto', n_micado=None, n_singular_values=None,
                 rcond=None, stop_iter_factor=0.1, verbose=True, _tw_orbit=None,
@@ -286,6 +302,9 @@ class OrbitCorrectionSinglePlane:
 
         pos_rms_prev = 0
         relative_limits = corrector_limits
+
+        # The alignment can be edited in place between corrections
+        self._set_monitor_arrays(self.monitor_alignment)
 
         i_iter = 0
         while True:
@@ -512,7 +531,8 @@ class TrajectoryCorrection:
         monitor_alignment : dict or None
             Monitor alignment keyed by monitor name, e.g.
             ``{'bpm.1': {'shift_x': 1e-4, 'rot_s_rad': 1e-3}}``. Names must
-            be elements of the line.
+            be elements of the line. It can be changed after construction, and
+            the new values are used by the next call to `correct` or `thread`.
         x_init, px_init, y_init, py_init, zeta_init, delta_init : float
             Initial trajectory coordinates used when correcting a line range.
         n_micado : int
@@ -569,7 +589,7 @@ class TrajectoryCorrection:
         self.zeta_init = zeta_init
         self.delta_init = delta_init
 
-        self.monitor_alignment = monitor_alignment
+        self._monitor_alignment = monitor_alignment
 
         if (monitor_names_x is not None or corrector_names_x is not None
             or line.steering_correctors_x is not None
@@ -895,6 +915,29 @@ class TrajectoryCorrection:
         if x_end is not None and y_end is not None:
             assert x_end == y_end
             return x_end
+    @property
+    def monitor_alignment(self):
+        '''
+        Monitor alignment keyed by monitor name, used by `correct` and `thread`.
+
+        Examples
+        --------
+
+        .. code-block:: python
+
+            correction = line.correct_trajectory(run=False)
+            correction.monitor_alignment = {'bpm.1': {'shift_x': 1e-4}}
+            correction.correct()
+        '''
+        return self._monitor_alignment
+
+    @monitor_alignment.setter
+    def monitor_alignment(self, value):
+        for correction in (self.x_correction, self.y_correction):
+            if correction is not None:
+                correction.monitor_alignment = value
+        self._monitor_alignment = value
+
     @property
     def line(self):
         '''
