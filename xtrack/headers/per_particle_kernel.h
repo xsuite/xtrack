@@ -39,55 +39,36 @@ GPUKERN void KERNEL_NAME(
         GPUGLMEM int8_t* io_buffer) {
 
     #ifdef XO_CONTEXT_CPU_OPENMP
-        const int64_t capacity = ParticlesData_get__capacity(particles);
-        const int num_threads = omp_get_max_threads();
-
         #ifndef XT_OMP_SKIP_REORGANIZE
-            const int64_t num_particles_to_track =
-                ParticlesData_get__num_active_particles(particles);
-
-            {
-                LocalParticle lpart;
-                lpart.io_buffer = io_buffer;
-                Particles_to_LocalParticle(particles, &lpart, 0, capacity);
-                check_is_active(&lpart);
-                count_reorganized_particles(&lpart);
-                LocalParticle_to_Particles(&lpart, particles, 0,
-                    1); // set_scalar
-            }
+            const int64_t num_particles_to_track = xt_omp_reorganize(particles);
         #else
-            const int64_t num_particles_to_track = capacity;
+            const int64_t num_particles_to_track = ParticlesData_get__capacity(particles);
         #endif
+        const int64_t chunk_size = xt_omp_chunk_size(
+            num_particles_to_track, omp_get_max_threads());
 
-        const int64_t chunk_size = (num_particles_to_track + num_threads - 1) / num_threads;
-
-    #pragma omp parallel for
-    for (int64_t batch_id = 0; batch_id < num_threads; batch_id++) {
+    XT_OMP_PARALLEL_FOR
+    for (int64_t part_id = 0; part_id < num_particles_to_track; part_id += chunk_size) {
         LocalParticle lpart;
         lpart.io_buffer = io_buffer;
         lpart.track_flags = 0;
         lpart.line_length = 0.0;
-        int64_t part_id = batch_id * chunk_size;
-        int64_t end_id = (batch_id + 1) * chunk_size;
+        int64_t end_id = part_id + chunk_size;
         if (end_id > num_particles_to_track) end_id = num_particles_to_track;
 
-        if (part_id < capacity) {
-            Particles_to_LocalParticle(particles, &lpart, part_id, end_id);
-            if (check_is_active(&lpart) > 0) {
-                LOCAL_PARTICLE_FUNCTION(el, &lpart KERNEL_EXTRA_ARGUMENT_VALUES);
-            }
-            if (check_is_active(&lpart) > 0 && flag_increment_at_element) {
-                increment_at_element(&lpart, 1);
-            }
+        Particles_to_LocalParticle(particles, &lpart, part_id, end_id);
+        if (check_is_active(&lpart) > 0) {
+            LOCAL_PARTICLE_FUNCTION(el, &lpart KERNEL_EXTRA_ARGUMENT_VALUES);
+        }
+        // check_is_active also moves losses to the end of this chunk,
+        // even when we skip the global reorganisation or the increment.
+        if (check_is_active(&lpart) > 0 && flag_increment_at_element) {
+            increment_at_element(&lpart, 1);
         }
     }
 
-    // On OpenMP we want to additionally by default reorganize all the particles.
     #ifndef XT_OMP_SKIP_REORGANIZE
-        LocalParticle lpart;
-        lpart.io_buffer = io_buffer;
-        Particles_to_LocalParticle(particles, &lpart, 0, capacity);
-        check_is_active(&lpart);
+        xt_omp_reorganize(particles);
     #endif
     #else
         LocalParticle lpart;

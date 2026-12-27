@@ -916,38 +916,20 @@ class Tracker:
                              ){
 
 #ifndef XTRACK_TPSA_TRACK
-            #define CONTEXT_OPENMP  //only_for_context cpu_openmp
-            #ifdef CONTEXT_OPENMP
-                const int64_t capacity = ParticlesData_get__capacity(particles);
-                const int num_threads = omp_get_max_threads();
-
+            #ifdef XO_CONTEXT_CPU_OPENMP
                 #ifndef XT_OMP_SKIP_REORGANIZE
-                    const int64_t num_particles_to_track = ParticlesData_get__num_active_particles(particles);
-
-                    {
-                        LocalParticle lpart;
-                        lpart.io_buffer = io_buffer;
-                        Particles_to_LocalParticle(particles, &lpart, 0, capacity);
-                        check_is_active(&lpart);
-                        count_reorganized_particles(&lpart);
-                        LocalParticle_to_Particles(&lpart, particles, 0,
-                            1); // set_scalar
-                    }
-                #else // When we skip reorganize, we cannot just batch active particles
-                    const int64_t num_particles_to_track = capacity;
+                    const int64_t num_particles_to_track = xt_omp_reorganize(particles);
+                #else
+                    const int64_t num_particles_to_track = ParticlesData_get__capacity(particles);
                 #endif
+                const int64_t chunk_size = xt_omp_chunk_size(
+                    num_particles_to_track, omp_get_max_threads());
 
-                int64_t chunk_size = (num_particles_to_track + num_threads - 1)/num_threads; // ceil division
-                if (chunk_size == 0) {
-                    chunk_size = 1;
-                }
-            #endif // CONTEXT_OPENMP
-
-            #pragma omp parallel for                                                           //only_for_context cpu_openmp
-            for (int chunk = 0; chunk < num_threads; chunk++) {                                //only_for_context cpu_openmp
-            int64_t part_id = chunk * chunk_size;                                              //only_for_context cpu_openmp
-            int64_t end_id = (chunk + 1) * chunk_size;                                         //only_for_context cpu_openmp
-            if (end_id > num_particles_to_track) end_id = num_particles_to_track;              //only_for_context cpu_openmp
+                XT_OMP_PARALLEL_FOR
+                for (int64_t part_id = 0; part_id < num_particles_to_track; part_id += chunk_size) {
+                int64_t end_id = part_id + chunk_size;
+                if (end_id > num_particles_to_track) end_id = num_particles_to_track;
+            #endif
 
             int64_t part_id = 0;                                      //only_for_context cpu_serial
             int64_t part_id = blockDim.x * blockIdx.x + threadIdx.x;  //only_for_context cuda
@@ -1168,23 +1150,20 @@ class Tracker:
             } // for turns
 
 #ifndef XTRACK_TPSA_TRACK
+            // OpenMP views update the arrays in place. Writing scalar metadata
+            // from chunk zero would race with other chunks loading their views.
+            #ifndef XO_CONTEXT_CPU_OPENMP
             LocalParticle_to_Particles(&lpart, particles, part_id,
                 part_id == 0); // set_scalar
+            #endif
 
             }// if partid
-            } //only_for_context cpu_openmp
-
-            // On OpenMP we want to additionally by default reorganize all
-            // the particles.
-            #ifndef XT_OMP_SKIP_REORGANIZE                             //only_for_context cpu_openmp
-            LocalParticle lpart;                                       //only_for_context cpu_openmp
-            lpart.io_buffer = io_buffer;                               //only_for_context cpu_openmp
-            Particles_to_LocalParticle(particles, &lpart, 0, capacity);//only_for_context cpu_openmp
-            check_is_active(&lpart);                                   //only_for_context cpu_openmp
-            count_reorganized_particles(&lpart);                       //only_for_context cpu_openmp
-            LocalParticle_to_Particles(&lpart, particles, 0, //only_for_context cpu_openmp
-                1); // set_scalar //only_for_context cpu_openmp
-            #endif                                                     //only_for_context cpu_openmp
+            #ifdef XO_CONTEXT_CPU_OPENMP
+            } // parallel for
+            #ifndef XT_OMP_SKIP_REORGANIZE
+            xt_omp_reorganize(particles);
+            #endif
+            #endif
 #else
             } catch (const xt_tpsa::tracking_error&) {
                 LocalParticle_set_state(&lpart, XT_LOST_ON_TPSA_ERROR);

@@ -400,6 +400,47 @@ void count_reorganized_particles(LocalParticle* part) {
     part->_num_lost_particles = num_lost;
 }
 
+// Each chunk owns a disjoint interval. Only the serial sections before and
+// after the parallel loop may write the shared particle counts.
+GPUFUN
+int64_t xt_omp_reorganize(ParticlesData particles) {
+    LocalParticle part;
+    Particles_to_LocalParticle(particles, &part, 0,
+                               ParticlesData_get__capacity(particles));
+    check_is_active(&part);
+    count_reorganized_particles(&part);
+    ParticlesData_set__num_active_particles(particles, part._num_active_particles);
+    ParticlesData_set__num_lost_particles(particles, part._num_lost_particles);
+    return part._num_active_particles;
+}
+
+#ifndef XT_OMP_CHUNKS_PER_THREAD
+    #if defined(__APPLE__) && defined(__aarch64__)
+        #define XT_OMP_CHUNKS_PER_THREAD 16
+    #else
+        #define XT_OMP_CHUNKS_PER_THREAD 1
+    #endif
+#endif
+
+#if XT_OMP_CHUNKS_PER_THREAD < 1
+    #error "XT_OMP_CHUNKS_PER_THREAD must be a positive integer"
+#elif XT_OMP_CHUNKS_PER_THREAD == 1
+    #define XT_OMP_PARALLEL_FOR _Pragma("omp parallel for schedule(static)")
+#else
+    #define XT_OMP_PARALLEL_FOR _Pragma("omp parallel for schedule(dynamic, 1)")
+#endif
+
+GPUFUN
+int64_t xt_omp_chunk_size(int64_t n, int64_t threads) {
+    // Limit scheduling overhead and preserve the original small-bunch split.
+    // The loop is empty for n == 0, but its step must still be positive.
+    if (n <= 0) return 1;
+    const int64_t original = 1 + (n - 1) / threads;
+    if (threads == 1 || original <= 64) return original;
+    const int64_t chunk = 1 + (original - 1) / XT_OMP_CHUNKS_PER_THREAD;
+    return chunk < 64 ? 64 : chunk;
+}
+
 #else
 
 GPUFUN
