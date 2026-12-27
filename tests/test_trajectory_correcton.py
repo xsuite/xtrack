@@ -809,6 +809,59 @@ def test_monitor_alignment_rejects_unknown_monitors():
     assert correction.x_correction.shift_x_monitors.tolist() == [0.]
 
 
+@pytest.mark.parametrize('how', ['new_dict', 'in_place'])
+def test_monitor_alignment_can_be_changed_after_construction(how):
+
+    env = xt.Environment()
+    env.particle_ref = xt.Particles(p0c=450e9, mass0=xt.PROTON_MASS_EV, q0=1)
+    n_cells = 12
+    components = []
+    for ii in range(n_cells):
+        components += [
+            env.new(f'qf.{ii}', xt.Quadrupole, length=0.5, k1=0.3),
+            env.new(f'bpm.{ii}', xt.Marker),
+            env.new(f'corr.{ii}', xt.Multipole, knl=[0.], ksl=[0.]),
+            env.new(f'd1.{ii}', xt.Drift, length=4.),
+            env.new(f'qd.{ii}', xt.Quadrupole, length=0.5, k1=-0.3),
+            env.new(f'd2.{ii}', xt.Drift, length=4.)]
+    line = env.new_line(components=components)
+    monitors = [f'bpm.{ii}' for ii in range(n_cells)]
+    correctors = [f'corr.{ii}' for ii in range(n_cells)]
+
+    rng = np.random.default_rng(1)
+    shift_x, shift_y = rng.normal(0, 1e-4, (2, n_cells))
+    alignment = {nn: {'shift_x': sx, 'shift_y': sy}
+                 for nn, sx, sy in zip(monitors, shift_x, shift_y)}
+
+    correction = line.correct_trajectory(
+        run=False, twiss_table=line.twiss4d(),
+        monitor_names_x=monitors, monitor_names_y=monitors,
+        corrector_names_x=correctors, corrector_names_y=correctors,
+        monitor_alignment={'bpm.0': {'shift_x': 1e-3}})
+    if how == 'new_dict':
+        correction.monitor_alignment = alignment
+    else:
+        correction.monitor_alignment.update(alignment)
+    correction.correct(verbose=False)
+
+    # The orbit is steered to the centers of the monitors
+    tw = line.twiss4d().rows[monitors]
+    xo.assert_allclose(tw.x, shift_x, rtol=0, atol=1e-8)
+    xo.assert_allclose(tw.y, shift_y, rtol=0, atol=1e-8)
+
+    # A wrong name is rejected and the previous alignment is kept
+    with pytest.raises(ValueError, match='bpm.x'):
+        correction.monitor_alignment = {'bpm.x': {'shift_x': 1e-3}}
+    assert correction.monitor_alignment.keys() == alignment.keys()
+
+    # Without alignment the orbit is steered back to zero
+    correction.monitor_alignment = None
+    correction.correct(verbose=False)
+    tw = line.twiss4d().rows[monitors]
+    xo.assert_allclose(tw.x, 0, rtol=0, atol=1e-8)
+    xo.assert_allclose(tw.y, 0, rtol=0, atol=1e-8)
+
+
 def test_orbit_correction_stops_on_rms_including_common_offset():
 
     env = xt.Environment()
