@@ -6,42 +6,84 @@
 import numpy as np
 from warnings import warn
 
-from .general import _print, DEPRECATION_INFO_PREP_1_0
+from .general import DEPRECATION_INFO_PREP_1_0
 
 
 def healy_symplectify(M):
-    # https://accelconf.web.cern.ch/e06/PAPERS/WEPCH152.PDF
-    #_print("Symplectifying linear One-Turn-Map...")
+    """Project a nearly symplectic 6x6 one-turn matrix onto a symplectic map.
 
-    #_print("Before symplectifying: det(M) = {}".format(np.linalg.det(M)))
-    I = np.identity(6)
+    Try both signs of MacKay's Cayley transform (Eqs. 10, 15-19,
+    https://proceedings.jacow.org/e06/PAPERS/WEPCH152.pdf).
+    Raise LinAlgError if neither sign gives a usable projection.
+    """
+    M = np.asarray(M)
+    I = np.eye(6)
+    rcond = 1.e-12
 
-    S = np.array(
-        [
-            [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-            [0.0, 0.0, 0.0, 0.0, -1.0, 0.0],
-        ]
-    )
+    def check(a):
+        # I + M can be tiny even with a condition number of one.
+        sv = np.linalg.svd(a, compute_uv=False)
+        if sv[-1] <= rcond * max(1., sv[0]):
+            raise np.linalg.LinAlgError
 
-    V = np.matmul(S, np.matmul(I - M, np.linalg.inv(I + M)))
-    W = (V + V.T) / 2
-    if np.linalg.det(I - np.matmul(S, W)) != 0:
-        M_new = np.matmul(I + np.matmul(S, W),
-                          np.linalg.inv(I - np.matmul(S, W)))
-    else:
-        _print("WARNING: det(I - SW) = 0!")
-        V_else = np.matmul(S, np.matmul(I + M, np.linalg.inv(I - M)))
-        W_else = (V_else + V_else.T) / 2
-        M_new = -np.matmul(
-            I + np.matmul(S, W_else), np.linalg.det(I - np.matmul(S, W_else))
-        )
+    # Use a diagonal similarity to keep a large beta function or drift
+    # from dominating the condition checks and the size of the correction.
+    # Form the symplectic adjoint in the original canonical coordinates.
+    size = np.abs(M)
+    d = np.sqrt(np.maximum(1., size.max(axis=1)) /
+                np.maximum(1., size.max(axis=0)))
+    ratio = d / d[:, None]  # elementwise factor for inv(D) M D
+    adj = -S @ M.T @ S
+    error = (adj @ M - I) * ratio
+    best = None
+    best_change = np.inf
+    change_limit = np.sqrt(max(rcond, np.max(np.abs(error))))
 
-    #_print("After symplectifying: det(M) = {}".format(np.linalg.det(M_new)))
-    return M_new
+    for sign in (1., -1.):
+        # With B = I + sign*M and its adjoint A, MacKay's symmetric
+        # Cayley transform yields S W = inv(A) - inv(B). Consequently
+        # A (I - S W) B = 2 A + error. Solve for the small correction
+        # directly to avoid large intermediate terms near a pole.
+        B = I + sign * M * ratio
+        A = I + sign * adj * ratio
+        try:
+            check(B)
+            correction = np.linalg.solve(2 * A + error, error)
+            # The path B @ (I - t * correction) cannot hit a pole on
+            # [0, 1] for a correction of norm less than one. For a large
+            # nonnormal correction, accept the same sign directly only
+            # if its spectral radius is small on the defect scale.
+            small = np.linalg.norm(correction) < 1.
+            if not small:
+                radius = np.max(np.abs(np.linalg.eigvals(correction)))
+                small = radius < min(1., change_limit)
+            delta = sign * B @ correction
+            projected = M - delta / ratio
+            # I + sign*projected is twice the inverse of I - S W.
+            check(I + sign * projected * ratio)
+        except np.linalg.LinAlgError:
+            continue
+
+        # Check symplecticity in the original coordinates, allowing for
+        # cancellation between large terms at high beta.
+        residual = np.abs(projected.T @ S @ projected - S)
+        lengths = np.linalg.norm(projected, axis=0)
+        scale = np.outer(lengths, lengths)
+        if not np.all(residual <= rcond * (1 + scale)):
+            continue
+
+        # Near a pole, compare the changes from both signs. A small
+        # change in the map can still come from a large correction.
+        change = np.max(np.abs(delta) / (1. + size * ratio))
+        if change < best_change and (small or change < change_limit):
+            best, best_change = projected, change
+            if small:
+                break
+
+    if best is not None:
+        return best
+    raise np.linalg.LinAlgError(
+        "Neither Cayley transform gave a stable nearby projection.")
 
 S = np.array([[0., 1., 0., 0., 0., 0.],
               [-1., 0., 0., 0., 0., 0.],
