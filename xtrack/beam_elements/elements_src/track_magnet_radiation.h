@@ -93,9 +93,18 @@ double compute_b_perp_mod(
 
 }
 
+// Spin precession over a step, from the kinetic momenta before it (old_*) and
+// after it (the particle). The longitudinal field turns the transverse momentum
+// by theta_z over the step. In a frame turning with it the precession vector of
+// a uniform solenoid is constant, so the step is described by half of the frame
+// rotation, the precession relative to the frame with the momentum at the middle
+// of the step, and the other half. This is exact for a uniform solenoid and
+// centers the step in the other cases.
 GPUFUN
 void magnet_spin(
     LocalParticle* part,
+    double const old_kin_px,
+    double const old_kin_py,
     double const Bx_T,
     double const By_T,
     double const Bz_T,
@@ -120,11 +129,6 @@ void magnet_spin(
                 sin_hxl2 = sin(hx * length / 2);
                 cos_hxl2 = cos(hx * length / 2);
             }
-            // Entry rotation (bend frame)
-            double const spin_x_1 = spin_x_0 * cos_hxl2 + spin_z_0 * sin_hxl2;
-            double const spin_y_1 = spin_y_0;
-            double const spin_z_1 = -spin_x_0 * sin_hxl2 + spin_z_0 * cos_hxl2;
-
             double const ptau = LocalParticle_get_ptau(part);
             double const delta = LocalParticle_get_delta(part);
             double const rvv = LocalParticle_get_rvv(part);
@@ -139,11 +143,29 @@ void magnet_spin(
             // P_J uses the reference mass; m/m0 divided by q/q0 is 1/chi.
             double const brho_part = P_J / (q0 * QELEM * LocalParticle_get_chi(part));
 
-            double const new_ax = LocalParticle_get_ax(part);
-            double const new_ay = LocalParticle_get_ay(part);
+            // Rotation of the transverse momentum in the longitudinal field
+            double const theta_z = -Bz_T * l_path / brho_part;
+            double sin_thz2 = 0.;
+            double cos_thz2 = 1.;
+            if (theta_z != 0.){
+                sin_thz2 = sin(theta_z / 2);
+                cos_thz2 = cos(theta_z / 2);
+            }
 
-            double const kin_px_mean = LocalParticle_get_px(part) - new_ax;
-            double const kin_py_mean = LocalParticle_get_py(part) - new_ay;
+            // Entry rotation (bend frame)
+            double const spin_x_e = spin_x_0 * cos_hxl2 + spin_z_0 * sin_hxl2;
+            double const spin_z_1 = -spin_x_0 * sin_hxl2 + spin_z_0 * cos_hxl2;
+            // First half of the rotation around the longitudinal axis
+            double const spin_x_1 = spin_x_e * cos_thz2 - spin_y_0 * sin_thz2;
+            double const spin_y_1 = spin_x_e * sin_thz2 + spin_y_0 * cos_thz2;
+
+            // Momentum at the middle of the step, from both of its ends
+            double const new_kin_px = LocalParticle_get_px(part) - LocalParticle_get_ax(part);
+            double const new_kin_py = LocalParticle_get_py(part) - LocalParticle_get_ay(part);
+            double const kin_px_mean = 0.5 * (
+                (old_kin_px + new_kin_px) * cos_thz2 - (old_kin_py - new_kin_py) * sin_thz2);
+            double const kin_py_mean = 0.5 * (
+                (old_kin_py + new_kin_py) * cos_thz2 + (old_kin_px - new_kin_px) * sin_thz2);
 
             double iv_x, iv_y, iv_z;
             direction_of_motion(kin_px_mean, kin_py_mean, delta,
@@ -176,20 +198,21 @@ void magnet_spin(
             double const Omega_BMT_z = -1/brho_part * (
                 (1 + G_spin*gamma) * B_perp_spin_z + (1 + G_spin) * B_par_spin_z);
 
-            double Omega_BMT_mod = sqrt(Omega_BMT_x * Omega_BMT_x +
-                Omega_BMT_y * Omega_BMT_y + Omega_BMT_z * Omega_BMT_z);
+            // Rotation vector over the step, relative to the rotating frame
+            double const phi_x = Omega_BMT_x * l_path;
+            double const phi_y = Omega_BMT_y * l_path;
+            double const phi_z = Omega_BMT_z * l_path - theta_z;
+            double const phi = sqrt(phi_x * phi_x + phi_y * phi_y + phi_z * phi_z);
 
             double spin_x_2 = spin_x_1;
             double spin_y_2 = spin_y_1;
             double spin_z_2 = spin_z_1;
 
-            if (Omega_BMT_mod > 0.){
+            if (phi > 0.){
 
-                double const omega_x = Omega_BMT_x / Omega_BMT_mod;
-                double const omega_y = Omega_BMT_y / Omega_BMT_mod;
-                double const omega_z = Omega_BMT_z / Omega_BMT_mod;
-
-                double const phi = Omega_BMT_mod * l_path;
+                double const omega_x = phi_x / phi;
+                double const omega_y = phi_y / phi;
+                double const omega_z = phi_z / phi;
 
                 double const sin_phi_2 = sin(phi/2);
                 double const cos_phi_2 = cos(phi/2);
@@ -218,10 +241,12 @@ void magnet_spin(
 
             }
 
+            // Second half of the rotation around the longitudinal axis
+            double const spin_x_r = spin_x_2 * cos_thz2 - spin_y_2 * sin_thz2;
+            double const spin_y_3 = spin_x_2 * sin_thz2 + spin_y_2 * cos_thz2;
             // Exit rotation (bend frame)
-            double const spin_x_3 = spin_x_2 * cos_hxl2 + spin_z_2 * sin_hxl2;
-            double const spin_y_3 = spin_y_2;
-            double const spin_z_3 = -spin_x_2 * sin_hxl2 + spin_z_2 * cos_hxl2;
+            double const spin_x_3 = spin_x_r * cos_hxl2 + spin_z_2 * sin_hxl2;
+            double const spin_z_3 = -spin_x_r * sin_hxl2 + spin_z_2 * cos_hxl2;
 
             LocalParticle_set_spin_x(part, spin_x_3);
             LocalParticle_set_spin_y(part, spin_y_3);
