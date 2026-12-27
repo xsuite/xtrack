@@ -9,6 +9,7 @@ import pytest
 
 import xobjects as xo
 import xtrack as xt
+from xobjects.test_helpers import for_all_test_contexts
 from xtrack.slicing import Strategy, Teapot, Uniform, Custom, Slicer
 
 
@@ -861,3 +862,103 @@ def test_reslicing_preserves_parent_slice_offsets(mode):
     for name in line.element_names:
         if hasattr(line[name], 'slice_offset'):
             assert line[name].slice_offset == pytest.approx(table['s', name])
+
+
+_MISALIGNMENT = dict(rot_x_rad=1e-3, rot_y_rad=2e-3, rot_s_rad_no_frame=3e-3,
+                     shift_x=1e-3, shift_y=-2e-3, rot_shift_anchor=0.3)
+
+
+def _track_line(line, test_context):
+    line.particle_ref = xt.Particles(p0c=1e9)
+    line.build_tracker(_context=test_context)
+    particles = line.build_particles(
+        x=[1e-3, 2e-3], px=[1e-4, 0], y=[-5e-4, 1e-3], py=[0, 2e-4],
+        delta=[0, 1e-3])
+    line.track(particles)
+    particles.move(_context=xo.context_default)
+    assert np.all(particles.state == 1)
+    return np.array([getattr(particles, nn)
+                     for nn in ('x', 'px', 'y', 'py', 'zeta')])
+
+
+@for_all_test_contexts
+@pytest.mark.parametrize('mode', ['thin', 'thick'])
+@pytest.mark.parametrize('element_type, kwargs', [
+    (xt.Quadrupole, dict(k1=0.5)),
+    (xt.Sextupole, dict(k2=3.)),
+    (xt.Octupole, dict(k3=30.)),
+    (xt.Bend, dict(angle=0.1, k1=0.2)),
+    (xt.RBend, dict(angle=0.1)),
+    (xt.Cavity, dict(voltage=1e6, frequency=4e8, phase=0.5)),
+    (xt.UniformSolenoid, dict(ks=0.3)),
+], ids=lambda val: getattr(val, '__name__', ''))
+def test_slices_follow_changes_of_parent_length(
+        test_context, element_type, kwargs, mode):
+    if mode == 'thin' and element_type is xt.UniformSolenoid:
+        pytest.skip('Thin slicing not supported')
+
+    misalignment = _MISALIGNMENT
+    if mode == 'thin' and element_type in (xt.Bend, xt.RBend):
+        # Other misalignments are not allowed for thin slices of bends
+        misalignment = dict(rot_s_rad=0.1, shift_x=1e-3, shift_s=2e-3,
+                            rot_shift_anchor=0.3)
+
+    length_name = 'length_straight' if element_type is xt.RBend else 'length'
+
+    def sliced_line(length, final_length):
+        line = xt.Line(elements={'ee': element_type(
+            **{length_name: length}, **kwargs, **misalignment)})
+        line.slice_thick_elements([Strategy(Uniform(4, mode=mode))])
+        setattr(line['ee'], length_name, final_length)
+        return line
+
+    resized = sliced_line(length=1., final_length=2.)
+    reference = sliced_line(length=2., final_length=2.)
+
+    out = _track_line(resized, test_context)
+    xo.assert_allclose(out, _track_line(reference, test_context),
+                       rtol=0, atol=1e-14)
+
+    for name in reference.element_names:
+        if hasattr(reference[name], 'slice_offset'):
+            xo.assert_allclose(resized[name].slice_offset,
+                               reference[name].slice_offset,
+                               rtol=0, atol=1e-14)
+
+    if element_type is xt.Quadrupole and mode == 'thick':
+        # The slices are equivalent to the full element
+        unsliced = xt.Line(elements={
+            'ee': element_type(length=2., **kwargs, **misalignment)})
+        xo.assert_allclose(out, _track_line(unsliced, test_context),
+                           rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize('resize', ['before_tracker', 'after_tracker'])
+def test_load_slices_with_offset_in_metres(resize):
+    line = xt.Line(elements={
+        'ee': xt.Quadrupole(length=1., k1=0.5, **_MISALIGNMENT)})
+    line.slice_thick_elements([Strategy(Uniform(4, mode='thick'))])
+    dct = line.to_dict()
+
+    # Older versions saved the offset in metres instead of the fraction
+    n_offsets = 0
+    for name, element in dct['elements'].items():
+        if 'parent_name' in element:
+            element.pop('_slice_offset_fraction', None)
+            element['slice_offset'] = line[name].slice_offset
+            n_offsets += element['slice_offset'] > 0
+    assert n_offsets == 4  # Three slices and the exit map
+
+    loaded = xt.Line.from_dict(dct)
+    if resize == 'after_tracker':
+        loaded.build_tracker()
+    loaded['ee'].length = 2.
+    loaded.build_tracker()
+    xo.assert_allclose(
+        [loaded[f'ee..{ii}'].slice_offset for ii in range(4)],
+        [0, 0.5, 1., 1.5], rtol=0, atol=1e-14)
+
+    # The file is upgraded when it is saved again
+    again = xt.Line.from_dict(loaded.to_dict())
+    again.build_tracker()
+    assert again['ee..3'].slice_offset == 1.5
