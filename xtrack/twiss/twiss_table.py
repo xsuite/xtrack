@@ -1009,7 +1009,7 @@ class TwissTable(Table):
                          gemitt_x=gemitt_x, gemitt_y=gemitt_y, gemitt_zeta=gemitt_zeta)
         return out
 
-    def _rebase_phase_derivatives(self, at, *, reverse=False):
+    def _rebase_dmux_dmuy(self, *, at, reverse=False):
         # A phase offset is common to all rows, but the momentum step used
         # to differentiate it can vary along the line due to RF focusing.
         scale = 1.  # Tables saved without local steps assume a uniform step.
@@ -1155,7 +1155,7 @@ class TwissTable(Table):
             out.muy = out.muy[0] - out.muy
             out.muzeta = out.muzeta[0] - out.muzeta
 
-            out._rebase_phase_derivatives(0, reverse=True)
+            out._rebase_dmux_dmuy(at=0, reverse=True)
             if 'dzeta' in out:
                 out.dzeta = out.dzeta[0] - out.dzeta
 

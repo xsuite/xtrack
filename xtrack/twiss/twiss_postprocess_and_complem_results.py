@@ -331,4 +331,4 @@ def _align_open_twiss_phases_with_init(twiss_config, twiss_res):
         if 'mux' in twiss_res._data:
             twiss_res.mux += init.mux - twiss_res.mux[-1]
             twiss_res.muy += init.muy - twiss_res.muy[-1]
-            twiss_res._rebase_phase_derivatives(-1)
+            twiss_res._rebase_dmux_dmuy(at=-1)
