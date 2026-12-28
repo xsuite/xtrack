@@ -1149,7 +1149,8 @@ class TwissTable(Table):
             out.W_matrix[:, 5, :] = out.W_matrix[:, 5, :]
 
             # With W_rev = S @ W, reversing the rows already gives the
-            # inverse rotation in get_R_matrix. Keep the raw phases unchanged.
+            # inverse rotation in get_R_matrix. Keep phix and phiy in
+            # reversed row order without negating them.
             out.mux = out.mux[0] - out.mux
             out.muy = out.muy[0] - out.muy
             out.muzeta = out.muzeta[0] - out.muzeta
