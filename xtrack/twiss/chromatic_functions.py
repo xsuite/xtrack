@@ -89,6 +89,7 @@ def _get_chromatic_functions(
     dzeta = np.array(dzeta)
 
     cols_chrom = {'dmux': dmux, 'dmuy': dmuy, 'dzeta': dzeta,
+                  'delta_chrom_local': 0.5 * ddelta_local,
                   'bx_chrom': bx_chrom, 'by_chrom': by_chrom,
                   'ax_chrom': ax_chrom, 'ay_chrom': ay_chrom,
                   'wx_chrom': wx_chrom, 'wy_chrom': wy_chrom,

@@ -1009,6 +1009,17 @@ class TwissTable(Table):
                          gemitt_x=gemitt_x, gemitt_y=gemitt_y, gemitt_zeta=gemitt_zeta)
         return out
 
+    def _rebase_phase_derivatives(self, at, *, reverse=False):
+        # A phase offset is common to all rows, but the momentum step used
+        # to differentiate it can vary along the line due to RF focusing.
+        scale = 1.  # Tables saved without local steps assume a uniform step.
+        if 'delta_chrom_local' in self:
+            scale = self.delta_chrom_local[at] / self.delta_chrom_local
+        sign = -1. if reverse else 1.
+        for name in ('dmux', 'dmuy'):
+            if name in self:
+                self[name] = sign * (self[name] - self[name][at] * scale)
+
     def reverse(self):
         """
         Build a Twiss table for the reverse local reference frame.
@@ -1019,8 +1030,9 @@ class TwissTable(Table):
         and ``zeta -> -zeta``. The momenta and longitudinal position are
         transformed as ``px -> px``, ``py -> -py``, and
         ``s -> line_length - s``. After reversing the rows, the phase advances
-        and their momentum derivatives (``dmux``, ``dmuy``) are measured from
-        the new first row as ``v[0] - v``. The same applies to ``dzeta``.
+        and ``dzeta`` are measured from the new first row as ``v[0] - v``.
+        The derivatives ``dmux`` and ``dmuy`` use the same phase origin and
+        account for the local momentum step at each row.
         The reference frame is switched between ``"proper"`` and ``"reverse"``.
 
         Returns
@@ -1142,9 +1154,9 @@ class TwissTable(Table):
             out.muy = out.muy[0] - out.muy
             out.muzeta = out.muzeta[0] - out.muzeta
 
-            for name in ('dmux', 'dmuy', 'dzeta'):
-                if name in out:
-                    out[name] = out[name][0] - out[name]
+            out._rebase_phase_derivatives(0, reverse=True)
+            if 'dzeta' in out:
+                out.dzeta = out.dzeta[0] - out.dzeta
 
         if 'ax_chrom' in out._col_names:
             out.ax_chrom = -out.ax_chrom

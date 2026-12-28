@@ -594,6 +594,51 @@ def test_reverse_twiss_chromatic_derivatives():
     xo.assert_allclose(tw.dzeta, dzeta, rtol=0, atol=1e-8)
 
 
+def test_reverse_twiss_phase_derivatives_6d():
+    line = xt.Line(
+        elements=[
+            xt.LineSegmentMap(length=1., qx=0.13, qy=0.17, qs=0.05, bets=3.,
+                              dqx=1., dqy=-0.5),
+            xt.LineSegmentMap(length=2., qx=0.18, qy=0.21, qs=0.05, bets=3.),
+        ],
+        particle_ref=xt.Particles(p0c=1e9))
+    tw = line.twiss(method='6d')
+    shift = -5e-5 * tw.slip_factor_dzeta_ddelta
+    kwargs = dict(method='6d', reverse=True, chrom=False)
+    plus = line.twiss(zeta_shift=shift, **kwargs)
+    minus = line.twiss(zeta_shift=-shift, **kwargs)
+    ddelta = plus.delta - minus.delta
+    # Longitudinal focusing changes the local momentum separation.
+    assert abs(ddelta[1] / ddelta[0] - 1) > 0.01
+
+    for rev in (tw.reverse(), line.twiss(method='6d', reverse=True)):
+        xo.assert_allclose(rev.delta_chrom_local, ddelta / 2, rtol=0, atol=1e-12)
+        restored = rev.reverse()
+        for phase in ('mux', 'muy'):
+            expected = (plus[phase] - minus[phase]) / ddelta
+            xo.assert_allclose(rev['d' + phase], expected, rtol=0, atol=1e-8)
+            xo.assert_allclose(restored['d' + phase], tw['d' + phase],
+                               rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_open_twiss_phase_derivatives_at_end(reverse):
+    line = xt.Line(
+        elements=[xt.Marker(), xt.Drift(length=1.),
+                  xt.Quadrupole(length=0.3, k1=0.05),
+                  xt.Drift(length=2.), xt.Marker()],
+        particle_ref=xt.Particles(p0c=1e9))
+    kwargs = dict(betx=1., bety=1., init_at=xt.END, reverse=reverse)
+    tw = line.twiss4d(chrom=True, **kwargs)
+    plus = line.twiss4d(delta=5e-5, chrom=False, **kwargs)
+    minus = line.twiss4d(delta=-5e-5, chrom=False, **kwargs)
+
+    # The supplied phases are fixed at the end for both momentum offsets.
+    for phase in ('mux', 'muy'):
+        expected = (plus[phase] - minus[phase]) / (plus.delta - minus.delta)
+        xo.assert_allclose(tw['d' + phase], expected, rtol=0, atol=1e-8)
+
+
 def test_get_R_matrix():
     fname_line_particles = test_data_folder / 'hllhc15_noerrors_nobb/line_and_particle.json'
     line = xt.load(fname_line_particles)
