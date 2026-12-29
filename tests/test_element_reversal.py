@@ -55,3 +55,23 @@ def test_reverse_lines_edge_active():
     assert bend.edge_exit_angle == .02
     assert bend.edge_entry_active == 1
     assert bend.edge_exit_active == 0
+
+
+def test_reverse_lines_repeated_elements():
+    env = xt.load(string='''
+        q1: quadrupole, l=.1, k1=.1;
+        q2: quadrupole, l=.1, k1=.2;
+        q3: quadrupole, l=.1, k1=.3;
+        seq: sequence, l=7;
+            q1, at=1;
+            q2, at=2;
+            q2, at=3;
+            q3, at=4;
+            q3, at=5;
+            q3, at=6;
+        endsequence;
+    ''', format='madx', reverse_lines=['seq'])
+
+    assert env['q1'].k1 == -.1
+    assert env['q2'].k1 == -.2
+    assert env['q3'].k1 == -.3
