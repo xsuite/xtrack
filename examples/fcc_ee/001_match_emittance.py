@@ -45,6 +45,11 @@ tw_rad2 = line.twiss(radiation_analysis=True, method='6d',
                      compute_lattice_functions=False,
                      chrom=False)
 
+# The full method includes quantum excitation along the ring. The covariance
+# in (x, px, y, py, zeta, pzeta) therefore returns to its initial value.
+eq_beam = tw_rad2.eq_beam_covariance_matrix
+np.testing.assert_allclose(eq_beam.Sigma[-1], eq_beam.Sigma[0],
+                           rtol=1e-8, atol=1e-12 * np.max(np.abs(eq_beam.Sigma[0])))
 
 ex = tw_rad.eq_gemitt_x
 ey = tw_rad.eq_gemitt_y
@@ -82,7 +87,7 @@ for ii, (mon, element_mon, label) in enumerate(
     spx = fig. add_subplot(3, 1, 1)
     spx.plot(np.std(mon.x, axis=0), label='track')
     spx.axhline(
-        tw_rad2.eq_beam_covariance_matrix['sigma_x', element_mon],
+        eq_beam['sigma_x', element_mon],
         color='green', label='twiss')
     spx.axhline(
         np.sqrt(ex * betx + ey * betx2 + (np.std(p.delta) * dx)**2),
@@ -94,7 +99,7 @@ for ii, (mon, element_mon, label) in enumerate(
     spy = fig. add_subplot(3, 1, 2, sharex=spx)
     spy.plot(np.std(mon.y, axis=0), label='track')
     spy.axhline(
-        tw_rad2.eq_beam_covariance_matrix['sigma_y', element_mon],
+        eq_beam['sigma_y', element_mon],
         color='green', label='twiss')
     spy.axhline(
         np.sqrt(ex * bety1 + ey * bety + (np.std(p.delta) * dy)**2),
@@ -105,7 +110,7 @@ for ii, (mon, element_mon, label) in enumerate(
     spz = fig. add_subplot(3, 1, 3, sharex=spx)
     spz.plot(np.std(mon.zeta, axis=0))
     spz.axhline(
-        tw_rad2.eq_beam_covariance_matrix['sigma_zeta', element_mon],
+        eq_beam['sigma_zeta', element_mon],
         color='green')
     spz.axhline(np.sqrt(ez * tw_rad.bets0), color='red')
     spz.set_ylabel(r'$\sigma_{z}$ [m]')

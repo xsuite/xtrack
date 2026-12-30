@@ -188,8 +188,12 @@ def twiss_line(line, particle_ref=None, method=None,
         emittances are computed. Default is False.
     radiation_method : {'full', 'kick_as_co', 'scale_as_co'}, optional
         Method to be used for the computation of twiss parameters in the presence
-        of radiation. If 'full' the method described in E. Forest, "From tracking
-        code to analysis" is used. If 'kick_as_co' all particles receive the same
+        of radiation. With 'full' and `radiation_analysis=True`, the periodic
+        beam covariance is computed using the damped transfer matrices in
+        canonical coordinates (see E. Forest, "From tracking code to analysis").
+        Each element's excitation is split equally between its entrance and
+        exit, using the local mechanical momenta for the transverse kick.
+        If 'kick_as_co' all particles receive the same
         radiation kicks as the closed orbit. If 'scale_as_co' all particles
         momenta are scaled by radiation as much as the closed orbit.
     radiation_integrals : bool, optional
@@ -375,6 +379,11 @@ def twiss_line(line, particle_ref=None, method=None,
           emittances.
         - `eq_nemitt_x`, `eq_nemitt_y`, `eq_nemitt_zeta`: equilibrium normalized
           emittances.
+        - With `radiation_method='full'`, the geometric emittances are the
+          mean actions of the damped modes at the start of the ring.
+          `eq_beam_covariance_matrix` is a table of the equilibrium covariance
+          `Sigma` in (x, px, y, py, zeta, pzeta) and the corresponding rms
+          beam sizes along the ring, including the accumulated excitation.
     Output fields present when `radiation_integrals=True`:
         - `rad_int_i1x`, `rad_int_i1y`, `rad_int_i2`, `rad_int_i3`, `rad_int_i4`,
           `rad_int_i4x`, `rad_int_i4y`, `rad_int_i5x`, `rad_int_i5y`: radiation
