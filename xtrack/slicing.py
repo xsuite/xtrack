@@ -232,13 +232,13 @@ class Slicer:
                                     ] + slicing_strategies
         self._has_expressions = line.vars is not None
 
-    def slice_in_place(self, _edge_markers=True, with_progress=True):
+    def slice_in_place(self, _edge_markers=True, with_progress=True, *, _table=None):
 
         self._line._frozen_check()
 
         thin_names = []
 
-        tt = self._line.get_table()
+        tt = self._line.get_table() if _table is None else _table
         assert tt.name[-1] == '_end_point'
         tt = tt.rows[:-1]
         slices = {}

@@ -29,10 +29,6 @@ class DriftSliceBend(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_bend.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftSliceRBend(_DriftSliceElementBase, BeamElement):
 
@@ -42,10 +38,6 @@ class DriftSliceRBend(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_rbend.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
     def track_frame(self, frame, backtrack=False):
 
@@ -67,10 +59,6 @@ class DriftSliceQuadrupole(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_quadrupole.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftSliceSextupole(_DriftSliceElementBase, BeamElement):
 
@@ -80,10 +68,6 @@ class DriftSliceSextupole(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_sextupole.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftSliceOctupole(_DriftSliceElementBase, BeamElement):
 
@@ -93,10 +77,6 @@ class DriftSliceOctupole(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_octupole.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftSliceCavity(_DriftSliceElementBase, BeamElement):
 
@@ -106,10 +86,6 @@ class DriftSliceCavity(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_cavity.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftSliceMultipole(_DriftSliceElementBase, BeamElement):
 
@@ -119,10 +95,6 @@ class DriftSliceMultipole(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_multipole.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftSliceCrabCavity(_DriftSliceElementBase, BeamElement):
 
@@ -132,10 +104,6 @@ class DriftSliceCrabCavity(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice_crab_cavity.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftSlice(_DriftSliceElementBase, BeamElement):
 
@@ -145,10 +113,6 @@ class DriftSlice(_DriftSliceElementBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/drift_slice.h"'
     ]
 
-    def get_equivalent_element(self):
-        out = Drift(length=self._parent.length * self.weight,
-                     _buffer=self._buffer)
-        return out
 
 class DriftExactSlice(_DriftSliceElementBase, BeamElement):
 
@@ -157,8 +121,3 @@ class DriftExactSlice(_DriftSliceElementBase, BeamElement):
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/drift_exact_slice.h"'
     ]
-
-    def get_equivalent_element(self):
-        out = DriftExact(length=self._parent.length * self.weight,
-                         _buffer=self._buffer)
-        return out

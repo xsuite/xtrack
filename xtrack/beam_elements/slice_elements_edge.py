@@ -1,77 +1,36 @@
-import xobjects as xo
 import numpy as np
+import xobjects as xo
 
-from ..general import _pkg_root
 from ..base_element import BeamElement
-from .slice_base import (
-    _SliceBase, COMMON_SLICE_XO_FIELDS,
-    _raise_if_parent_has_transverse_rotation,
-)
+from .slice_base import _SliceBase, COMMON_SLICE_XO_FIELDS
 from .bend import Bend
-from .dipole_edge import DipoleEdge
-from .marker import Marker
-from .multipole_edge import MultipoleEdge
+from .multipole import Multipole
 from .octupole import Octupole
 from .quadrupole import Quadrupole
 from .rbend import RBend
 from .sextupole import Sextupole
 from .uniform_solenoid import UniformSolenoid
 
-def _parent_total_kn_ks(parent):
-    if parent.length == 0:
-        raise ValueError(
-            'Equivalent edge elements need a parent with non-zero length.')
-    knl, ksl = parent.get_total_knl_ksl()
-    return knl / parent.length, ksl / parent.length
-
-def _parent_total_kn_ks_for_multipole_edge(parent):
-    kn, ks = _parent_total_kn_ks(parent)
-    kn[0] = 0
-    ks[0] = 0
-    return kn, ks
-
 
 class _ThinSliceEdgeBase(_SliceBase):
 
     rot_and_shift_from_parent = True
     allow_loss_refinement = False
-    isthick=False
+    isthick = False
     _inherit_strengths = False
 
 class ThinSliceBendEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Bend), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
-        _pkg_root.joinpath('headers/constants.h'),
-        _pkg_root.joinpath('beam_elements/elements_src/track_dipole_edge_nonlinear.h'),
         '#include "xtrack/beam_elements/elements_src/thin_slice_bend_entry.h"'
     ]
 
-    def get_equivalent_element(self):
-
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.edge_entry_active:
-            kn, _ = _parent_total_kn_ks(self._parent)
-            return DipoleEdge(
-                k=kn[0],
-                e1=self._parent.edge_entry_angle,
-                e1_fd=self._parent.edge_entry_angle_fdown,
-                hgap=self._parent.edge_entry_hgap,
-                fint=self._parent.edge_entry_fint,
-                model=self._parent.edge_entry_model,
-                side='entry',
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
 class ThinSliceBendExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Bend), **COMMON_SLICE_XO_FIELDS}
 
@@ -79,31 +38,9 @@ class ThinSliceBendExit(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_bend_exit.h"'
     ]
 
-    def get_equivalent_element(self):
-
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.edge_exit_active:
-            kn, _ = _parent_total_kn_ks(self._parent)
-            return DipoleEdge(
-                k=kn[0],
-                e1=self._parent.edge_exit_angle,
-                e1_fd=self._parent.edge_exit_angle_fdown,
-                hgap=self._parent.edge_exit_hgap,
-                fint=self._parent.edge_exit_fint,
-                model=self._parent.edge_exit_model,
-                delta_taper=self.delta_taper,
-                side='exit',
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
 class ThinSliceQuadrupoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Quadrupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -111,25 +48,9 @@ class ThinSliceQuadrupoleEntry(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_quadrupole_entry.h"'
     ]
 
-    def get_equivalent_element(self):
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.edge_entry_active:
-            kn, ks = _parent_total_kn_ks_for_multipole_edge(self._parent)
-            return MultipoleEdge(
-                kn=kn,
-                ks=ks,
-                is_exit=False,
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
 class ThinSliceQuadrupoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Quadrupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -137,25 +58,9 @@ class ThinSliceQuadrupoleExit(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_quadrupole_exit.h"'
     ]
 
-    def get_equivalent_element(self):
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.edge_exit_active:
-            kn, ks = _parent_total_kn_ks_for_multipole_edge(self._parent)
-            return MultipoleEdge(
-                kn=kn,
-                ks=ks,
-                is_exit=True,
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
 class ThinSliceSextupoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Sextupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -163,25 +68,9 @@ class ThinSliceSextupoleEntry(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_sextupole_entry.h"'
     ]
 
-    def get_equivalent_element(self):
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.edge_entry_active:
-            kn, ks = _parent_total_kn_ks_for_multipole_edge(self._parent)
-            return MultipoleEdge(
-                kn=kn,
-                ks=ks,
-                is_exit=False,
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
 class ThinSliceSextupoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Sextupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -189,25 +78,9 @@ class ThinSliceSextupoleExit(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_sextupole_exit.h"'
     ]
 
-    def get_equivalent_element(self):
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.edge_exit_active:
-            kn, ks = _parent_total_kn_ks_for_multipole_edge(self._parent)
-            return MultipoleEdge(
-                kn=kn,
-                ks=ks,
-                is_exit=True,
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
 class ThinSliceOctupoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Octupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -215,25 +88,9 @@ class ThinSliceOctupoleEntry(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_octupole_entry.h"'
     ]
 
-    def get_equivalent_element(self):
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.edge_entry_active:
-            kn, ks = _parent_total_kn_ks_for_multipole_edge(self._parent)
-            return MultipoleEdge(
-                kn=kn,
-                ks=ks,
-                is_exit=False,
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
 class ThinSliceOctupoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(Octupole), **COMMON_SLICE_XO_FIELDS}
 
@@ -241,26 +98,24 @@ class ThinSliceOctupoleExit(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_octupole_exit.h"'
     ]
 
-    def get_equivalent_element(self):
-        _raise_if_parent_has_transverse_rotation(self._parent)
+class ThinSliceMultipoleEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
+    _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_multipole_entry.h"'
+    ]
 
-        if self._parent.edge_exit_active:
-            kn, ks = _parent_total_kn_ks_for_multipole_edge(self._parent)
-            return MultipoleEdge(
-                kn=kn,
-                ks=ks,
-                is_exit=True,
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
+
+class ThinSliceMultipoleExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
+    _xofields = {'_parent': xo.Ref(Multipole), **COMMON_SLICE_XO_FIELDS}
+    _extra_c_sources = [
+        '#include "xtrack/beam_elements/elements_src/thin_slice_multipole_exit.h"'
+    ]
+
 
 class ThinSliceUniformSolenoidEntry(_ThinSliceEdgeBase, BeamElement):
-
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(UniformSolenoid), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -269,7 +124,7 @@ class ThinSliceUniformSolenoidEntry(_ThinSliceEdgeBase, BeamElement):
 
 
 class ThinSliceUniformSolenoidExit(_ThinSliceEdgeBase, BeamElement):
-
+    _magnet_plan = True
     _xofields = {'_parent': xo.Ref(UniformSolenoid), **COMMON_SLICE_XO_FIELDS}
 
     _extra_c_sources = [
@@ -277,6 +132,7 @@ class ThinSliceUniformSolenoidExit(_ThinSliceEdgeBase, BeamElement):
     ]
 
 class ThinSliceRBendEntry(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(RBend), **COMMON_SLICE_XO_FIELDS}
 
@@ -284,32 +140,6 @@ class ThinSliceRBendEntry(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_rbend_entry.h"'
     ]
 
-    def get_equivalent_element(self):
-
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.rbend_model == "straight-body":
-            return self # No replacement possible (not yet supported), element
-                        # left where it is
-
-        if self._parent.edge_entry_active:
-            kn, _ = _parent_total_kn_ks(self._parent)
-            return DipoleEdge(
-                k=kn[0],
-                e1=self._parent.edge_entry_angle + self._parent.angle / 2,
-                e1_fd=self._parent.edge_entry_angle_fdown,
-                hgap=self._parent.edge_entry_hgap,
-                fint=self._parent.edge_entry_fint,
-                model=self._parent.edge_entry_model,
-                side='entry',
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
     def _survey_start_end_elem(
             self,
@@ -377,6 +207,7 @@ class ThinSliceRBendEntry(_ThinSliceEdgeBase, BeamElement):
                         * np.sin(self._parent.rot_s_rad))
 
 class ThinSliceRBendExit(_ThinSliceEdgeBase, BeamElement):
+    _magnet_plan = True
 
     _xofields = {'_parent': xo.Ref(RBend), **COMMON_SLICE_XO_FIELDS}
 
@@ -384,32 +215,6 @@ class ThinSliceRBendExit(_ThinSliceEdgeBase, BeamElement):
         '#include "xtrack/beam_elements/elements_src/thin_slice_rbend_exit.h"'
     ]
 
-    def get_equivalent_element(self):
-
-        _raise_if_parent_has_transverse_rotation(self._parent)
-
-        if self._parent.rbend_model == "straight-body":
-            return self # No replacement possible (not yet supported), element
-                        # left where it is
-
-        if self._parent.edge_exit_active:
-            kn, _ = _parent_total_kn_ks(self._parent)
-            return DipoleEdge(
-                k=kn[0],
-                e1=self._parent.edge_exit_angle + self._parent.angle / 2,
-                e1_fd=self._parent.edge_exit_angle_fdown,
-                hgap=self._parent.edge_exit_hgap,
-                fint=self._parent.edge_exit_fint,
-                model=self._parent.edge_exit_model,
-                side='exit',
-                shift_x=self._parent.shift_x,
-                shift_y=self._parent.shift_y,
-                shift_s=self._parent.shift_s,
-                rot_s_rad=self._parent.rot_s_rad,
-                _buffer=self._buffer
-            )
-        else:
-            return Marker(_buffer=self._buffer)
 
     def _survey_start_end_elem(
             self,

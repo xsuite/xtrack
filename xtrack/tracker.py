@@ -2,30 +2,32 @@
 # This file is part of the Xtrack Package.  #
 # Copyright (c) CERN, 2021.                 #
 # ######################################### #
+import logging
+from collections import UserDict, defaultdict
 from time import perf_counter
 from typing import Literal, Union
-import logging
 from warnings import warn
-from collections import UserDict, defaultdict
-
-from scipy.constants import c as clight
 
 import numpy as np
 import xobjects as xo
+from scipy.constants import c as clight
+
 import xtrack as xt
 
-from .base_element import _handle_per_particle_blocks
+from .base_element import (_handle_per_particle_blocks, _tpsa_field_owners,
+                           _validate_tpsa_descriptor)
 from .beam_elements import Drift
-from .general import _pkg_root, DEPRECATION_INFO_PREP_1_0
+from .general import DEPRECATION_INFO_PREP_1_0, _pkg_root
 from .internal_record import new_io_buffer
-from .line import Line, _is_thick, _is_collective
+from .line import Line, _is_collective, _is_thick
 from .line import freeze_longitudinal as _freeze_longitudinal
+from .magnet_plans import MagnetPlanArray, MagnetPlans, plan_source
 from .pipeline import PipelineStatus
 from .progress_indicator import progress
-from .tpsa import ParticlesTpsa
-from .tracker_data import TrackerData, _expand_element_classes_with_slice_classes
-from .track_flags import TrackFlags
 from .synctime import _SyncTimeController
+from .tpsa import ParticlesTpsa
+from .track_flags import TrackFlags
+from .tracker_data import TrackerData, _expand_element_classes_with_slice_classes
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +134,7 @@ class Tracker:
         self._track_kernel = track_kernel or {}
         self._tracker_data_cache = {}
         self._tracker_data_cache[None] = tracker_data_base
+        self._magnet_plans = None  # MagnetPlans, built at the first track call
 
         self._get_twiss_mask_markers() # to cache it
 
@@ -144,8 +147,11 @@ class Tracker:
 
     def _init_io_buffer(self, io_buffer=None):
         if io_buffer is None:
-            io_bufs = [self.line[nn].io_buffer for nn in self.line.element_names
-                       if getattr(self.line[nn], 'io_buffer', None) is not None]
+            io_bufs = []
+            for nn in self.line.element_names:
+                buf = getattr(self.line._element_dict[nn], 'io_buffer', None)
+                if buf is not None:
+                    io_bufs.append(buf)
             if len(io_bufs) == 0:
                 io_buffer = new_io_buffer(_context=self._context)
             elif len(np.unique([id(buf) for buf in io_bufs])) > 1:
@@ -348,6 +354,12 @@ class Tracker:
                 self.time_last_track = None
             return out
 
+        if (self.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST
+                or self.config.get('XTRACK_SYNRAD_SCALE_SAME_AS_FIRST', False)):
+            if not isinstance(self._context, xo.ContextCpu) or self._context.openmp_enabled:
+                raise ValueError(
+                    'kick_as_co and scale_as_co radiation modes require a serial CPU context')
+
         if not isinstance(self._context, xo.ContextCpu):
             tpsa_enabled = self.line.attr['_tpsa_enabled']
             if np.any(tpsa_enabled):
@@ -505,6 +517,10 @@ class Tracker:
             num_turns=num_turns,
         )
 
+        self._validate_tpsa_track_descriptors(
+            particles.descriptor, ele_start, num_elements_first_turn,
+            num_middle_turns, num_elements_last_turn)
+
         track_kernel, tracker_data = self.get_track_kernel_and_data_for_present_config()
         track_kernel.description.n_threads = 1
 
@@ -594,6 +610,30 @@ class Tracker:
             name = self.line.element_names[at] if at < len(self.line.element_names) else "?"
             raise RuntimeError(f"TPSA map lost at element index {at} ('{name}')")
         return particles
+
+    def _validate_tpsa_track_descriptors(self, descriptor, ele_start,
+                                        first_count, middle_turns, last_count):
+        # The frozen tracker fixes element identities (including replica targets
+        # and slice parents). Cache only the potential owners, not their current
+        # enabled state or descriptor, which can change during knob propagation.
+        # This cache and validation are never used by the scalar tracking path.
+        tracker_data = self._tracker_data_base
+        if not hasattr(tracker_data, "_tpsa_field_owners"):
+            tracker_data._tpsa_field_owners = tuple(
+                (index, name, owner)
+                for index, (name, element) in enumerate(
+                    zip(tracker_data.element_names, tracker_data.elements, strict=True))
+                for owner in _tpsa_field_owners(element)
+            )
+        seen = set()
+        for index, name, owner in tracker_data._tpsa_field_owners:
+            if not (middle_turns or ele_start <= index < ele_start + first_count
+                    or index < last_count):
+                continue
+            key = id(owner)
+            if key not in seen:
+                _validate_tpsa_descriptor(owner, descriptor, name)
+                seen.add(key)
 
     def _split_track_range(self, ele_start, ele_stop, num_elements, num_turns):
         # Logic to split the tracking turns:
@@ -712,8 +752,8 @@ class Tracker:
         if use_prebuilt_kernels:
             try:
                 from xsuite import (
-                    get_suitable_kernel,
                     PREBUILT_KERNELS_LOCATION,
+                    get_suitable_kernel,
                 )
             except ImportError as err:
                 requested_classes = (
@@ -738,11 +778,16 @@ class Tracker:
                 )
 
             if kernel_info:
+                kernel_element_classes = [
+                    cc if issubclass(cc, xo.Struct) else cc._XoStruct
+                    for cc in kernel_info['tracker_element_classes']
+                ]
                 particle_data_class = None
                 include_auxiliary_kernels = True
                 if self.config.XTRACK_TPSA_TRACK:
-                    from xtrack.tpsa.particles import TpsaParticleData
                     from madng_tpsa.paths import core_library
+
+                    from xtrack.tpsa.particles import TpsaParticleData
 
                     particle_data_class = TpsaParticleData
                     include_auxiliary_kernels = False
@@ -750,14 +795,14 @@ class Tracker:
                 else:
                     preload_libraries = ()
                 kernel_description = self.get_kernel_descriptions(
-                    kernel_element_classes=kernel_info['tracker_element_classes'],
+                    kernel_element_classes=kernel_element_classes,
                     particle_data_class=particle_data_class,
                     include_auxiliary_kernels=include_auxiliary_kernels,
                 )
                 if self.config.XTRACK_TPSA_TRACK:
                     kernel_description.update(
                         self._tpsa_element_kernel_descriptions(
-                            kernel_info['tracker_element_classes']))
+                            kernel_element_classes))
                 kernels = self._context.kernels_from_file(
                     module_name=kernel_info['module_name'],
                     containing_dir=PREBUILT_KERNELS_LOCATION,
@@ -765,7 +810,9 @@ class Tracker:
                     preload_libraries=preload_libraries,
                 )
                 self._context.kernels.update(kernels)
-                return kernels['track_line']
+                track_kernel = kernels['track_line']
+                track_kernel.prepare_magnet_plans = kernels.get('prepare_magnet_plans')
+                return track_kernel
 
         kernel_info = self._compile_kernel_from_classes(
             context=self._tracker_data_base._buffer.context,
@@ -823,12 +870,24 @@ class Tracker:
         headers.append(_pkg_root.joinpath("headers/constants.h"))
         headers.append(TrackFlags.c_header_flag_mapping)
 
+        # Magnets are tracked from plans (magnet_plans.py)
+        magnet_kernel_classes = [
+            (ii, cc) for ii, cc in enumerate(kernel_element_classes)
+            if cc._DressingClass._magnet_plan
+        ]
+
         src_lines = []
+        # TPSA tracking prepares each magnet in one plan, made once per call
+        src_lines.append(
+            '#define XT_TPSA_PLAN_DECL '
+            + ('MagnetPlanTpsaStorage magnet_plan_tpsa;' if magnet_kernel_classes else '')
+        )
+        src_lines.append(plan_source(magnet_kernel_classes))
         src_lines.append(
             r"""
-            /*gpukern*/
+            GPUKERN
             void track_line(
-                /*gpuglmem*/ int8_t* buffer,
+                GPUGLMEM int8_t* buffer,
                              ElementRefData elem_ref_data,
 #ifndef XTRACK_TPSA_TRACK
                              ParticlesData particles,
@@ -843,12 +902,17 @@ class Tracker:
                              int flag_monitor,
                              int num_ele_line,
                              double line_length,
-                /*gpuglmem*/ int8_t* buffer_tbt_monitor,
+                GPUGLMEM int8_t* buffer_tbt_monitor,
                              int64_t offset_tbt_monitor,
-                /*gpuglmem*/ int8_t* buffer_multi_element_monitor,
+                GPUGLMEM int8_t* buffer_multi_element_monitor,
                              int64_t offset_multi_element_monitor,
-                /*gpuglmem*/ int8_t* io_buffer,
+                GPUGLMEM int8_t* io_buffer,
                              uint64_t track_flags
+#ifndef XTRACK_TPSA_TRACK
+                             ,
+                             ArrNMagnetPlan magnet_plans,
+                GPUGLMEM int64_t* magnet_plan_slots
+#endif
                              ){
 
 #ifndef XTRACK_TPSA_TRACK
@@ -895,7 +959,7 @@ class Tracker:
             lpart.track_flags = track_flags;
             lpart.line_length = line_length;
 
-            /*gpuglmem*/ int8_t* tbt_mon_pointer =
+            GPUGLMEM int8_t* tbt_mon_pointer =
                             buffer_tbt_monitor + offset_tbt_monitor;
             ParticlesMonitorData tbt_monitor =
                             (ParticlesMonitorData) tbt_mon_pointer;
@@ -915,19 +979,19 @@ class Tracker:
             lpart.io_buffer = io_buffer;
             xt_tpsa::default_scope xt_tpsa_default_scope(lpart.x);
             xt_tpsa::error_scope xt_tpsa_error_scope;
+            XT_TPSA_PLAN_DECL
 
             try {
 
             LocalParticle_set_state(&lpart, 1);
             LocalParticle_set_at_element(&lpart, ele_start);
-            LocalParticle_update_delta(&lpart, LocalParticle_get_delta(&lpart));
-            LocalParticle_set_s(&lpart, 0.0);
+            LocalParticle_derive_delta_rvv_rpp_from_pzeta(&lpart);
             LocalParticle_set_ax(&lpart, 0.0);
             LocalParticle_set_ay(&lpart, 0.0);
 
 #endif
 
-            /*gpuglmem*/ int8_t* multi_elem_mon_pointer =
+            GPUGLMEM int8_t* multi_elem_mon_pointer =
                     buffer_multi_element_monitor + offset_multi_element_monitor;
             MultiElementMonitorData tbt_multi_elem_monitor =
                     (MultiElementMonitorData) multi_elem_mon_pointer;
@@ -980,14 +1044,18 @@ class Tracker:
 
                         // Get the pointer to and the type id of the `elem_idx`th
                         // element in `element_ref_data.elements`:
-                        /*gpuglmem*/ void* el = ElementRefData_member_elements(elem_ref_data, elem_idx);
+                        GPUGLMEM void* el = ElementRefData_member_elements(
+                            elem_ref_data, elem_idx);
                         int64_t elem_type = ElementRefData_typeid_elements(elem_ref_data, elem_idx);
 
                         switch(elem_type){
         """
         )
 
+        magnet_ids = [ii for ii, _ in magnet_kernel_classes]
         for ii, cc in enumerate(kernel_element_classes):
+            if ii in magnet_ids:
+                continue  # Magnets share the branch below.
             ccnn = cc.__name__.replace("Data", "")
             src_lines.append(
                 f"""
@@ -1007,17 +1075,39 @@ class Tracker:
             if vars(cc._DressingClass).get('_isthick') is True:
                 src_lines.append(
                     """
-#ifndef XTRACK_TPSA_TRACK
                             #ifdef XTRACK_GLOBAL_XY_LIMIT
                             global_aperture_check(&lpart);
                             #endif
-#endif
 
                             """
                 )
             src_lines.append(
                 """
                             break;"""
+            )
+
+        if magnet_ids:
+            for type_id in magnet_ids:
+                src_lines.append(f"                        case {type_id}:")
+            src_lines.append(
+                """
+                        {
+#ifdef XTRACK_TPSA_TRACK
+                            // Prepare the TPSA plan of this magnet.
+                            const MagnetPlan plan = magnet_plan_tpsa.plan();
+                            prepare_magnet_plan(el, elem_type, plan, &lpart);
+#else
+                            // The plan prepared for this track call
+                            const MagnetPlan plan = ArrNMagnetPlan_getp1(
+                                magnet_plans, magnet_plan_slots[elem_idx]);
+#endif
+                            track_magnet_particles(&lpart, plan);
+                            #ifdef XTRACK_GLOBAL_XY_LIMIT
+                            if (MagnetPlan_get_is_thick(plan)) global_aperture_check(&lpart);
+                            #endif
+                            break;
+                        }
+                """
             )
 
         src_lines.append(
@@ -1172,8 +1262,11 @@ class Tracker:
             )
 
         out_kernels = context.build_kernels(**build_kwargs)
+        # Keep preparation with the track kernel: both use the type ids of this build.
+        track_kernel = out_kernels['track_line']
+        track_kernel.prepare_magnet_plans = out_kernels.get('prepare_magnet_plans')
         return {
-            'kernel': out_kernels['track_line'],
+            'kernel': track_kernel,
             'tracker_element_classes': kernel_element_classes,
             'all_classes': all_classes,
         }
@@ -1224,6 +1317,28 @@ class Tracker:
                 ],
             )
         }
+
+        if particle_data_class is xt.Particles._XoStruct:
+            # Magnets are tracked from plans (magnet_plans.py)
+            kernel_descriptions['track_line'].args += [
+                xo.Arg(MagnetPlanArray, name="magnet_plans"),
+                xo.Arg(xo.Int64, pointer=True, name="magnet_plan_slots"),
+            ]
+            if any(cc._DressingClass._magnet_plan for cc in kernel_element_classes):
+                kernel_descriptions['prepare_magnet_plans'] = xo.Kernel(
+                    c_name='prepare_magnet_plans',
+                    args=[
+                        xo.Arg(xo.Int8, pointer=True, name="buffer"),
+                        xo.Arg(tdata_type, name="tracker_data"),
+                        xo.Arg(MagnetPlanArray, name="magnet_plans"),
+                        xo.Arg(xo.Int64, pointer=True, name="magnet_plan_elements"),
+                        xo.Arg(xo.Int64, name="first_plan"),
+                        xo.Arg(xo.Int64, name="num_plans"),
+                        xo.Arg(xo.Int8, pointer=True, name="io_buffer"),
+                        xo.Arg(xo.UInt64, name="track_flags"),
+                    ],
+                    n_threads='num_plans',
+                )
 
         if include_auxiliary_kernels:
             # Random number generator init kernel
@@ -1498,10 +1613,21 @@ class Tracker:
                 and not _is_resume_within_turn(tt, tt_resume)):
                     monitor.track(particles)
 
-            # Time dependent vars and energy ramping
+            # Sample the machine at turn entry, including reference momentum.
             if self.line.enable_time_dependent_vars:
-                self._handle_time_dependent_vars(particles=particles)
+                if not _is_resume_within_turn(tt, tt_resume):
+                    self._handle_time_dependent_vars(particles=particles)
+                elif _session_to_resume['t_turn_s'] is not None:
+                    # Restore the sampled machine time without repeating the
+                    # reference-momentum transformation of particle coordinates.
+                    t_turn = _session_to_resume['t_turn_s']
+                    # Retain the sample time for the next scheduled update.
+                    self.line._t_last_update_time_dependent_vars = (
+                        _session_to_resume['t_last_update_time_dependent_vars'])
+                    if self.vars.val['t_turn_s'] != t_turn:
+                        self.vars['t_turn_s'] = t_turn
 
+            # Reference clock and diagnostics are prepared once per turn.
             if particles is not None and not _is_resume_within_turn(tt, tt_resume):
                 self._prepare_particle_time_s_and_reference_turns(particles)
 
@@ -1560,6 +1686,12 @@ class Tracker:
                             'num_turns': num_turns,
                             'flag_monitor': flag_monitor,
                             'monitor': monitor,
+                            # Machine time and time of last scheduled sample.
+                            't_turn_s': (self.vars.val['t_turn_s']
+                                         if self.line.enable_time_dependent_vars
+                                         else None),
+                            't_last_update_time_dependent_vars':
+                                self.line._t_last_update_time_dependent_vars,
                             '_context_needs_clean_active_lost_state':
                                         _context_needs_clean_active_lost_state,
                             '_need_unhide_lost_particles':
@@ -1738,6 +1870,17 @@ class Tracker:
         track_kernel, tracker_data = self.get_track_kernel_and_data_for_present_config()
         track_kernel.description.n_threads = particles._capacity
 
+        # The plans of the magnets tracked by this call
+        if self._magnet_plans is None:
+            self._magnet_plans = MagnetPlans(tracker_data, self._context)
+        if num_middle_turns > 0 or num_elements_last_turn > 0:
+            plan_start, plan_stop = 0, self.num_elements
+        else:
+            plan_start, plan_stop = ele_start, ele_start + num_elements_first_turn
+        self._magnet_plans.prepare(
+            track_kernel, tracker_data, self.io_buffer.buffer,
+            track_flags, plan_start, plan_stop)
+
         # First turn
         assert num_elements_first_turn >= 0
         track_kernel(
@@ -1757,7 +1900,8 @@ class Tracker:
             buffer_multi_element_monitor=buffer_multi_element_monitor,
             offset_multi_element_monitor=offset_multi_element_monitor,
             io_buffer=self.io_buffer.buffer,
-            track_flags=track_flags
+            track_flags=track_flags,
+            **self._magnet_plans.track_args(),
         )
 
         self._advance_particle_time_s_and_reference_turns(
@@ -1783,7 +1927,8 @@ class Tracker:
                 buffer_multi_element_monitor=buffer_multi_element_monitor,
                 offset_multi_element_monitor=offset_multi_element_monitor,
                 io_buffer=self.io_buffer.buffer,
-                track_flags=track_flags
+                track_flags=track_flags,
+                **self._magnet_plans.track_args(),
             )
 
             self._advance_particle_time_s_and_reference_turns(
@@ -1809,7 +1954,8 @@ class Tracker:
                 buffer_multi_element_monitor=buffer_multi_element_monitor,
                 offset_multi_element_monitor=offset_multi_element_monitor,
                 io_buffer=self.io_buffer.buffer,
-                track_flags=track_flags
+                track_flags=track_flags,
+                **self._magnet_plans.track_args(),
             )
 
         self.record_last_track = monitor
@@ -1882,6 +2028,10 @@ class Tracker:
                 tt.name[indices_obs])
             raise ValueError(f'Elements not found in line: {missing}')
 
+        if len(set(indices_obs)) != len(indices_obs):
+            raise ValueError("Duplicate multi-element monitor locations")
+        if np.any(indices_obs >= self.num_elements):
+            raise ValueError("The end point is not a trackable monitor location")
         at_element_mapping = np.zeros(len(tt), dtype=np.int64)
         at_element_mapping[:] = -1
         at_element_mapping[indices_obs] = np.arange(len(indices_obs), dtype=np.int64)
@@ -1901,6 +2051,41 @@ class Tracker:
         location, with it only the requested coefficients are.
         """
 
+        if isinstance(multi_element_monitor_at, xt.MultiElementMonitor):
+            if tpsa_descriptor is None:
+                raise ValueError("Preallocated multi-element monitor reuse requires TPSA tracking")
+            if monitor_monomials is not None:
+                raise ValueError("A preallocated monitor already defines its monomials")
+            mon = multi_element_monitor_at
+            num_turns = num_turns if num_turns is not None else 1
+            if (mon._descriptor is not tpsa_descriptor
+                    or mon._truncation_order != particles.truncation_order):
+                raise ValueError("Preallocated monitor has incompatible TPSA descriptor or order")
+            if mon.data.shape != (num_turns, 1, 9, len(mon)):
+                raise ValueError("Preallocated monitor has incompatible recording dimensions")
+            if getattr(mon, "_tracker_data", None) is not self._tracker_data_base:
+                mapping, _ = self._multi_element_monitor_mapping(mon.obs_names)
+                if not np.array_equal(mapping, np.asarray(mon.at_element_mapping)):
+                    raise ValueError("Preallocated monitor has incompatible line locations")
+                mon._tracker_data = self._tracker_data_base
+            # Explicit reuse overwrites all previous results, including any
+            # previously returned map views. Clear unvisited slots as well.
+            mon.start_at_turn = int(particles.at_turn)
+            mon.stop_at_turn = mon.start_at_turn + num_turns
+            mon.part_id_start = int(particles.particle_id)
+            mon.part_id_end = mon.part_id_start + 1
+            mon.data[:] = 0
+            if mon.recorded_monomials is not None:
+                mon.coefficients[:] = 0
+            elif mon._map_series is not None:
+                for turn in mon._map_series:
+                    for location in turn:
+                        for series in location:
+                            series.clear()
+            else:
+                raise ValueError("Preallocated monitor has no owned TPSA recording storage")
+            return mon
+
         if multi_element_monitor_at is None or len(multi_element_monitor_at) == 0:
             if monitor_monomials is not None:
                 raise ValueError(
@@ -1916,11 +2101,12 @@ class Tracker:
         if tpsa_descriptor is None:
             part_id_start, part_id_end = particles.get_active_particle_id_range()
         else:
-            part_id_start, part_id_end = 0, 1  # a map is a single particle
+            part_id_start = int(particles.particle_id)
+            part_id_end = part_id_start + 1  # a map is a single particle
         num_particles = part_id_end - part_id_start
-        num_coordinates = 7 # hardcoded for now (C code of the monitor
-                             # needs to be extended if different number
-                             # of coordinates is needed)
+        # Preserve scalar monitor's delta while storing canonical pzeta.
+        # TPSA optics also needs beta0 local to each observation point.
+        num_coordinates = 9 if tpsa_descriptor is not None else 8
         num_elements = len(obs_names)
         num_turns = num_turns if num_turns is not None else 1
 
@@ -1928,11 +2114,12 @@ class Tracker:
         tpsa_addresses = (0, 0, 0)
         if monitor_monomials is None and tpsa_descriptor is not None:
             map_series, tpsa_addresses = xt.MultiElementMonitor.build_tpsa_addresses(
-                tpsa_descriptor, num_elements, num_turns)
+                tpsa_descriptor, num_elements, num_turns, particles.truncation_order)
 
         multi_element_monitor = xt.MultiElementMonitor(
-            start_at_turn=0,
-            stop_at_turn=num_turns,
+            start_at_turn=(int(particles.at_turn) if tpsa_descriptor is not None else 0),
+            stop_at_turn=(int(particles.at_turn) + num_turns
+                          if tpsa_descriptor is not None else num_turns),
             part_id_start=part_id_start,
             part_id_end=part_id_end,
             at_element_mapping=at_element_mapping,
@@ -1940,11 +2127,13 @@ class Tracker:
             tpsa_addresses=tpsa_addresses,
             monomials=monitor_monomials,
             descriptor=tpsa_descriptor,
+            truncation_order=(particles.truncation_order
+                              if tpsa_descriptor is not None else None),
             obs_names=obs_names
         )
         multi_element_monitor._map_series = map_series
         if tpsa_descriptor is not None:
-            multi_element_monitor._map_ref_particle = particles._ref_particle
+            multi_element_monitor._tracker_data = self._tracker_data_base
 
         return multi_element_monitor
 
@@ -2045,9 +2234,10 @@ class Tracker:
         if not isinstance(self._context, xo.ContextCpu):
             raise TypeError("Only CPU trackers can be pickled.")
 
-        # Remove the compiled kernels from the state
+        # Compiled kernels and prepared plans are rebuilt after unpickling.
         state = self.__dict__.copy()
-        state['_track_kernel'].clear()
+        state['_track_kernel'] = {}
+        state['_magnet_plans'] = None
         return state
 
     def check_compatibility_with_prebuilt_kernels(self):
@@ -2068,7 +2258,8 @@ class Tracker:
         program = self.line.energy_program
         if program is not None and self.line.enable_time_dependent_vars:
             turn = particles.reference_turns
-            particles.t_sim = program.get_t_s_at_turn(turn + 1) - particles.time_s
+            particles.t_sim = ((program.get_t_s_at_turn(turn + 1) - particles.time_s)
+                               - particles.time_s_error)
         else:
             length = self._tracker_data_base.line_length
             beta0 = particles._xobject.beta0[0]
@@ -2080,7 +2271,20 @@ class Tracker:
             # so this is not a change of clock origin requiring reinitialization.
             p = particles._xobject
             direction = -1 if self.track_flags.XS_FLAG_BACKTRACK else 1
-            p.time_s += direction * num_turns * p.t_sim
+            n = int(direction * num_turns)
+            period = float(p.t_sim)
+            advance = n * period
+            # Preserve the product residual as well (works on supported Python
+            # versions without math.fma).
+            if abs(n) > 1:
+                a, b = period.as_integer_ratio()
+                c, d = advance.as_integer_ratio()
+                error = (n*a*d - c*b) / (b*d)
+            else:
+                error = 0.
+            clock = (xt.CompensatedFloat(p.time_s, p.time_s_error)
+                     + xt.CompensatedFloat(advance, error))
+            p.time_s, p.time_s_error = clock.hi, clock.lo
             turn_step = (self._sync_time_controller.fraction
                          if self._sync_time_controller is not None else 1.)
             p.reference_turns += direction * num_turns * turn_step
@@ -2097,11 +2301,12 @@ class Tracker:
 
         t_turn = particles.time_s
 
-        # Clean leftover from previous trackings
-        if (self.line._t_last_update_time_dependent_vars and
+        # Invalidate the sample when the reference clock moves backwards.
+        if (self.line._t_last_update_time_dependent_vars is not None and
             t_turn < self.line._t_last_update_time_dependent_vars):
             self.line._t_last_update_time_dependent_vars = None
 
+        # Sample on eligible turns and at every SyncTime frame.
         if (self._sync_time_controller is not None
             or self.line._t_last_update_time_dependent_vars is None
             or self.line.dt_update_time_dependent_vars is None
@@ -2123,6 +2328,12 @@ class Tracker:
                     mask = None
                 particles.update_p0c_and_energy_deviations(
                     p0c, update_pxpy=True, _mask=mask)
+        else:
+            # Zero-order hold of machine settings between samples, including
+            # interleaved tracking in environments with a shared t_turn_s.
+            t_held = self.line._t_last_update_time_dependent_vars
+            if self.vars.val['t_turn_s'] != t_held:
+                self.vars['t_turn_s'] = t_held
 
     def _handle_log(self, _session_to_resume, particles, log):
         if _session_to_resume is not None:

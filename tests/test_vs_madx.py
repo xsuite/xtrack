@@ -136,7 +136,6 @@ def test_twiss_and_survey(
 
     print('Simplifying line...')
     line_simplified.remove_inactive_multipoles()
-    line_simplified.merge_consecutive_multipoles()
     line_simplified.remove_zero_length_drifts()
     line_simplified.merge_consecutive_drifts()
     line_simplified.use_simple_bends()

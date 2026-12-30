@@ -35,8 +35,6 @@ def test_simplification_methods():
     # Test merging of drifts
     line.insert(obj=xt.Cavity(), what='cav', at=3.3)
     assert isinstance(line['e4..0'], xt.DriftSlice)
-    line._replace_with_equivalent_elements()
-    assert isinstance(line['e4..0'], xt.Drift)
     line.merge_consecutive_drifts(inplace=True)
     assert len(line.element_names) == 3
     assert line.get_length() == line.get_table().s_end[-1] == 5
@@ -47,63 +45,34 @@ def test_simplification_methods():
     # Test merging of drifts, while keeping one
     line.insert(obj=xt.Drift(length=1), what='drift1', at=1.2)
     line.insert(obj=xt.Drift(length=1), what='drift2', at=2.2)
-    line._replace_with_equivalent_elements()
     line.merge_consecutive_drifts(inplace=True, keep=['drift2'])
     assert len(line.element_names) == 5
     assert 'drift2' in line.element_names
     assert 'drift1' not in line.element_names
-    line._replace_with_equivalent_elements()
     line.merge_consecutive_drifts(inplace=True)
 
     # Test removing of zero-length drifts
     line.insert(obj=xt.Drift(length=0), what='dzero1', at=3.3)
     line.insert(obj=xt.Drift(length=0), what='dzero2', at=3.3)
     assert len(line.element_names) == 5
-    line._replace_with_equivalent_elements()
     line.remove_zero_length_drifts(inplace=True, keep='dzero2')
     assert len(line.element_names) == 4
     assert 'dzero2' in line.element_names
     assert 'dzero1' not in line.element_names
-    line._replace_with_equivalent_elements()
     line.remove_zero_length_drifts(inplace=True)
 
-    # Test merging of multipoles
-    line.env._var_management = None
-    line.insert(obj=xt.Multipole(knl=[1, 0, 3], ksl=[0, 20, 0]), what='m1', at=3.3)
-    line.insert(obj=xt.Multipole(knl=[4, 2], ksl=[10, 40]), what='m2', at=3.3)
-    line.insert(obj=xt.Multipole(knl=[0, 3, 8], ksl=[2, 0, 17]), what='m3', at=3.3)
-    line.insert(obj=xt.Multipole(knl=[2, 0, 0], ksl=[40]), what='m4', at=3.3)
-    assert len(line.element_names) == 7
-    line._replace_with_equivalent_elements()
-    line.merge_consecutive_multipoles(inplace=True, keep='m3')
-    assert len(line.element_names) == 6
-    assert 'm3' in line.element_names
-    # We merged the first two multipoles
-    joined_mult = [ name for name in line.element_names if 'm1' in name]
-    assert len(joined_mult) == 1
-    joined_mult = joined_mult[0]
-    assert 'm2' in joined_mult
-    xo.assert_allclose(line[joined_mult].knl, [5,2,3], rtol=0, atol=1e-15)
-    xo.assert_allclose(line[joined_mult].ksl, [10,60,0], rtol=0, atol=1e-15)
-    # Merging all
-    line._replace_with_equivalent_elements()
-    line.merge_consecutive_multipoles(inplace=True)
-    assert len(line.element_names) == 4
-    xo.assert_allclose(line[line.element_names[1]].knl, [7,5,11], rtol=0, atol=1e-15)
-    xo.assert_allclose(line[line.element_names[1]].ksl, [52,60,17], rtol=0, atol=1e-15)
-
     # Test removing inactive multipoles
+    line.env._var_management = None
     line.insert(obj=xt.Multipole(knl=[0, 8, 1], ksl=[0, 20, 30]), what='m5', at=3.3)
     line.insert(obj=xt.Multipole(knl=[2, 0, 3], ksl=[10, 34, 15]), what='m6', at=3.3)
     line.remove_inactive_multipoles(inplace=True)
-    assert len(line.element_names) == 6
+    assert len(line.element_names) == 5
     line['m5'].knl[:] = 0
     line['m5'].ksl[:] = 0
     line['m6'].knl[:] = 0
     line['m6'].ksl[:] = 0
-    line._replace_with_equivalent_elements()
     line.remove_inactive_multipoles(inplace=True, keep='m5')
-    assert len(line.element_names) == 5
+    assert len(line.element_names) == 4
     assert 'm5' in line.element_names
     assert 'm6' not in line.element_names
 
@@ -112,7 +81,6 @@ def test_simplification_methods():
     line.insert(obj=xt.Marker(), what='marker2', at=3.3)
     assert 'marker1' in line.element_names
     assert 'marker2' in line.element_names
-    line._replace_with_equivalent_elements()
     line.remove_markers(keep='marker2')
     assert 'marker1' not in line.element_names
     assert 'marker2' in line.element_names
@@ -121,7 +89,6 @@ def test_simplification_methods():
     assert 'marker2' in line.element_names
     assert 'marker3' in line.element_names
     assert 'marker4' in line.element_names
-    line._replace_with_equivalent_elements()
     line.remove_markers()
     assert 'marker2' not in line.element_names
     assert 'marker3' not in line.element_names
@@ -529,6 +496,7 @@ def test_table_retains_element_lengths(with_tracker):
             table.length, [20000., 0.11, 0.7, 0., 0.11, 0.11, 0.])
         np.testing.assert_array_equal(
             table.isthick, [True, True, False, False, True, True, False])
+        assert table['parent_type', 'replica'] == 'Quadrupole'
         assert table['s', 'thin'] == table['s', 'marker']
         assert table['s', 'marker'] == table['s', 'replica']
         assert table['s_start', 'thin'] == table['s_end', 'thin']
@@ -557,6 +525,7 @@ def test_table_retains_slice_lengths(with_tracker, mode):
     table = line.get_table()
     assert table['length', 'q..0'] == 0.055
     assert table['length', 'q..1'] == 0.055
+    assert table['parent_type', 'q..0'] == 'Quadrupole'
     assert table['isthick', 'q..0'] == (mode == 'thick')
     np.testing.assert_array_equal(table.length[:-1], line.attr['length'])
     np.testing.assert_array_equal(table.length, line.get_table(attr=True).length)
@@ -1382,6 +1351,65 @@ def test_elements_intersecting_s():
     result = line._elements_intersecting_s(cuts)
     for kk in expected.keys() | result.keys():
         xo.assert_allclose(expected[kk], result[kk], atol=1e-14)
+
+
+@pytest.mark.parametrize('with_tracker', [False, True])
+def test_elements_intersecting_s_with_replicas(with_tracker):
+    env = xt.Environment()
+    env.new('d', xt.Drift, length=1.)
+    env.new('thin', xt.Multipole, length=0.7, isthick=False)
+    env.new('replica', 'd', mode='replica')
+    line = env.new_line(['d', 'thin', 'replica', 'd'])
+    if with_tracker:
+        line.build_tracker(compile=False)
+
+    table = line.get_table()
+    cuts = [2.5, 1.5, 0.5, 0.5, 1., 1. + 0.5e-6, 2., 3., 4.]
+    result = line._elements_intersecting_s(cuts)
+    assert list(result) == list(table.name[[0, 2, 3]])
+    for offsets in result.values():
+        np.testing.assert_allclose(offsets, [0.5], rtol=0, atol=1e-14)
+    assert not line._elements_intersecting_s([])
+    assert not line._elements_intersecting_s([4.])
+
+
+def test_elements_intersecting_s_tolerance_boundary():
+    line = xt.Line(elements={'d': xt.Drift(length=1.)}, element_names=['d'])
+    tol = 2.**-20
+    cuts = [tol/2, tol, 2*tol, 1-2*tol, 1-tol, 1-tol/2]
+
+    result = line._elements_intersecting_s(cuts, s_tol=tol)
+
+    assert list(result) == ['d']
+    np.testing.assert_array_equal(result['d'], [2*tol, 1-2*tol])
+
+
+def test_cut_at_s_reuses_table(monkeypatch):
+    line = xt.Line(elements={'d': xt.Drift(length=2.)}, element_names=['d'])
+    line.build_tracker(compile=False)
+    get_table = line.get_table
+    calls = []
+
+    def counted_get_table(self, *args, **kwargs):
+        assert self is line
+        calls.append(None)
+        return get_table(*args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(xt.Line, 'get_table', counted_get_table)
+        slices = line.cut_at_s([0.5, 1.5], return_slices=True, with_progress=False)
+
+    assert len(calls) == 1
+    assert slices['d'] == line.element_names
+    np.testing.assert_allclose(line.get_table().s, [0., 0.5, 1.5, 2.])
+
+
+def test_remove_repeated_thin_elements():
+    line = xt.Line(elements={'d': xt.Drift(length=1.), 'm': xt.Marker()},
+                   element_names=['m', 'd', 'm', 'd', 'm'])
+    line.remove('m')
+    assert line.element_names == ['d', 'd']
+    np.testing.assert_array_equal(line.get_table().s, [0., 1., 2.])
 
 
 def test_slicing_at_custom_s():

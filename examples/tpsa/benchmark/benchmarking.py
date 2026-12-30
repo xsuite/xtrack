@@ -11,7 +11,7 @@ import xtrack as xt
 import xtrack.tpsa as xtpsa
 from madng_tpsa import Descriptor
 from xdeps.refs import AttrRef
-from xtrack.tpsa._knobs import KnobParameters
+from xtrack.tpsa import KnobParameters
 
 REPS = 50
 WARMUP = 3
@@ -164,9 +164,9 @@ def bench_line(line, mng, knob_names, knob_values, label, order):
     mass0 = float(np.asarray(line.particle_ref.mass0).reshape(-1)[0])
     kwargs = dict(p0c=p0c, mass0=mass0, **X0)
 
-    plain = Descriptor(6, order)
-    parametric = Descriptor(6, order, params=knob_names, param_order=1)
-    knobs = KnobParameters(line, knob_names, parametric)
+    plain = Descriptor(var_names=xtpsa.COORDS, order=order)
+    parametric = Descriptor(var_names=xtpsa.COORDS, order=order, param_names=knob_names, param_order=1)
+    knobs = KnobParameters(line, parametric)
     n_driven = len(knob_driven_fields(line, knob_names))
 
     def refresh():
@@ -174,7 +174,7 @@ def bench_line(line, mng, knob_names, knob_values, label, order):
 
     def build_param():
         refresh()
-        return xtpsa.ParticlesTpsa(order=order, descriptor=parametric, **kwargs)
+        return xtpsa.ParticlesTpsa(truncation_order=order, descriptor=parametric, **kwargs)
 
     def build_scalar():
         refresh()
@@ -184,7 +184,7 @@ def bench_line(line, mng, knob_names, knob_values, label, order):
     # exercise the scalar kernel's constant-part projection of those strengths.
     xs = {}
     xs["tpsa"] = split_timings_ms(
-        lambda: xtpsa.ParticlesTpsa(order=order, descriptor=plain, **kwargs),
+        lambda: xtpsa.ParticlesTpsa(truncation_order=order, descriptor=plain, **kwargs),
         line.track,
     )
     xs["scalar"] = split_timings_ms(build_scalar, line.track)

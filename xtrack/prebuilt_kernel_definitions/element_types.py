@@ -3,15 +3,22 @@
 # Copyright (c) CERN, 2025.                 #
 # ######################################### #
 
+from ..aperture.structures import (
+    ApertureEnvStruct,
+    Circle,
+    Ellipse,
+    LineApertureModel,
+    Octagon,
+    Polygon,
+    Racetrack,
+    RectEllipse,
+    Rectangle,
+    SurveyData,
+)
 from ..beam_elements import *
 from ..monitors import *
 from ..multisetter import MultiSetter
 from ..random import *
-from ..aperture.structures import (
-    ApertureEnvStruct, LineApertureModel, Circle, Rectangle, Ellipse, RectEllipse,
-    Racetrack, Octagon, Polygon, SurveyData,
-)
-
 
 ONLY_XTRACK_ELEMENTS = [
     Drift,
@@ -72,6 +79,7 @@ ONLY_XTRACK_ELEMENTS = [
     ThickSliceCrabCavity,
     ThickSliceMultipole,
     ThickSliceBFieldExpansion,
+    ThickSliceSplineBoris,
     # Thin slices
     ThinSliceBend,
     ThinSliceRBend,
@@ -94,6 +102,8 @@ ONLY_XTRACK_ELEMENTS = [
     ThinSliceUniformSolenoidExit,
     ThinSliceOctupoleEntry,
     ThinSliceOctupoleExit,
+    ThinSliceMultipoleEntry,
+    ThinSliceMultipoleExit,
     # Transformations
     Rotation,
     Translation,
@@ -147,6 +157,8 @@ TPSA_SUPPORTED_ELEMENTS = [
     CrabCavity,
     RFMultipole,
     UniformSolenoid,
+    VariableSolenoid,
+    BFieldExpansion,
     Translation,
     Rotation,
     XYShift,

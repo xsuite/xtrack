@@ -36,11 +36,14 @@ from . import json as json_utils
 from .api_categorization import GroupedAPICollector, doc_group, property_with_doc_group
 from .beam_elements import BeamElement, Drift, Marker, Multipole, element_classes
 from .beam_elements._common import (
-    _EDGE_MODEL_TO_INDEX,
     _MODEL_TO_INDEX_CURVED,
     _MODEL_TO_INDEX_DRIFT,
 )
-from .beam_elements.slice_base import ID_RADIATION_FROM_PARENT
+from .beam_elements.slice_base import ID_RADIATION_FROM_PARENT, _ThinSliceHasKnlKsl
+from .beam_elements.slice_elements_drift import _DriftSliceElementBase
+from .beam_elements.slice_elements_edge import _ThinSliceEdgeBase
+from .beam_elements.slice_elements_thin import _ThinSliceElementBase
+from .beam_elements._edge import BEND_EDGE_MODELS
 from .composer.composer import (
     _all_places,
     _flatten_components,
@@ -986,21 +989,23 @@ class Line:
             ee_ptype = None
             if isinstance(ee, xt.Replica):
                 ee_pname = ee.parent_name
-                ee_ptype = self[ee.parent_name].__class__.__name__
+                ee_ptype = self._element_dict[ee.parent_name].__class__.__name__
                 ee = ee.resolve(self)
                 isreplica.append(True)
             else:
                 isreplica.append(False)
                 if hasattr(ee, 'parent_name'):
                     ee_pname = ee.parent_name
-                    ee_ptype = self[ee.parent_name].__class__.__name__
+                    ee_ptype = self._element_dict[ee.parent_name].__class__.__name__
             isthick.append(_is_thick(ee, self))
             if not use_attr_lengths:
-                if (hasattr(ee, 'length') or
-                        (hasattr(ee, 'parent_name') and hasattr(ee, 'weight'))):
-                    length_elements.append(_length(ee, self))
-                else:
-                    length_elements.append(0.)
+                try:
+                    length_elements.append(ee.length)
+                except AttributeError:
+                    if hasattr(ee, 'parent_name') and hasattr(ee, 'weight'):
+                        length_elements.append(_length(ee, self))
+                    else:
+                        length_elements.append(0.)
             iscollective.append(_is_collective(ee, self))
             element_types.append(ee.__class__.__name__)
             parent_name.append(ee_pname)
@@ -2070,6 +2075,11 @@ class Line:
             If provided, a multi-element monitor is created and coordinates of the
             tracked particles are recorded at the elements whose names are in the list.
             The recorded data can be retrieved in `line.record_multi_element_last_track`.
+            For TPSA tracking, an existing MultiElementMonitor from a compatible
+            track can be passed instead of the locations. Its contents (including
+            any previously borrowed map views) are overwritten. Descriptor, active
+            order, locations and number of turns must be compatible. Do not pass
+            `monitor_monomials` when reusing a monitor.
         monitor_monomials: list, array or dict, optional
             TPSA tracking only. Record the given map coefficients at the multi-element
             monitor locations instead of the full maps. A monomial is the per-variable
@@ -3141,8 +3151,9 @@ class Line:
             Cutoff for small singular values (relative to the largest singular
             value). Singular values smaller than `rcond` are considered zero.
         monitor_alignment : dict or None
-            Optional monitor alignment information passed to the response
-            matrix computation.
+            Monitor alignment keyed by monitor name, e.g.
+            ``{'bpm.1': {'shift_x': 1e-4, 'rot_s_rad': 1e-3}}``. Names must
+            be elements of the line.
         corrector_limits_x : tuple of array-like or None
             Limits for the horizontal corrector strengths. If not None, it should be a tuple
             of two arrays (lower_limits, upper_limits) with the same length as
@@ -3896,6 +3907,8 @@ class Line:
             self,
             s: Iterable[float],
             s_tol=1e-6,
+            *,
+            _table=None,
     ) -> Dict[str, List[float]]:
         """Given a list of s positions, return a list of elements 'cut' by s.
 
@@ -3916,27 +3929,25 @@ class Line:
         """
         cuts_for_element = defaultdict(list)
 
-        tt = self.get_table()
-        all_s_positions = tt.s
-        all_s_iter = iter(zip(all_s_positions, tt.name))
+        tt = self.get_table() if _table is None else _table
+        all_s_iter = iter(zip(tt.s_start[:-1], tt.s_end[:-1],
+                             tt.name[:-1], tt.isthick[:-1]))
         current_s_iter = iter(sorted(set(s)))
 
         try:
-            start, name = next(all_s_iter)
+            start, end, name, isthick = next(all_s_iter)
             current_s = next(current_s_iter)
 
             while True:
-                element = self[name]
-                if not _is_thick(element, self):
-                    start, name = next(all_s_iter)
+                if not isthick:
+                    start, end, name, isthick = next(all_s_iter)
                     continue
 
-                if np.isclose(current_s, start, atol=s_tol, rtol=0):
+                if abs(current_s - start) <= s_tol:
                     current_s = next(current_s_iter)
                     continue
 
-                end = start + _length(element, self)
-                if np.isclose(current_s, end, atol=s_tol, rtol=0):
+                if abs(current_s - end) <= s_tol:
                     current_s = next(current_s_iter)
                     continue
 
@@ -3948,7 +3959,7 @@ class Line:
                     current_s = next(current_s_iter)
                     continue
                 if end < current_s:
-                    start, name = next(all_s_iter)
+                    start, end, name, isthick = next(all_s_iter)
                     continue
         except StopIteration:
             # We have either exhausted `s` or the line
@@ -4017,7 +4028,8 @@ class Line:
 
         self.discard_tracker()
 
-        cuts_for_element = self._elements_intersecting_s(s, s_tol=s_tol)
+        tt = self.get_table()
+        cuts_for_element = self._elements_intersecting_s(s, s_tol=s_tol, _table=tt)
         strategies = [Strategy(None)]  # catch-all, ignore unaffected elements
 
         for name, cuts in cuts_for_element.items():
@@ -4026,7 +4038,7 @@ class Line:
             strategies.append(strategy)
 
         slicer = Slicer(self, slicing_strategies=strategies)
-        slices = slicer.slice_in_place(with_progress=with_progress)
+        slices = slicer.slice_in_place(with_progress=with_progress, _table=tt)
 
         if return_slices:
             return slices
@@ -4216,11 +4228,8 @@ class Line:
         what = [ww.copy() for ww in what]
 
         tt = self.get_table()
-        line_places = []
-        for nn, enn in zip(tt.name, tt.env_name):
-            if nn == '_end_point':
-                continue
-            line_places.append(env.place(enn, at=tt['s_center', nn]))
+        line_places = [env.place(enn, at=ss)
+                       for enn, ss in zip(tt.env_name[:-1], tt.s_center[:-1])]
 
         seq_all_places = line_places + what
         mask_insertions = np.array([pp in what for pp in seq_all_places])
@@ -4363,7 +4372,7 @@ class Line:
 
         # Remove thin elements
         if tt_remove_thin:
-            idx_remove = tt_remove_thin['idx']
+            idx_remove = set(tt_remove_thin['idx'])
             self.element_names = [nn for ii, nn in enumerate(self.element_names)
                                 if ii not in idx_remove]
 
@@ -4707,8 +4716,8 @@ class Line:
             raise ValueError('`inplace=False` is not anymore supported')
 
         if ((index_first_element is not None and name_first_element is not None)
-               or (index_first_element is None and name_first_element is None)):
-             raise ValueError(
+                or (index_first_element is None and name_first_element is None)):
+            raise ValueError(
                 "Please provide either `index_first_element` or `name_first_element`.")
 
         if type(index_first_element) is str:
@@ -4913,7 +4922,7 @@ class Line:
         if core is not None and core not in _MODEL_TO_INDEX_CURVED:
             raise ValueError(f'Unknown bend model {core}')
 
-        if edge is not None and edge not in _EDGE_MODEL_TO_INDEX:
+        if edge is not None and edge not in BEND_EDGE_MODELS:
             raise ValueError(f'Unknown bend edge model {edge}')
 
         for ee in self._element_dict.values():
@@ -5314,7 +5323,9 @@ class Line:
         Optimize the line for tracking by removing inactive elements and
         merging consecutive elements where possible. Deferred expressions are
         disabled. Devices are replaced with drifts, discarding their survey
-        misalignments.
+        misalignments. Eligible thin magnet slices are converted directly to
+        simple bends and quadrupoles; other kicks and active edges remain slices.
+        Inactive magnet slices become markers before marker removal.
 
         Parameters
         ----------
@@ -5350,15 +5361,17 @@ class Line:
         if verbose: _print("Replace replicas with independent elements")
         self.replace_all_replicas()
 
-        if verbose: _print("Replace slices with equivalent elements")
-        self._replace_with_equivalent_elements()
-
-        if verbose: _print("Replace devices with drifts")
+        if verbose: _print("Replace devices with drifts and inactive slices with markers")
         with xt.environment._disable_name_clash_checks(self.env):
             for nn, ee in zip(self.element_names, self._elements):
-                if isinstance(ee, xt.Device):
+                if isinstance(ee, (xt.Device, xt.ThickSliceDevice)):
+                    source = ee._parent if isinstance(ee, xt.ThickSliceDevice) else ee
                     self.env.elements[nn] = xt.Drift(
-                        length=ee.length, model=ee.model, _buffer=ee._buffer)
+                        length=_length(ee, self), model=source.model, _buffer=ee._buffer)
+                elif (_is_inactive_edge(ee)
+                      or (isinstance(ee, _ThinSliceHasKnlKsl)
+                          and not ee.has_active_kick())):
+                    self.env.elements[nn] = Marker(_buffer=ee._buffer)
 
         if keep_markers is True:
             if verbose: _print('Markers are kept')
@@ -5371,9 +5384,6 @@ class Line:
 
         if verbose: _print("Remove inactive multipoles")
         self.remove_inactive_multipoles()
-
-        if verbose: _print("Merge consecutive multipoles")
-        self.merge_consecutive_multipoles()
 
         if verbose: _print("Remove redundant apertures")
         self.remove_redundant_apertures()
@@ -5508,7 +5518,7 @@ class Line:
     @doc_group("Cleanup and Simplification")
     def remove_markers(self, inplace=True, keep=None):
         """
-        Remove markers from the line
+        Remove markers from the line.
 
         Parameters
         ----------
@@ -5542,7 +5552,7 @@ class Line:
     def remove_inactive_multipoles(self, inplace=True, keep=None):
 
         '''
-        Remove inactive multipoles from the line
+        Remove inactive multipoles and thin magnet kick slices from the line.
 
         Parameters
         ----------
@@ -5574,12 +5584,9 @@ class Line:
         newline = self.env.new_line()
 
         for ee, nn in zip(self._elements, self.element_names):
-            if (isinstance(ee, Multipole) and nn not in keep and
-                not(ee.isthick and ee.length != 0)):
-                knl, ksl = ee.get_total_knl_ksl()
-                aux = [ee.hxl, ee.rot_x_rad, ee.rot_y_rad, *knl, *ksl]
-                if np.sum(np.abs(np.array(aux))) == 0.0:
-                    continue
+            if (nn not in keep and isinstance(ee, (Multipole, _ThinSliceHasKnlKsl))
+                    and not (ee.isthick and ee.length) and not ee.has_active_kick()):
+                continue
             newline.append(nn)
 
         if inplace:
@@ -5636,7 +5643,10 @@ class Line:
     @doc_group("Cleanup and Simplification")
     def merge_consecutive_drifts(self, inplace=True, keep=None):
         """
-        Merge consecutive drifts into a single drift
+        Merge consecutive drifts and drift slices with the same model.
+
+        Straight-body RBend drift slices are retained to preserve their
+        path-length correction.
 
         Parameters
         ----------
@@ -5668,15 +5678,17 @@ class Line:
 
         newline = self.env.new_line()
 
-        for ii, (ee, nn) in enumerate(zip(self._elements, self.element_names)):
-            if ii == 0:
-                newline.append(nn)
-                continue
+        for ee, nn in zip(self._elements, self.element_names):
+            model = _drift_like_element_model(ee)
+            if isinstance(ee, _DriftSliceElementBase) and model is not None:
+                ee = Drift(length=_length(ee, self), model=model, _buffer=ee._buffer)
+                with xt.environment._disable_name_clash_checks(self.env):
+                    self.env.elements[nn] = ee
 
-            if _is_drift(ee, self) and not nn in keep:
+            if model is not None and nn not in keep and newline.element_names:
                 prev_nn = newline.element_names[-1]
                 prev_ee = newline._element_dict[prev_nn]
-                if _is_drift(prev_ee, self) and not prev_nn in keep:
+                if _drift_like_element_model(prev_ee) == model and prev_nn not in keep:
                     prev_ee.length += ee.length
                 else:
                     newline.append(nn)
@@ -5779,40 +5791,41 @@ class Line:
     @doc_group("Cleanup and Simplification")
     def use_simple_quadrupoles(self):
         '''
-        Replace multipoles having only the normal quadrupolar component
-        with quadrupole elements. The element is not replaced when synchrotron
-        radiation is active.
+        Replace eligible multipoles and thin magnet slices directly with
+        SimpleThinQuadrupole elements. Radiation, tapering and misalignment
+        must be inactive.
         '''
         self._method_incompatible_with_compose()
         self._frozen_check()
 
-        for name, element in self._element_dict.items():
-            if _is_simple_quadrupole(element):
+        for name in self.element_names:
+            element = self._element_dict[name]
+            if _can_be_simple_multipole(element, order=1):
                 knl, _ = element.get_total_knl_ksl()
                 fast_quad = beam_elements.SimpleThinQuadrupole(
-                    knl=knl[:2],
-                    _context=element._context,
+                    knl=[0, knl[1]], _buffer=element._buffer,
                 )
                 self._element_dict[name] = fast_quad
 
     @doc_group("Cleanup and Simplification")
     def use_simple_bends(self):
         '''
-        Replace multipoles having only the horizontal dipolar component
-        with dipole elements. The element is not replaced when synchrotron
-        radiation is active.
+        Replace eligible multipoles and thin magnet slices directly with
+        SimpleThinBend elements. Radiation, tapering and misalignment
+        must be inactive.
         '''
         self._method_incompatible_with_compose()
         self._frozen_check()
 
-        for name, element in self._element_dict.items():
-            if _is_simple_dipole(element):
+        for name in self.element_names:
+            element = self._element_dict[name]
+            if _can_be_simple_multipole(element, order=0):
                 knl, _ = element.get_total_knl_ksl()
                 fast_di = beam_elements.SimpleThinBend(
                     knl=knl[:1],
                     hxl=element.hxl,
-                    length=element.length,
-                    _context=element._context,
+                    length=_length(element, self),
+                    _buffer=element._buffer,
                 )
                 self._element_dict[name] = fast_di
 
@@ -5981,88 +5994,6 @@ class Line:
         _print(pformat(list(df_thick_missing_aper.name)))
 
         return elements_df
-
-    @doc_group("Cleanup and Simplification")
-    def merge_consecutive_multipoles(self, inplace=True, keep=None):
-        '''
-        Merge consecutive multipoles into one multipole.
-
-        Parameters
-        ----------
-        inplace : bool, optional
-            If True, the line is modified in place. If False, a new line is
-            returned.
-        keep : str or list of str, optional
-            Names of elements that should not be merged. If None, no elements
-            are kept.
-
-        Returns
-        -------
-        line : Line
-            The modified line.
-        '''
-        self._method_incompatible_with_compose()
-
-        if not _vars_unused(self):
-            raise NotImplementedError('`merge_consecutive_multipoles` not'
-                                      ' available when deferred expressions are'
-                                      ' used')
-
-        self._frozen_check()
-        self.replace_all_repeated_elements()
-
-        if keep is None:
-            keep = []
-        elif isinstance(keep, str):
-            keep = [keep]
-
-        newline = self.env.new_line()
-
-        for ee, nn in zip(self._elements, self.element_names):
-            if len(newline.element_names) == 0:
-                newline.append(nn)
-                continue
-
-            if isinstance(ee, Multipole) and nn not in keep and not ee.isthick:
-                prev_nn = newline.element_names[-1]
-                prev_ee = newline._element_dict[prev_nn]
-                if (isinstance(prev_ee, Multipole)
-                    and not prev_ee.isthick
-                    and prev_ee.hxl == ee.hxl == 0
-                    and not _has_transverse_rotation(ee)
-                    and not _has_transverse_rotation(prev_ee)
-                    and prev_nn not in keep
-                ):
-                    prev_knl, prev_ksl = prev_ee.get_total_knl_ksl()
-                    ee_knl, ee_ksl = ee.get_total_knl_ksl()
-                    oo = max(len(prev_knl), len(prev_ksl),
-                           len(ee_knl), len(ee_ksl))
-                    knl = np.zeros(oo,dtype=float)
-                    ksl = np.zeros(oo,dtype=float)
-                    knl[:len(prev_knl)] += prev_knl
-                    knl[:len(ee_knl)] += ee_knl
-                    ksl[:len(prev_ksl)] += prev_ksl
-                    ksl[:len(ee_ksl)] += ee_ksl
-                    knl, ksl = _trim_common_trailing_zeros(knl, ksl)
-                    newee = Multipole(
-                        knl=knl, ksl=ksl, hxl=prev_ee.hxl,
-                        length=prev_ee.length,
-                        radiation_flag=prev_ee.radiation_flag,
-                    )
-                    prev_nn += ('_' + nn)
-                    self.env.elements[prev_nn] = newee
-                    newline.element_names[-1] = prev_nn
-                else:
-                    newline.append(nn)
-            else:
-                newline.append(nn)
-
-        if inplace:
-            self.element_names = newline.element_names
-            self._element_dict.update(newline._element_dict)
-            return self
-        else:
-            return newline
 
     @doc_group("Tracking and Analysis")
     def get_line_with_second_order_maps(self, split_at,
@@ -7240,6 +7171,7 @@ class Line:
     def reset_s_at_end_turn(self):
         """
         Whether longitudinal position ``s`` is reset at the end of each turn.
+        The particle's ``cumulative_radiated_energy`` follows the same reset.
 
         Default is ``True``.
 
@@ -7417,6 +7349,8 @@ class Line:
     def energy_program(self, value):
         if value is None:
             if 'energy_program' in self._element_dict:
+                if self.env.ref_manager is not None:
+                    self.env._unregister_object('energy_program')
                 del self._element_dict['energy_program']
             return
         self.env.elements['energy_program'] = value
@@ -7952,19 +7886,6 @@ class Line:
 
         return self._line_before_slicing_cache
 
-    def _replace_with_equivalent_elements(self):
-
-        self._method_incompatible_with_compose()
-
-        self._frozen_check()
-
-        with xt.environment._disable_name_clash_checks(self.env):
-            for nn in self.element_names:
-                ee = self._element_dict[nn]
-                if hasattr(ee, 'get_equivalent_element'):
-                    new_ee = ee.get_equivalent_element()
-                    self.env.elements[nn] = new_ee
-
     @property
     def _element_names_unique(self):
         if not self._has_valid_tracker():
@@ -8074,42 +7995,73 @@ def _deserialize_element(el, class_dict, _buffer):
     else:
         return eltype.from_dict(eldct)
 
-def _is_simple_quadrupole(el):
-    if not isinstance(el, Multipole) or el.isthick:
+def _can_be_simple_multipole(el, order):
+    if el.isthick or not isinstance(el, (Multipole, _ThinSliceHasKnlKsl)):
         return False
-    knl, ksl = el.get_total_knl_ksl()
-    return (el.radiation_flag == 0
-            and (len(knl) <= 2 or not any(knl[2:]))
-            and knl[0] == 0
-            and not any(ksl)
-            and not el.hxl
-            and not _has_transverse_rotation(el)
-            and el.shift_x == 0 and el.shift_y == 0 and el.shift_s == 0
-            and np.abs(el.rot_s_rad) < 1e-12)
 
-def _is_simple_dipole(el):
-    if not isinstance(el, Multipole) or el.isthick:
+    if isinstance(el, xt.ThinSliceRBend) and el._parent.rbend_model == 'straight-body':
         return False
+
+    source = el._parent if isinstance(el, _ThinSliceElementBase) else el
+    radiation_flag = el.radiation_flag
+    if radiation_flag == ID_RADIATION_FROM_PARENT:
+        radiation_flag = source.radiation_flag
+
+    if (radiation_flag or el.delta_taper):
+        return False
+
     knl, ksl = el.get_total_knl_ksl()
-    return (el.radiation_flag == 0
-            and (len(knl) <= 1 or not any(knl[1:]))
-            and not any(ksl)
-            and not _has_transverse_rotation(el)
-            and el.shift_x == 0 and el.shift_y == 0 and el.shift_s == 0
-            and np.abs(el.rot_s_rad) < 1e-12)
+    if any(ksl) or any(knl[order + 1:]):
+        return False
 
-def _has_transverse_rotation(el):
-    return el.rot_x_rad != 0 or el.rot_y_rad != 0
+    if source.transformations_active:
+        return False
 
-def _trim_common_trailing_zeros(knl, ksl):
-    last_nonzero = 0
-    for ii, vv in enumerate(knl):
-        if vv != 0:
-            last_nonzero = ii
-    for ii, vv in enumerate(ksl):
-        if vv != 0:
-            last_nonzero = max(last_nonzero, ii)
-    return knl[:last_nonzero + 1], ksl[:last_nonzero + 1]
+    if order == 1 and (len(knl) < 2 or knl[0] != 0 or el.hxl != 0):
+        return False
+
+    return True
+
+
+def _is_inactive_edge(el):
+    if not isinstance(el, _ThinSliceEdgeBase):
+        return False
+
+    parent = el._parent
+    side = 'entry' if type(el).__name__.endswith('Entry') else 'exit'
+    if not getattr(parent, f'edge_{side}_active', True):
+        return True
+
+    if isinstance(parent, xt.RBend) and parent.rbend_model == 'straight-body':
+        # The edges also transform between the curved and straight frames
+        return False
+    # Solenoid faces update the vector potential even with suppressed fringe maps.
+    if getattr(parent, 'ks', 0):
+        return False
+    if getattr(parent, f'edge_{side}_model', None) == 'suppressed':
+        return True
+
+    if parent.has_active_kick():
+        return False
+    if parent.length > 0:
+        # No active kick with non-zero length => k0, etc. are all zero
+        return True
+    return not any(getattr(parent, name, 0) for name in (
+        'k0', 'k1', 'k2', 'k3', 'k0s', 'k1s', 'k2s', 'k3s'))
+
+
+def _drift_like_element_model(el):
+    if isinstance(el, Drift):
+        return el.model
+    if isinstance(el, (xt.DriftExact, xt.DriftExactSlice)):
+        return 'exact'
+    if isinstance(el, xt.DriftSliceRBend) and el._parent.rbend_model == 'straight-body':
+        return None
+    if isinstance(el, xt.DriftSlice):
+        return el._parent.model
+    if isinstance(el, _DriftSliceElementBase):
+        return 'adaptive'
+    return None
 
 @contextmanager
 def freeze_longitudinal(tracker):
@@ -8153,8 +8105,10 @@ def mk_class_namespace(extra_classes):
 def _length(element, line):
     if isinstance(element, xt.Replica):
         element = element.resolve(line)
-    if hasattr(element, 'length'):
+    try:
         return element.length
+    except AttributeError:
+        pass
     assert hasattr(element, 'parent_name')
     return line._element_dict[element.parent_name].length * element.weight
 
@@ -8182,13 +8136,12 @@ def _is_aperture(element, line):
 def _is_thick(element, line):
     if isinstance(element, xt.Replica):
         element = element.resolve(line)
-    return hasattr(element, "isthick") and element.isthick
+    return getattr(element, 'isthick', False)
 
 def _is_collective(element, line):
     if isinstance(element, xt.Replica):
         element = element.resolve(line)
-    iscoll = not hasattr(element, 'iscollective') or element.iscollective
-    return iscoll
+    return getattr(element, 'iscollective', True)
 
 # whether backtrack in loss location refinement is allowed
 def _allow_loss_refinement(element, line):

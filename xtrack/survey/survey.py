@@ -385,6 +385,18 @@ class SurveyTable(Table):
 # ==================================================
 # Main function
 # ==================================================
+def _survey_table_and_angles(line):
+    """Return the layout table and per-element bend and roll angles.
+
+    The angles are NumPy arrays without the table's final endpoint row.
+    """
+    table = line.get_table()
+    attr = line.attr
+    # Reuse intermediate fields when evaluating derived angles.
+    with attr._cache_values():
+        return table, attr['angle'], attr['rot_s_rad']
+
+
 def survey_from_line(
         line,
         X0=0, Y0=0, Z0=0, theta0=0, phi0=0, psi0=0,
@@ -429,12 +441,7 @@ def survey_from_line(
 
     assert not values_at_element_exit, "Not implemented yet"
 
-    # Get line table to extract attributes
-    tt      = line.get_table(attr = True)
-
-    # Extract angle and tilt from elements
-    angle   = tt.angle
-    tilt    = tt.rot_s_rad
+    tt, angle, tilt = _survey_table_and_angles(line)
 
     # Extract drift lengths
     drift_length = tt.length
@@ -452,8 +459,8 @@ def survey_from_line(
         phi0            = phi0,
         psi0            = psi0,
         drift_length    = drift_length[:-1],
-        angle           = angle[:-1],
-        tilt            = tilt[:-1],
+        angle           = angle,
+        tilt            = tilt,
         element0        = element0)
 
     derived_quantities = _get_survey_quantities_from_v_w(V, E_matrix)
@@ -634,14 +641,14 @@ def track_frame(p, element, backtrack=False):
     else:
         line = Line(elements=[element])
 
-    table = line.get_table(attr=True)
+    table, angle, tilt = _survey_table_and_angles(line)
     length = table.length[0] if table.isthick[0] else 0
     return _track_frame(
         p,
         element,
         length=length,
-        angle=table.angle[0],
-        tilt=table.rot_s_rad[0],
+        angle=angle[0],
+        tilt=tilt[0],
         backtrack=backtrack,
     )
 

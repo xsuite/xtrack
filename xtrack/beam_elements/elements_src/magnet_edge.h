@@ -7,58 +7,53 @@
 #define XTRACK_MAGNET_EDGE_H
 
 #include "xtrack/headers/track.h"
-#include "xtrack/beam_elements/elements_src/track_magnet_edge.h"
+#include "xtrack/beam_elements/elements_src/track_magnet.h"
 
+// The face as a magnet of faces only, as a plan for track_magnet_particles
+// (the misalignment is added by MagnetEdge_prepare_plan,
+// track_magnet_element.h): the field of the face and
+// the face, at the entry or the exit, without a body
 GPUFUN
-void MagnetEdge_track_local_particle(MagnetEdgeData el, LocalParticle* part0)
-{
-    const int8_t model = MagnetEdgeData_get_model(el);
-    const uint8_t is_exit = MagnetEdgeData_get_is_exit(el);
-    const double half_gap = MagnetEdgeData_get_half_gap(el);
-    const double* knorm = MagnetEdgeData_getp1_kn(el, 0);
-    const double* kskew = MagnetEdgeData_getp1_ks(el, 0);
+void MagnetEdge_prepare_magnet(
+        MagnetEdgeData el,
+        MagnetPlan plan,
+        LocalParticle* part0
+) {
+    const uint8_t is_exit = MagnetEdgeData_get_is_exit(el) != 0;
     const int64_t k_order = MagnetEdgeData_get_k_order(el);
-    GPUGLMEM const double* knl = MagnetEdgeData_getp1_knl(el, 0);
-    GPUGLMEM const double* ksl = MagnetEdgeData_getp1_ksl(el, 0);
-    const int64_t kl_order = MagnetEdgeData_get_kl_order(el);
-    const double ks = 0.; // Not supported yet in MagnetEdge
-    const double length = MagnetEdgeData_get_length(el);
-    const double face_angle = MagnetEdgeData_get_face_angle(el);
-    const double face_angle_feed_down = MagnetEdgeData_get_face_angle_feed_down(el);
-    const double fringe_integral = MagnetEdgeData_get_fringe_integral(el);
+    GPUGLMEM const double* kn = MagnetEdgeData_getp1_kn(el, 0);
+    GPUGLMEM const double* ks = MagnetEdgeData_getp1_ks(el, 0);
 
-    double factor_for_backtrack;
-    if (LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK)) {
-        factor_for_backtrack = -1;
-    } else {
-        factor_for_backtrack = 1;
-    }
+    // The other face does nothing (reset)
+    const uint8_t backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    MagnetFace entry_face = MagnetPlan_set_entry_face(plan, backtrack);
+    MagnetFace exit_face = MagnetPlan_set_exit_face(plan, backtrack);
+    MagnetFace face = is_exit ? exit_face : entry_face;
+    MagnetFace_set_flags(face, MagnetEdgeData_get__flags(el));
+    MagnetFace_set_angle(face, MagnetEdgeData_get_face_angle(el));
+    MagnetFace_set_angle_fdown(face, MagnetEdgeData_get_face_angle_feed_down(el));
+    MagnetFace_set_fint(face, MagnetEdgeData_get_fringe_integral(el));
+    MagnetFace_set_hgap(face, MagnetEdgeData_get_half_gap(el));
+    MagnetFace_set_f1(face, MagnetEdgeData_get_qint1(el));
+    MagnetFace_set_f2(face, MagnetEdgeData_get_qint2(el));
 
-    track_magnet_edge_particles(
-        part0,
-        model,
-        is_exit,
-        half_gap,
-        knorm,
-        kskew,
-        k_order,
-        knl,
-        ksl,
-        /* factor_knl_ksl */ 1,
-        kl_order,
-        NULL, // knl_rel not supported yet in MagnetEdge
-        NULL, // ksl_rel not supported yet in MagnetEdge
-        /* factor_knl_ksl_rel */ 0,
-        -1, // order_rel not supported yet in MagnetEdge
-        ks,
-        0., // x0_solenoid
-        0., // y0_solenoid
-        length,
-        face_angle,
-        face_angle_feed_down,
-        fringe_integral,
-        factor_for_backtrack // -1 for backtracking, 1 for forward tracking
-    );
+    // Settings aligned by hand: not formatted
+    // clang-format off
+    MagnetSettings magnet;
+    MagnetSettings_init_default(&magnet);
+    magnet.length                   = MagnetEdgeData_get_length(el);
+    magnet.order                    = MagnetEdgeData_get_kl_order(el);
+    magnet.knl                      = MagnetEdgeData_getp1_knl(el, 0);
+    magnet.ksl                      = MagnetEdgeData_getp1_ksl(el, 0);
+    magnet.k_order                  = k_order <= MAGNET_K_ORDER ? k_order : MAGNET_K_ORDER;
+    if (k_order >= 0) { magnet.k0 = kn[0]; magnet.k0s = ks[0]; }
+    if (k_order >= 1) { magnet.k1 = kn[1]; magnet.k1s = ks[1]; }
+    if (k_order >= 2) { magnet.k2 = kn[2]; magnet.k2s = ks[2]; }
+    if (k_order >= 3) { magnet.k3 = kn[3]; magnet.k3s = ks[3]; }
+    magnet.body_active              = 0;  // faces only
+    // ks: not supported yet in MagnetEdge
+    // clang-format on
+    MagnetPlan_prepare(plan, &magnet, part0);
 }
 
 #endif // XTRACK_MAGNET_EDGE_H

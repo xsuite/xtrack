@@ -651,9 +651,7 @@ class BeamStatsMonitor(BeamElement):
             if not self.coasting:
                 raise ValueError("`energy_program` requires coasting mode")
             reference_turns = (turn_offsets[:, None] - centers[None, :])/line_length
-            times = energy_program.get_t_s_at_turn(reference_turns)
-            injection_period = line_length / (energy_program.get_beta0_at_t_s(0)*_C_LIGHT)
-            return np.where(reference_turns < 0, reference_turns*injection_period, times)
+            return energy_program.get_t_s_at_turn(reference_turns)
         beta0 = float(beta0)
         if self.coasting:
             return ((turn_offsets[:, None] - centers[None, :])
@@ -1242,8 +1240,13 @@ class BeamStatsMonitor(BeamElement):
         """
         Clear all primitive moment arrays in the current frame.
         """
+        data = self.data._xobject
         for field in self._RAW_FIELDS:
-            getattr(self.data, field)[...] = 0.0
+            array = getattr(data, field)
+            # Avoid creating context-array views for empty allocations.
+            if 0 in array._shape:
+                continue
+            array.to_nplike()[...] = 0.0
         self._profile_data.counts[...] = 0.0
 
     def _reset_touched_records(self):

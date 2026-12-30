@@ -4,7 +4,8 @@
 #include "xtrack/headers/particle_states.h"
 #include "track_bfieldexpansion_straight.h"
 #include "track_bfieldexpansion_bent.h"
-#ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+#define XTRACK_BFIELD_SPIN_RADIATION
 GPUFUN uint32_t RandomUniformUInt32_generate(LocalParticle* part);
 GPUFUN double RandomUniform_generate(LocalParticle* part);
 GPUFUN double RandomExponential_generate(LocalParticle* part);
@@ -26,17 +27,26 @@ void BFieldExpansionData_init_expansion(BFieldExpansionData el, Expansion *f) {
     f->h        = BFieldExpansionData_get_h(el);
     f->straight = BFieldExpansionData_get_straight(el);
     f->c        = BFieldExpansionData_getp1__c(el, 0);
+    f->num_nonzero_terms = BFieldExpansionData_get__num_nonzero_terms(el);
+    f->nonzero_i_indices = BFieldExpansionData_getp1__nonzero_i_indices(el, 0);
+    f->nonzero_m_indices = BFieldExpansionData_getp1__nonzero_m_indices(el, 0);
 }
 
 GPUFUN
-int evaluate_bfield_expansion(Expansion *f, double x, double y, double s,
-                             FieldValue *out) {
+int evaluate_bfield_expansion(
+    Expansion* f,
+    xt_float_or_tpsa_arg x,
+    xt_float_or_tpsa_arg y,
+    double s,
+    FieldValue* out
+) {
     if (f->straight) {
         return evaluate_expansion_straight(f, x, y, s, out);
     }
     return evaluate_expansion_bent(f, x, y, s, out);
 }
 
+#ifndef XTRACK_TPSA_TRACK
 GPUKERN
 void BFieldExpansion_get_field(
     BFieldExpansionData el,
@@ -76,6 +86,7 @@ void BFieldExpansion_get_field(
         }
     END_VECTORIZE;
 }
+#endif
 
 
 #define TRACK_EXPANSION BFieldExpansion_track_straight
@@ -125,4 +136,5 @@ void BFieldExpansion_track_local_particle(BFieldExpansionData el,
         radiation_flag, radiation_record);
 }
 
+#undef XTRACK_BFIELD_SPIN_RADIATION
 #endif

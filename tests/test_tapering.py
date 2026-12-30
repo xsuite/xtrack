@@ -24,6 +24,30 @@ CONFIGURATIONS_TO_TEST = [
     {'radiation_method': 'full', 'p0_correction': True, 'cavity_preserve_angle': True, 'beta_rtol': 2e-4, 'q_atol': 5e-4},
 ]
 
+
+@pytest.mark.parametrize('integrator, kicks_per_slice', [
+    ('uniform', 1), ('yoshida-4', 3), ('yoshida-6', 7), ('yoshida-8', 15)])
+def test_automatic_tapering_follows_integration_slices(integrator, kicks_per_slice):
+    particles = xt.Particles('positron', p0c=45.6e9,
+                            x=[.01, .012], px=1e-3, y=2e-3, delta=.002)
+    results = []
+    # Compare internal integration slices with the same slices as separate elements.
+    for num_elements in [1, 8]:
+        line = xt.Line(elements=[xt.Quadrupole(
+            length=1. / num_elements, k1=1., integrator=integrator,
+            num_multipole_kicks=8 * kicks_per_slice // num_elements,
+        ) for _ in range(num_elements)])
+        line.build_tracker()
+        line.configure_radiation(model='mean')
+        line.tracker.track_flags.XS_FLAG_SR_TAPER = True
+        tracked = particles.copy()
+        line.track(tracked)
+        results.append(tracked)
+    for coord in ['x', 'px', 'y', 'py', 'zeta', 'delta']:
+        xo.assert_allclose(getattr(results[0], coord), getattr(results[1], coord),
+                           rtol=1e-12, atol=1e-15)
+
+
 @pytest.mark.parametrize('conf', CONFIGURATIONS_TO_TEST)
 @allow_kernel_compilation(skip_when_forbid_compile=False)
 def test_tapering_and_twiss_with_radiation(conf):

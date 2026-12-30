@@ -237,7 +237,7 @@ def test_field_fitter_get_spline_data_matches_sequence(solenoid_field_fitter):
 
 
 
-@for_all_test_contexts
+@for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 def test_splineboris_to_dict_from_dict_roundtrip(test_context):
     element = xt.SplineBoris(
         length=1.2,
@@ -1787,3 +1787,175 @@ def test_splineboris_spin_quadrupole(case, atol):
     xo.assert_allclose(p.spin_x[0], p_ref.spin_x[0], atol=atol, rtol=0)
     xo.assert_allclose(p.spin_y[0], p_ref.spin_y[0], atol=atol, rtol=0)
     xo.assert_allclose(p.spin_z[0], p_ref.spin_z[0], atol=atol, rtol=0)
+
+
+@pytest.mark.parametrize('n_steps', [1, 30])
+@pytest.mark.parametrize('ramp', [False, True])
+@pytest.mark.parametrize('radiation_method', ['kick_as_co', 'scale_as_co'])
+def test_splineboris_reference_radiation(n_steps, ramp, radiation_method):
+    if radiation_method == 'scale_as_co' and (xo.settings.cffi_forbid_compile
+            or not (xo.settings.force_kernel_compilation
+                    or xo.settings.allow_kernel_compilation)):
+        pytest.skip('scale_as_co requires a non-prebuilt kernel')
+
+    length = .3
+    by = (xt.Spline4(0., 2. / length, 2., 2. / length, 1.) if ramp
+          else xt.Spline4(2., 0., 2., 0., 2.))
+    line = xt.Line(elements=[
+        xt.SplineBoris(length=length, n_steps=n_steps, by=(by,)),
+        xt.Marker(),
+    ])
+    line.particle_ref = xt.Particles('positron', p0c=4e9)
+    line.build_tracker(_context=xo.ContextCpu())
+    line.configure_radiation(model='mean')
+
+    initial = line.build_particles(x=[0., 0., 0.], px=1e-4, py=-1e-4)
+    full = initial.copy()
+    line.track(full, ele_stop=1)
+    assert np.all(full.state == 1)
+    assert full.delta[0] < initial.delta[0]
+    xo.assert_allclose(full.s, length, rtol=0, atol=1e-14)
+
+    line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = (
+        radiation_method == 'kick_as_co')
+    line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = (
+        radiation_method == 'scale_as_co')
+
+    same = initial.copy()
+    line.track(same, ele_stop=1)
+    assert np.all(same.state == 1)
+    for coordinate in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+        xo.assert_allclose(getattr(same, coordinate), getattr(full, coordinate),
+                           rtol=0, atol=1e-14)
+
+    # Particles with different energies receive the reference kick or scale.
+    delta0 = np.array([0., 1e-3, -1e-3])
+    p = line.build_particles(x=[0., 1e-6, -1e-6], delta=delta0)
+    line.track(p, ele_stop=1)
+    assert np.all(p.state == 1)
+    if radiation_method == 'kick_as_co':
+        change = p.delta - delta0
+    else:
+        change = (1. + p.delta) / (1. + delta0)
+    xo.assert_allclose(change, change[0], rtol=0, atol=1e-14)
+
+
+@for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
+def test_splineboris_does_not_resume_invalid_step(test_context):
+    line = xt.Line(elements=[
+        xt.SplineBoris(length=.3, n_steps=2,
+                       by=(xt.Spline4(-2., 0., 2., 0., 0.),)),
+        xt.Marker(),
+    ])
+    line.particle_ref = xt.Particles('positron', p0c=4e9)
+    line.build_tracker(_context=test_context)
+    p = line.build_particles(x=[0., 0.], px=[0., .995])
+
+    # The first half-kick is invalid for the second particle. The field
+    # changes sign in the next step, but the particle must not resume.
+    line.track(p, ele_stop=1)
+
+    ctx2np = test_context.nparray_from_context_array
+    order = np.argsort(ctx2np(p.particle_id))
+    state = ctx2np(p.state)[order]
+    x = ctx2np(p.x)[order]
+    assert state[0] == 1
+    assert state[1] < 0
+    assert x[1] == 0.
+
+
+@pytest.mark.parametrize('radiation', [None, 'mean'])
+def test_splineboris_thick_slices_match_whole(radiation):
+    by = (xt.Spline4(0.3, 0.2, -0.1, 0.4, 0.15), xt.Spline4(1.5, -0.5, 0.8, 0.3, 1.1))
+    lines = []
+    for n_slices in (1, 4):
+        env = xt.Environment()
+        env.elements['sb'] = xt.SplineBoris(length=0.8, n_steps=24, by=by,
+                                            bs=xt.Spline4(0.05, 0.1, -0.05, 0., 0.02))
+        line = env.new_line(components=['sb'])
+        line.particle_ref = xt.Particles('positron', p0c=2e9)
+        if n_slices > 1:
+            line.slice_thick_elements([xt.Strategy(
+                xt.Uniform(n_slices, mode='thick'), element_type=xt.SplineBoris)])
+        line.build_tracker()
+        if radiation:
+            line.configure_radiation(model=radiation)
+        lines.append(line)
+    assert all(isinstance(lines[1][nn], xt.ThickSliceSplineBoris)
+               for nn in lines[1].element_names[1:-1])
+
+    p0 = lines[0].build_particles(x=[0, 1e-3], px=[0, 2e-4], y=[0, 5e-4],
+                                  delta=[0, 1e-3])
+    p_whole, p_sliced = p0.copy(), p0.copy()
+    lines[0].track(p_whole)
+    lines[1].track(p_sliced)
+    for kk in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+        xo.assert_allclose(getattr(p_sliced, kk), getattr(p_whole, kk), rtol=0, atol=1e-15)
+
+    lines[1].track(p_sliced, backtrack=True)
+    if radiation is None:
+        for kk in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+            xo.assert_allclose(getattr(p_sliced, kk), getattr(p0, kk), rtol=0, atol=1e-15)
+
+
+def test_splineboris_loss_location_refinement_inside():
+    by = (xt.Spline4(0.5, 0.2, 1.5, -0.3, 1.0), xt.Spline4(3., 0., 3., 0., 3.))
+    lost_s = []
+    for reference in (True, False):
+        env = xt.Environment()
+        env.elements['sb'] = xt.SplineBoris(length=1.0, n_steps=100, by=by)
+        env.elements['ap'] = xt.LimitEllipse(a=0.02, b=0.015)
+        line = env.new_line(components=[
+            env.new('d0', xt.Drift, length=0.5), env.new('ap0', 'ap'), 'sb',
+            env.new('ap1', 'ap'), env.new('d1', xt.Drift, length=1.0),
+            env.new('ap2', 'ap')])
+        line.particle_ref = xt.Particles('proton', p0c=0.5e9)
+        if reference:
+            # An aperture every centimetre inside the field map
+            line.slice_thick_elements([xt.Strategy(
+                xt.Uniform(100, mode='thick'), element_type=xt.SplineBoris)])
+            for nn in [nn for nn in line.element_names
+                       if isinstance(line[nn], xt.ThickSliceSplineBoris)]:
+                line.insert(env.new(f'{nn}_ap', 'ap'), at=0., from_=nn + '@end')
+        line.build_tracker()
+        rng = np.random.default_rng(1)
+        particles = line.build_particles(
+            x=rng.uniform(-4e-3, 4e-3, 100), y=rng.uniform(-4e-3, 4e-3, 100),
+            px=rng.uniform(-2e-2, 2e-2, 100), py=rng.uniform(-1.5e-2, 1.5e-2, 100))
+        line.track(particles)
+        if not reference:
+            xt.LossLocationRefinement(line, n_theta=360, r_max=0.5, dr=20e-6,
+                                      ds=0.05).refine_loss_location(particles)
+        particles.sort(by='particle_id', interleave_lost_particles=True)
+        assert np.all(particles.state == 0)
+        lost_s.append(particles.s.copy())
+
+    s_reference, s_refined = lost_s
+    assert np.all((s_reference > 0.5) & (s_reference < 1.5))
+    assert np.all(s_refined >= s_reference - 0.01)
+    assert np.all(s_refined <= s_reference + 0.05 + 0.01)
+
+
+def test_splineboris_thick_slice_photon_record():
+    """The photons the slices emit are recorded, and their energy is the energy
+    the particles lose."""
+    line = xt.Line(elements={
+        'sb': xt.SplineBoris(length=1.0, n_steps=20, by=(xt.Spline4(1., 0., 1., 0., 1.),)),
+        'end': xt.Marker()})
+    line.slice_thick_elements([xt.Strategy(xt.Uniform(4, mode='thick'),
+                                           element_type=xt.SplineBoris)])
+    line.particle_ref = xt.Particles(p0c=45.6e9, mass0=xt.ELECTRON_MASS_EV)
+    line.build_tracker()
+    line.configure_radiation(model='quantum')
+    record = line.start_internal_logging_for_elements_of_type(
+        xt.ThickSliceSplineBoris, capacity=100000)
+
+    particles = line.build_particles(x=np.zeros(1000))
+    ptau_before = particles.ptau.copy()
+    line.track(particles)
+
+    num_recorded = record._index.num_recorded
+    assert 0 < num_recorded < 100000
+    xo.assert_allclose(np.sum(record.photon_energy[:num_recorded]),
+                       -np.sum(particles.ptau - ptau_before) * particles.p0c[0],
+                       rtol=1e-6, atol=0)

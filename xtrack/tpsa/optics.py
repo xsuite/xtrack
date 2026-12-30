@@ -1,18 +1,16 @@
-"""TpsaOptics: read optical functions and parameter derivatives off a map.
+"""Xtrack Twiss observables extracted from a TPSA-normalising map.
 
-For a ``ParticlesTpsa`` whose Jacobian is the propagated normalizing matrix ``A``, the uncoupled optical
-functions are algebra on ``A``'s columns: ``betx = A00²+A01²``, ``alfx = -(A00·A10+A01·A11)``, ``mux = atan2(A01,A00)/2pi``, and the
-dispersion is the delta column.
-
-Because a *parametric* map carries parameter dependence in every ``A(i,j)``, the derivative of any
-optical function with respect to a parameter is a chain rule on the map's mixed coefficients
-``d A(i,j)/d param_k = coeff(coord_i, [var_j=1, param_k=1])``. No new C: values come from
-``jacobian()``, gradients from ``coefficient()``.
+The map has canonical (zeta, pzeta) coordinates. Xtrack's public dispersion
+is expressed with respect to delta, and is extracted from the W-matrix using
+its usual longitudinal-coordinate elimination. Parameter derivatives include
+both the W-matrix derivative and the off-momentum pzeta/delta conversion.
 """
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import TYPE_CHECKING
+from madng_tpsa import TpsaMap
 
 import numpy as np
 
@@ -21,6 +19,32 @@ if TYPE_CHECKING:
 
 # (name -> the plane's 2x2 block origin (i0, j0) in A: x at (0,0), y at (2,2)).
 _PLANE = {"x": (0, 0), "y": (2, 2)}
+
+
+def _optics_entries(names):
+    """Jacobian entries needed by the selected optical functions."""
+    entries = set()
+    for name in names:
+        if name in ("betx", "bety", "alfx", "alfy", "mux", "muy"):
+            i, j = _PLANE[name[-1]]
+            entries.update(((i, j), (i, j + 1)))
+            if name.startswith("alf"):
+                entries.update(((i + 1, j), (i + 1, j + 1)))
+        elif name in ("dx", "dpx", "dy", "dpy"):
+            i = ("dx", "dpx", "dy", "dpy").index(name)
+            entries.update((row, col) for row in (i, 4, 5) for col in (4, 5))
+        else:
+            raise KeyError(f"unknown optical function {name!r}")
+    return sorted(entries)
+
+
+@lru_cache(maxsize=32)
+def _mixed_indices(descriptor, j):
+    nv, np_ = descriptor.num_vars, descriptor.num_params
+    monomials = np.zeros((np_, nv + np_), dtype=int)
+    monomials[:, j] = 1
+    monomials[np.arange(np_), nv + np.arange(np_)] = 1
+    return descriptor.monomial_index(monomials)
 
 
 class TpsaOptics:
@@ -33,30 +57,63 @@ class TpsaOptics:
 
     _NAMES = ("betx", "bety", "alfx", "alfy", "mux", "muy", "dx", "dpx", "dy", "dpy")
 
-    def __init__(self, map: ParticlesTpsa) -> None:
-        self._num_params = map.num_params
-        self.param_names = [f"p{ii + 1}" for ii in range(self._num_params)]
-        self._jacobian = np.asarray(map.jacobian(), dtype=float)  # 6x6 A-matrix (const parts)
-        self._map = map
-        self._num_vars = map.num_vars
-        # dJ[i, j] = d A(i,j) / d parameter (length-np). Built lazily per (i,j) on first use
-        # (a value read touches no dJ; a gradient builds only the coefficients it needs).
-        self._dJ: dict[tuple[int, int], np.ndarray] = {}
+    def __init__(self, map: TpsaMap, beta0: float | None = None, *, quantities=None) -> None:
+        """Snapshot the numerical coefficients, independently of subsequent map edits.
+
+        By default all optical functions are available. With ``quantities``,
+        only those functions and their gradients are available.
+        """
+        names = self._NAMES if quantities is None else tuple(quantities)
+        entries = _optics_entries(names)
+        if beta0 is None:
+            if not hasattr(map, 'beta0'):
+                raise ValueError("beta0 is required when extracting optics from a bare map")
+            beta0 = float(map.beta0)
+        jacobian = np.asarray(map.linear_coefficients, dtype=float)
+        mixed = {}
+        if map.num_params and map.truncation_order >= 2:
+            for i, j in entries:
+                mixed[i, j] = map[i].get_coefficients_by_index(
+                    _mixed_indices(map.descriptor, j))
+        dispersion = any(n in ("dx", "dpx", "dy", "dpy") for n in names)
+        pzeta = float(map[5].const_part) if dispersion else 0.
+        pzeta_grad = (map[5].linear_param_coefficients if dispersion
+                      else np.zeros(map.num_params))
+        self._init_coefficients(jacobian, mixed, pzeta, pzeta_grad, beta0,
+                                map.descriptor.param_names, map.truncation_order, names)
+
+    @classmethod
+    def from_coefficients(cls, jacobian, mixed, pzeta, pzeta_grad, beta0,
+                          param_names, order, quantities=None):
+        """Construct an optics snapshot from selected numerical coefficients."""
+        names = cls._NAMES if quantities is None else tuple(quantities)
+        result = cls.__new__(cls)
+        result._init_coefficients(jacobian, mixed, pzeta, pzeta_grad, beta0,
+                                  param_names, order, names)
+        return result
+
+    def _init_coefficients(self, jacobian, mixed, pzeta, pzeta_grad, beta0,
+                           param_names, order, names):
+        self.param_names = tuple(param_names)
+        self._num_params = len(self.param_names)
+        self._order = order
+        self._jacobian = np.array(jacobian, dtype=float, copy=True)
+        self._dJ = {key: np.array(value, dtype=float, copy=True)
+                    for key, value in mixed.items()}
+        self._quantities = frozenset(names)
+        self._beta0 = float(beta0)
+        one_plus_delta = np.sqrt(1 + 2 * pzeta + beta0**2 * pzeta**2)
+        denominator = 1 + beta0**2 * pzeta
+        self._rvv = one_plus_delta / denominator
+        derivative = 1 / one_plus_delta - beta0**2 * one_plus_delta / denominator**2
+        self._rvv_param_grad = derivative * np.asarray(pzeta_grad)
+
+    def _require_quantity(self, name):
+        if name not in self._quantities:
+            raise ValueError(f"Optical function {name!r} was not requested")
 
     def _dJij(self, i: int, j: int) -> np.ndarray:
-        """``d A(i,j) / d parameter`` (length-np), read from the map's mixed coefficients once."""
-        v = self._dJ.get((i, j))
-        if v is None:
-            monos = np.zeros(
-                (self._num_params, self._num_vars + self._num_params),
-                dtype=int,
-            )
-            monos[:, j] = 1
-            for k in range(self._num_params):
-                monos[k, self._num_vars + k] += 1
-            v = np.atleast_1d(self._map.coefficient(i, monos))
-            self._dJ[(i, j)] = v
-        return v
+        return self._dJ[i, j]
 
     # --- values -------------------------------------------------------------- #
 
@@ -78,54 +135,78 @@ class TpsaOptics:
 
     @property
     def betx(self) -> float:
+        self._require_quantity("betx")
         return self._bet("x")
 
     @property
+    def beta0(self) -> float:
+        """Local reference relativistic beta for delta/pzeta conversion."""
+        return self._beta0
+
+    @property
     def bety(self) -> float:
+        self._require_quantity("bety")
         return self._bet("y")
 
     @property
     def alfx(self) -> float:
+        self._require_quantity("alfx")
         return self._alf("x")
 
     @property
     def alfy(self) -> float:
+        self._require_quantity("alfy")
         return self._alf("y")
 
     @property
     def mux(self) -> float:
+        self._require_quantity("mux")
         return self._mu("x")
 
     @property
     def muy(self) -> float:
+        self._require_quantity("muy")
         return self._mu("y")
+
+    def _dispersion(self, index: int) -> float:
+        # The same elimination of the longitudinal normalised coordinate as
+        # TwissInit.dx. Convert the resulting pzeta dispersion to delta.
+        jj = self._jacobian
+        ratio = jj[4, 5] / jj[4, 4]
+        numerator = jj[index, 5] - jj[index, 4] * ratio
+        denominator = jj[5, 5] - jj[5, 4] * ratio
+        return float(self._rvv * numerator / denominator)
 
     @property
     def dx(self) -> float:
-        return self._jacobian[0, 5]
+        self._require_quantity("dx")
+        return self._dispersion(0)
 
     @property
     def dpx(self) -> float:
-        return self._jacobian[1, 5]
+        self._require_quantity("dpx")
+        return self._dispersion(1)
 
     @property
     def dy(self) -> float:
-        return self._jacobian[2, 5]
+        self._require_quantity("dy")
+        return self._dispersion(2)
 
     @property
     def dpy(self) -> float:
-        return self._jacobian[3, 5]
+        self._require_quantity("dpy")
+        return self._dispersion(3)
 
     def to_dict(self) -> dict[str, float]:
         """All optical function values as ``{name: value}``."""
-        return {n: getattr(self, n) for n in self._NAMES}
+        return {n: getattr(self, n) for n in self._NAMES if n in self._quantities}
 
     # --- parameter gradients ------------------------------------------------- #
 
     def _need_parameters(self) -> None:
         if self._num_params == 0:
             raise ValueError("no parameters: use a descriptor with num_params > 0")
-        if self._map.order < 2:
+        if self._order < 2:
             raise ValueError("parameter gradient needs a map of order >= 2 "
                              "(the mixed d A/d parameter is an order-2 term)")
 
@@ -134,11 +215,12 @@ class TpsaOptics:
         self._need_parameters()
         if name not in self._NAMES:
             raise KeyError(f"unknown optical function {name!r}; one of {self._NAMES}")
+        self._require_quantity(name)
         return getattr(self, "_grad_" + name)()
 
     def gradients(self) -> dict[str, np.ndarray]:
         """All parameter gradients as ``{name: array}``."""
-        return {n: self.gradient(n) for n in self._NAMES}
+        return {n: self.gradient(n) for n in self._NAMES if n in self._quantities}
 
     def _grad_bet(self, plane: str) -> np.ndarray:
         i0, j0 = _PLANE[plane]
@@ -176,18 +258,31 @@ class TpsaOptics:
     def _grad_muy(self):
         return self._grad_mu("y")
 
+    def _grad_dispersion(self, index: int) -> np.ndarray:
+        jj = self._jacobian
+        ratio = jj[4, 5] / jj[4, 4]
+        d_ratio = (self._dJij(4, 5) - ratio * self._dJij(4, 4)) / jj[4, 4]
+        numerator = jj[index, 5] - jj[index, 4] * ratio
+        denominator = jj[5, 5] - jj[5, 4] * ratio
+        d_num = (self._dJij(index, 5) - self._dJij(index, 4) * ratio
+                 - jj[index, 4] * d_ratio)
+        d_den = (self._dJij(5, 5) - self._dJij(5, 4) * ratio
+                 - jj[5, 4] * d_ratio)
+        return (self._rvv * (d_num / denominator
+                - numerator * d_den / denominator**2)
+                + self._rvv_param_grad * numerator / denominator)
+
     def _grad_dx(self):
-        return self._dJij(0, 5)
+        return self._grad_dispersion(0)
 
     def _grad_dpx(self):
-        return self._dJij(1, 5)
+        return self._grad_dispersion(1)
 
     def _grad_dy(self):
-        return self._dJij(2, 5)
+        return self._grad_dispersion(2)
 
     def _grad_dpy(self):
-        return self._dJij(3, 5)
+        return self._grad_dispersion(3)
 
     def __repr__(self) -> str:
-        return (f"TpsaOptics(betx={self.betx:.6g}, bety={self.bety:.6g}, "
-                f"params={self.param_names})")
+        return f"TpsaOptics({self.to_dict()}, params={self.param_names})"

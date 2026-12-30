@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from .positions import CompensatedFloat, _position_from_table
+from .positions import CompensatedFloat
 
 
 @dataclass(frozen=True)
@@ -62,17 +62,21 @@ def _sort_places(tt_unsorted, s_tol=1e-10, allow_non_existent_from=False):
         source['ds_upstream'] = np.array([], dtype=float)
         return source
 
+    s_start_error = (source['_s_start_error'] if '_s_start_error' in source
+                     else np.zeros(len(source)))
     placements = [
         ResolvedPlacement(
             source_index=index,
-            name_with_repetition=source.name[index],
-            length=source.length[index],
-            isthick=bool(source.isthick[index]),
-            s_start=_position_from_table(source, index),
-            from_=source.from_[index],
-            from_anchor=source.from_anchor[index],
+            name_with_repetition=name,
+            length=length,
+            isthick=bool(isthick),
+            s_start=CompensatedFloat(s_start, error),
+            from_=from_,
+            from_anchor=from_anchor,
         )
-        for index in range(len(source))
+        for index, (name, length, isthick, s_start, error, from_, from_anchor)
+        in enumerate(zip(source.name, source.length, source.isthick,
+                         source.s_start, s_start_error, source.from_, source.from_anchor))
     ]
     # Sort placements by longitudinal center.
     center_order = _argsort_s(
@@ -125,10 +129,10 @@ def _group_elements_at_same_s(placements, s_tol):
     groups = [[placements[0]]]
     for placement in placements[1:]:
         previous = groups[-1][-1]
-        different_center = abs(placement.s_center.difference_from(previous.s_center)) > s_tol
         previous_is_thick = previous.isthick and previous.length != 0
         placement_is_thick = placement.isthick and placement.length != 0
-        if different_center or previous_is_thick or placement_is_thick:
+        if (previous_is_thick or placement_is_thick
+                or abs(placement.s_center.difference_from(previous.s_center)) > s_tol):
             groups.append([placement])
         else:
             groups[-1].append(placement)

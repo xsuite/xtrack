@@ -3,28 +3,42 @@
 # Copyright (c) CERN, 2025.                 #
 # ######################################### #
 
-from ..base_element import BeamElement
 import numpy as np
 import xobjects as xo
+
+from ..base_element import BeamElement
 from ..random import (
     RandomExponential,
     RandomUniformAccurate,
 )
 from ._common import (
-    _EDGE_MODEL_TO_INDEX,
-    _HasKnlKsl,
-    _INDEX_TO_EDGE_MODEL,
     _NOEXPR_FIELDS,
+    SynchrotronRadiationRecord,
+    _HasKnlKsl,
+    _check_magnet_multipole_order,
+)
+from ._edge import (
+    EDGE_ACTIVE,
+    MAGNET_EDGE_MODELS,
+    edge_bits_to_model,
+    edge_model_to_bits,
 )
 
+
 class MagnetEdge(_HasKnlKsl, BeamElement):
-    """Beam element modeling a magnet edge. Mostly used for testing purposes.
+    """Beam element modeling one face of a magnet, with any edge model.
+
+    It applies the same fringe maps as the faces of the magnet elements
+    (dipole, multipole and soft quadrupole (Lee-Whiting) fringe), so it can be used in
+    lattices for faces that a magnet element does not provide, e.g. those of a
+    thick ``Multipole``.
 
     Parameters
     ----------
     model : str
-        Model to be used for the edge. See ``Magnet.edge_entry_model`` and
-        ``Magnet.edge_exit_model`` for the options.
+        "linear" applies the linear dipole edge; "full" includes all fringe
+        maps; "dipole-only" is "full" without the hard-edge multipole fringe;
+        "suppressed" applies no edge effect.
     is_exit : bool
         If False, the edge is the entrance edge. If True, the edge is an exit edge.
     kn : list of floats
@@ -44,7 +58,7 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
         with zeros according to ``kl_order``.
     kl_order : int
         Order of knl and ksl. If not provided, will either be inferred from
-        knl and/or ksl or set to -1.
+        knl and/or ksl or set to -1. The maximum supported order is 20.
     length : float
         Length of the magnet. Only necessary if integrated strengths are given.
     half_gap : float
@@ -57,12 +71,17 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
         entering the fringe field (feed down effect).
     fringe_integral : float
         Fringe integral.
+    qint1, qint2 : float
+        soft quadrupole fringe (Lee-Whiting) integrals f1 (m), f2 (m^3), used by the
+        models "full" and "dipole-only".
     """
     isthick = True
     has_backtrack = True
+    _magnet_plan = True  # a magnet of faces only (magnet_plans.py)
 
     _xofields = {
-        'model': xo.Int64,
+        # Fringe mask of the face (edge_flags.h)
+        '_flags': xo.Field(xo.Int64, default=EDGE_ACTIVE | MAGNET_EDGE_MODELS['linear']),
         'is_exit': xo.Int64,
         'kn': xo.Float64[:],
         'ks': xo.Float64[:],
@@ -75,10 +94,8 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
         'face_angle': xo.Float64,
         'face_angle_feed_down': xo.Float64,
         'fringe_integral': xo.Float64,
-    }
-
-    _rename = {
-        'model': '_model',
+        'qint1': xo.Float64,
+        'qint2': xo.Float64,
     }
 
     _extra_c_sources = [
@@ -86,11 +103,13 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
     ]
 
     _depends_on = [RandomUniformAccurate, RandomExponential]
+    # A magnet (of faces only): its kernel holds the radiation of the magnets
+    _internal_record_class = SynchrotronRadiationRecord
 
     _repr_fields = [
         'model', 'is_exit', 'kn', 'ks', 'k_order', 'knl', 'ksl', 'kl_order',
         'length', 'half_gap', 'face_angle', 'face_angle_feed_down',
-        'fringe_integral', 'delta_taper',
+        'fringe_integral', 'qint1', 'qint2',
     ]
 
     _noexpr_fields = _NOEXPR_FIELDS
@@ -107,11 +126,16 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
         k_multipolar_kwargs = self._prepare_multipolar_params(
             k_order, skip_factorial=True, order_name='k_order', kn=kn, ks=ks)
         kwargs.update(k_multipolar_kwargs)
+        if len(kwargs.get('kn', [])) > 4:
+            raise ValueError(
+                'MagnetEdge supports kn and ks up to k_order=3, like the magnets'
+            )
 
         kl_order = kwargs.pop('kl_order', -1)
         knl, ksl = kwargs.pop('knl', []), kwargs.pop('ksl', [])
         kl_multipolar_kwargs = self._prepare_multipolar_params(
             kl_order, skip_factorial=True, order_name='kl_order', knl=knl, ksl=ksl)
+        _check_magnet_multipole_order(kl_multipolar_kwargs['kl_order'], 'kl_order')
         kwargs.update(kl_multipolar_kwargs)
 
         self.xoinitialize(**kwargs)
@@ -121,21 +145,19 @@ class MagnetEdge(_HasKnlKsl, BeamElement):
 
     @property
     def model(self):
-        return _INDEX_TO_EDGE_MODEL[self._model]
+        return edge_bits_to_model(MAGNET_EDGE_MODELS, int(self._flags))
 
     @model.setter
     def model(self, value):
-        try:
-            self._model = _EDGE_MODEL_TO_INDEX[value]
-        except KeyError:
-            raise ValueError(f'Invalid edge model: {value}')
+        self._flags = EDGE_ACTIVE | edge_model_to_bits(
+            MAGNET_EDGE_MODELS, value, 'MagnetEdge'
+        )
 
     def to_dict(self, copy_to_cpu=True):
         # _HasKnlKsl.to_dict assumes a single `order`; this element has two.
         out = BeamElement.to_dict(self, copy_to_cpu=copy_to_cpu)
 
-        if f'_model' in out:
-            out.pop(f'_model')
+        out.pop('_flags', None)
         out['model'] = getattr(self, 'model')
 
         # See the comment in Multipole.to_dict about knl/ksl/order dumping

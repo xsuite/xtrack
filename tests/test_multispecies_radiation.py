@@ -66,15 +66,21 @@ def test_multispecies_radiation_reference_independence(test_context, model):
         xo.assert_allclose(ctx2np(mixed.energy), ctx2np(own.energy), rtol=1e-14)
 
         line['bend'].k0 = .01
-        line.track(mixed)
+        line.track(mixed, turn_by_turn_monitor='ONE_TURN_EBE')
+        radiated_energy_mixed = (
+            line.record_last_track.cumulative_radiated_energy[:, -1].copy())
         # Preserve the physical field when changing the reference rigidity.
         line['bend'].k0 = .01 * charge_ratio / mass_ratio
-        line.track(own)
+        line.track(own, turn_by_turn_monitor='ONE_TURN_EBE')
+        radiated_energy_own = (
+            line.record_last_track.cumulative_radiated_energy[:, -1])
         for coordinate in ['x', 'px', 'y', 'py', 'zeta', 'delta']:
             xo.assert_allclose(ctx2np(getattr(mixed, coordinate)),
                                ctx2np(getattr(own, coordinate)),
                                rtol=1e-10, atol=2e-13)
         xo.assert_allclose(ctx2np(mixed.energy), ctx2np(own.energy), rtol=1e-13)
+        xo.assert_allclose(radiated_energy_mixed, radiated_energy_own,
+                           rtol=1e-10, atol=1e-7)
 
 
 @for_all_test_contexts
@@ -128,7 +134,8 @@ def test_multispecies_radiation_photon_energy_record(test_context):
     ctx2np = test_context.nparray_from_context_array
     initial_energy = ctx2np(particles.energy).copy()
     gamma0 = ctx2np(particles.gamma0)[0]
-    line.track(particles)
+    line.track(particles, turn_by_turn_monitor='ONE_TURN_EBE')
+    radiated_energy = line.record_last_track.cumulative_radiated_energy[:, -1]
     line.stop_internal_logging_for_elements_of_type(xt.Multipole)
     record.move(_context=xo.ContextCpu())
     count = record._index.num_recorded
@@ -139,6 +146,9 @@ def test_multispecies_radiation_photon_energy_record(test_context):
     critical_energy = 1.5 * hbar * c / e * gamma0**3 * .01
     expected_photon_energy = 8 * np.sqrt(3) / 45 * critical_energy
     photons = record.photon_energy[:count]
+    per_particle = np.bincount(record.particle_id[:count], weights=photons,
+                               minlength=n_part)
+    xo.assert_allclose(radiated_energy, per_particle, rtol=1e-13, atol=0.)
     assert abs(np.mean(photons) - expected_photon_energy) < (
         6 * np.std(photons) / np.sqrt(count) + 1e-5 * expected_photon_energy)
     # Recorded photon energies must sum to the physical loss, including the

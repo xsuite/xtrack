@@ -1,5 +1,4 @@
-#include "xtrack/beam_elements/elements_src/track_magnet_radiation.h"
-
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
 #ifndef XTRACK_BFIELDEXPANSION_SPIN
 #define XTRACK_BFIELDEXPANSION_SPIN
 GPUFUN
@@ -8,7 +7,7 @@ void bfieldexpansion_spin_rhs(
     const double beta0,
     const double gamma0,
     const double q0,
-    const double mass0,    
+    const double mass0,
     const double G_spin,
     const double chi,
     const double z[6],
@@ -16,7 +15,7 @@ void bfieldexpansion_spin_rhs(
     const double spin[3],
     double kspin[3]
 ){
-    // Returns dS/ds based on T-BMT differential equation for magnetic fields 
+    // Returns dS/ds based on T-BMT differential equation for magnetic fields
 
     const double ptau = z[5];
     const double delta = flow->delta;
@@ -61,7 +60,7 @@ void bfieldexpansion_spin_rhs(
     const double Omega_BMT_z = -1 / brho_part * (
         (1 + G_spin * gamma) * B_perp_spin_z + (1 + G_spin) * B_par_spin_z);
 
-    const double dl_ds = (1 + h_ref * z[0]) * flow->one_plus_delta / flow->root;
+    const double dl_ds = flow->dl_ds;
 
     const double Omega_x = Omega_BMT_x * dl_ds;
     const double Omega_y = Omega_BMT_y * dl_ds + h_ref;
@@ -73,33 +72,34 @@ void bfieldexpansion_spin_rhs(
 }
 
 #endif // XTRACK_BFIELDEXPANSION_SPIN
+#endif
 
 /* Intentionally included twice: specialize the integration loop for each
  * geometry, with no geometry dispatch inside the Runge-Kutta stages. */
 GPUFUN
-int HAMILTONIAN_FLOW(Expansion *f, const double beta0, const double chi,
-                     double s, const double z[6], HamiltonianFlow *flow) {
-    double delta1, delta, ddelta1;
-    double q, pix, piy, rad, root;
-
-    const HamiltonianFlow zero = {0};
-    *flow = zero;
+int HAMILTONIAN_FLOW(
+    Expansion* f,
+    const double beta0,
+    const double chi,
+    double s,
+    const xt_float_or_tpsa z[6],
+    HamiltonianFlow* flow
+) {
+    xt_float_or_tpsa delta1 = 0., delta = 0., ddelta1 = 0.;
 
     if (EVALUATE_EXPANSION(f, z[0], z[2], s, &flow->pot) != 0) return -1;
     delta_from_ptau(beta0, z[5], &delta, &delta1, &ddelta1);
-    q = 1.0 + f->h * z[0];
+    const xt_float_or_tpsa q = 1.0 + f->h * z[0];
     // Expansion potentials are normalized to the reference rigidity.
-    pix = z[1] - chi * flow->pot.Ax;
-    piy = z[3] - chi * flow->pot.Ay;  /* A_y is zero in this gauge. */
-    rad = delta1 * delta1 - pix * pix - piy * piy;
-    root = sqrt(rad);
+    const xt_float_or_tpsa pix = z[1] - chi * flow->pot.Ax;
+    const xt_float_or_tpsa piy =
+        z[3] - chi * flow->pot.Ay; /* A_y is zero in this gauge. */
+    const xt_float_or_tpsa root = sqrt(delta1 * delta1 - pix * pix - piy * piy);
 
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
     flow->delta = delta;
-    flow->one_plus_delta = delta1;
-    flow->radicand = rad;
-    flow->root = root;
-    flow->H = z[5] / beta0 - q * (root + chi * flow->pot.As);
-
+    flow->dl_ds = q * delta1 / root;
+#endif
     flow->rhs[0] = q * pix / root;  // dx/ds = dH/dpx
     flow->rhs[2] = q * piy / root;  // dy/ds = dH/dpy
     flow->rhs[4] = 1.0 / beta0 - q * delta1 * ddelta1 / root;  // dtau/ds = dH/dptau
@@ -108,14 +108,6 @@ int HAMILTONIAN_FLOW(Expansion *f, const double beta0, const double chi,
         + q * chi * (pix * flow->pot.dAx_dx / root + flow->pot.dAs_dx);  // dpx/ds = -dH/dx
     flow->rhs[3] = q * chi * (pix * flow->pot.dAx_dy / root + flow->pot.dAs_dy);  // dpy/ds = -dH/dy
     flow->rhs[5] = 0.0;  // dptau/ds = -dH/dtau, H has no tau-dependence for these static fields.
-
-    flow->grad[0] = -flow->rhs[1];  // dH/dx
-    flow->grad[1] =  flow->rhs[0];  // dH/dpx
-    flow->grad[2] = -flow->rhs[3];  // dH/dy
-    flow->grad[3] =  flow->rhs[2];  // dH/dpy
-    flow->grad[4] = -flow->rhs[5];  // dH/dtau
-    flow->grad[5] =  flow->rhs[4];  // dH/dptau
-    flow->dH_ds = -q * chi * (pix * flow->pot.dAx_ds / root + flow->pot.dAs_ds);
     return 0;
 }
 
@@ -139,7 +131,7 @@ void TRACK_EXPANSION(
 
     int pkin_const = BFieldExpansionData_get_pkin_const(el);
 
-#ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
     double dp_record_exit, dpx_record_exit, dpy_record_exit;
 #endif
 
@@ -150,27 +142,30 @@ void TRACK_EXPANSION(
         int lost_in_synrad = 0;
         const double beta0  = LocalParticle_get_beta0(part);
         const double chi    = LocalParticle_get_chi(part);
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
         const double gamma0 = LocalParticle_get_gamma0(part);
         const double q0     = LocalParticle_get_q0(part);
         const double mass0  = LocalParticle_get_mass0(part);
         const double G_spin = LocalParticle_get_anomalous_magnetic_moment(part);
+#endif
+        const xt_float_or_tpsa ax = LocalParticle_get_ax(part);
+        const xt_float_or_tpsa ay = LocalParticle_get_ay(part);
+        xt_float_or_tpsa z[6] = {
+            LocalParticle_get_x(part),
+            LocalParticle_get_px(part),
+            LocalParticle_get_y(part),
+            LocalParticle_get_py(part),
+            LocalParticle_get_zeta(part) / beta0,
+            LocalParticle_get_ptau(part)
+        };
 
-        const double x      = LocalParticle_get_x(part);
-        const double px     = LocalParticle_get_px(part);
-        const double y      = LocalParticle_get_y(part);
-        const double py     = LocalParticle_get_py(part);
-        const double tau    = LocalParticle_get_zeta(part) / beta0;
-        const double ptau   = LocalParticle_get_ptau(part);
-        const double ax     = LocalParticle_get_ax(part);
-        const double ay     = LocalParticle_get_ay(part);
-        double z[6] = {x, px, y, py, tau, ptau};
-
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
         double spin[3] = {
             LocalParticle_get_spin_x(part),
             LocalParticle_get_spin_y(part),
             LocalParticle_get_spin_z(part)};
         const int track_spin = (spin[0] != 0. || spin[1] != 0. || spin[2] != 0.);
-
+#endif
         // Momentum has to be continuous, vector potential discontinuous, update canonical momentum
         if (pkin_const) {
             valid = EVALUATE_EXPANSION(&f, z[0], z[2], s_start, &v) == 0;
@@ -182,55 +177,73 @@ void TRACK_EXPANSION(
         }
 
         double s = s_start;
-        double ztmp[6];
-        double spintmp[3] = {0.0, 0.0, 0.0};
+        // Stages of the RK4 steps, overwritten at every step (created once:
+        // a TPSA allocates)
+        xt_float_or_tpsa ztmp[6] = {0., 0., 0., 0., 0., 0.};
+        xt_float_or_tpsa k1[6] = {0., 0., 0., 0., 0., 0.};
+        xt_float_or_tpsa k2[6] = {0., 0., 0., 0., 0., 0.};
+        xt_float_or_tpsa k3[6] = {0., 0., 0., 0., 0., 0.};
+        xt_float_or_tpsa k4[6] = {0., 0., 0., 0., 0., 0.};
         for (int step = 0; valid && step < nstep; ++step) {
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             double zold[6];
             for (int i = 0; i < 6; ++i) zold[i] = z[i];
-            double k1[6], k2[6], k3[6], k4[6];	
-            double ks1[3] = {0.0, 0.0, 0.0};
-            double ks2[3] = {0.0, 0.0, 0.0};
-            double ks3[3] = {0.0, 0.0, 0.0};
-            double ks4[3] = {0.0, 0.0, 0.0};
-
+            double spintmp[3], ks1[3], ks2[3], ks3[3], ks4[3];
+#endif
             if (HAMILTONIAN_FLOW(&f, beta0, chi, s, z, &flow) != 0) {
                 valid = 0;
                 break;
             }
             for (int i = 0; i < 6; ++i) k1[i] = flow.rhs[i];
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) bfieldexpansion_spin_rhs(f.h, beta0, gamma0, q0, mass0, G_spin, chi, z, &flow, spin, ks1);
+#endif
             for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + 0.5 * ds * k1[i];
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) for (int i = 0; i < 3; ++i) spintmp[i] = spin[i] + 0.5 * ds * ks1[i];
+#endif
 
             if (HAMILTONIAN_FLOW(&f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
                 valid = 0;
                 break;
             }
             for (int i = 0; i < 6; ++i) k2[i] = flow.rhs[i];
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) bfieldexpansion_spin_rhs(f.h, beta0, gamma0, q0, mass0, G_spin, chi, ztmp, &flow, spintmp, ks2);
+#endif
             for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + 0.5 * ds * k2[i];
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) for (int i = 0; i < 3; ++i) spintmp[i] = spin[i] + 0.5 * ds * ks2[i];
+#endif
 
             if (HAMILTONIAN_FLOW(&f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
                 valid = 0;
                 break;
             }
             for (int i = 0; i < 6; ++i) k3[i] = flow.rhs[i];
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) bfieldexpansion_spin_rhs(f.h, beta0, gamma0, q0, mass0, G_spin, chi, ztmp, &flow, spintmp, ks3);
+#endif
             for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + ds * k3[i];
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) for (int i = 0; i < 3; ++i) spintmp[i] = spin[i] + ds * ks3[i];
+#endif
 
             if (HAMILTONIAN_FLOW(&f, beta0, chi, s + ds, ztmp, &flow) != 0) {
                 valid = 0;
                 break;
             }
             for (int i = 0; i < 6; ++i) k4[i] = flow.rhs[i];
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) bfieldexpansion_spin_rhs(f.h, beta0, gamma0, q0, mass0, G_spin, chi, ztmp, &flow, spintmp, ks4);
+#endif
 
             for (int i = 0; i < 6; ++i) z[i] += ds * (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]) / 6.0;
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin) for (int i = 0; i < 3; ++i) spin[i] += ds * (ks1[i] + 2.0*ks2[i] + 2.0*ks3[i] + ks4[i]) / 6.0;
+#endif
 
-#ifndef XTRACK_MULTIPOLE_NO_SYNRAD
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (radiation_flag && ds > 0) {
                 double zmid[6];
                 for (int i = 0; i < 6; ++i) zmid[i] = 0.5 * (zold[i] + z[i]);
@@ -250,8 +263,7 @@ void TRACK_EXPANSION(
                     flow.pot.Bx * brho_ref,
                     flow.pot.By * brho_ref,
                     flow.pot.Bs * brho_ref);
-                const double l_path = ds * (1.0 + f.h * zmid[0])
-                    * flow.one_plus_delta / flow.root;
+                const double l_path = ds * flow.dl_ds;
 
                 if (EVALUATE_EXPANSION(&f, z[0], z[2], s + ds, &v) != 0) {
                     valid = 0;
@@ -313,11 +325,14 @@ void TRACK_EXPANSION(
             LocalParticle_update_ptau(part, z[5]);
             LocalParticle_add_to_s(part, ds*nstep);
 
+#ifdef XTRACK_BFIELD_SPIN_RADIATION
             if (track_spin){
                 LocalParticle_set_spin_x(part, spin[0]);
                 LocalParticle_set_spin_y(part, spin[1]);
                 LocalParticle_set_spin_z(part, spin[2]);
             }
+#endif
+
         }
     END_PER_PARTICLE_BLOCK
 }

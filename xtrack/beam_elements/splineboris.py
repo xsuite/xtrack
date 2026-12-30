@@ -248,6 +248,8 @@ class SplineBoris(BeamElement):
     ``s_local \\in [0, length]``; any global ``s`` bookkeeping is handled at the
     lattice level.
 
+    Only CPU contexts (serial and OpenMP) are currently supported.
+
     Parameters
     ----------
     bs : Spline4, optional
@@ -333,6 +335,7 @@ class SplineBoris(BeamElement):
 
     isthick = True
     has_backtrack = True
+    allow_loss_refinement = True
     # Disable base transverse shifts - we use shift_x/shift_y as offsets in the field evaluation
     # Rotations should be apparent from the field map itself, not from transformation of the element.
     allow_rot_and_shift = False
@@ -364,6 +367,20 @@ class SplineBoris(BeamElement):
 
     _depends_on = [RandomUniformAccurate, RandomExponential]
     _internal_record_class = SynchrotronRadiationRecord
+
+    def _on_context_change(self, old_context, new_context):
+        if not isinstance(new_context, xo.ContextCpu):
+            raise NotImplementedError(
+                'SplineBoris only supports CPU contexts (serial and OpenMP) for now.')
+        super()._on_context_change(old_context, new_context)
+
+    @property
+    def _thick_slice_class(self):
+        from .slice_elements_thick import ThickSliceSplineBoris
+        return ThickSliceSplineBoris
+
+    _drift_slice_class = None
+    _thin_slice_class = None
 
     def __init__(self,
                  bs=Spline4(0.0, 0.0, 0.0, 0.0, 0.0),

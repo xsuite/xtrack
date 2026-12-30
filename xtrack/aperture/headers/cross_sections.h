@@ -314,16 +314,20 @@ static inline uint32_t find_best_cyclic_shift_plane(
 
     for (uint32_t shift = 0; shift < n; shift++) {
         float_type cost = 0.f;
-        for (uint32_t j = 0; j < n; j++) {
+        uint32_t j = 0;
+        /* Partial sums never decrease: abandon a shift once it cannot beat the best cost. */
+        for (; j < n && cost < best_cost; j++) {
             const uint32_t k = polygon_index_with_shift_orientation(
                 j, shift, n, reverse_orientation);
             const float_type dx = p0_plane[j].x - p1_plane[k].x;
             const float_type dy = p0_plane[j].y - p1_plane[k].y;
             cost += dx * dx + dy * dy;
         }
-        if (cost < best_cost) {
+        if (j == n && cost < best_cost) {
             best_cost = cost;
             best_shift = shift;
+            /* Zero is the global minimum: no later shift can improve it. */
+            if (best_cost == 0.f) return best_shift;
         }
     }
 
@@ -598,7 +602,6 @@ int64_t cross_section_at_s(
 
     const uint32_t bound_idx = active_idx < 0
         ? (is_ring ? num_bounds - 1 : 0) : active_idx;
-    const float_type s_center = ApertureBounds_get_s_positions(bounds, bound_idx);
     const uint32_t pipe_pos_idx = ApertureBounds_get_pipe_position_indices(bounds, bound_idx);
     const PipePosition pipe_pos = LineApertureModel_getp1_pipe_positions(model, pipe_pos_idx);
 
@@ -614,8 +617,8 @@ int64_t cross_section_at_s(
 
     /*
         With no neighbouring profile to interpolate towards, the section is
-        the active profile's polygon projected onto the plane (at s_center
-        this is the profile itself; for a tilted profile its orthogonal
+        the active profile's polygon projected onto the plane (at the profile
+        position this is the profile itself; for a tilted profile its orthogonal
         projection).
     */
     if (num_bounds < 2) {

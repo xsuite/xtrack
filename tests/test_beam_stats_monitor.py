@@ -1238,6 +1238,23 @@ def test_beam_stats_monitor_coasting_folds_particles_to_effective_turn(
         [1., 2., 3.])
 
 
+@pytest.mark.parametrize('initial_p0c, start_at_turn', [(0., 1), (1e8, 0)])
+def test_beam_stats_monitor_time_centers_match_reference_turns(
+        initial_p0c, start_at_turn):
+    line = xt.Line(elements=[xt.Drift(length=8.)])
+    line.particle_ref = xt.Particles(p0c=1e8)
+    program = xt.EnergyProgram(t_s=[0., 1., 2.], p0c=[initial_p0c, 1e8, 1e8])
+    program.complete_init(line)
+    monitor = xt.BeamStatsMonitor(
+        start_at_turn=start_at_turn, stop_at_turn=start_at_turn+1,
+        coasting=True, num_slices=4)
+    with np.errstate(divide='raise', invalid='raise'):
+        times = monitor.time_centers(line_length=8., energy_program=program)
+    expected_turns = start_at_turn + np.array([[-.375, -.125, .125, .375]])
+    assert_allclose(program.get_turn_at_t_s(times), expected_turns,
+                    rtol=1e-13, atol=1e-13)
+
+
 @for_all_test_contexts
 def test_beam_stats_monitor_coasting_hdf5_public_shape(test_context, tmp_path):
     h5py = pytest.importorskip('h5py')

@@ -210,6 +210,22 @@ void LocalParticle_update_pzeta(LocalParticle* part, xt_float_or_tpsa_arg new_pz
     LocalParticle_set_rpp(part, new_rpp);
 }
 
+// Derive delta, rvv, rpp in the same order as xt.Particles,
+// to avoid rounding errors to native tracking.
+GPUFUN
+void LocalParticle_derive_delta_rvv_rpp_from_pzeta(LocalParticle* part) {
+    double const beta0 = LocalParticle_get_beta0(part);
+    xt_float_or_tpsa const ptau = LocalParticle_get_pzeta(part) * beta0;
+    xt_float_or_tpsa const delta = sqrt(ptau * ptau + 2.0 * ptau / beta0 + 1.0) - 1.0;
+    xt_float_or_tpsa const delta_beta0 = delta * beta0;
+    xt_float_or_tpsa const ptau_beta0 = sqrt(
+        delta_beta0 * delta_beta0 + 2.0 * delta_beta0 * beta0 + 1.0) - 1.0;
+
+    LocalParticle_set_delta(part, delta);
+    LocalParticle_set_rvv(part, (1.0 + delta) / (1.0 + ptau_beta0));
+    LocalParticle_set_rpp(part, 1.0 / (1.0 + delta));
+}
+
 // ptau is not stored: it is derived from pzeta as ptau = pzeta * beta0.
 GPUFUN
 xt_float_or_tpsa LocalParticle_get_ptau(LocalParticle* part) {
@@ -276,11 +292,21 @@ void increment_at_turn(LocalParticle* part0, int flag_reset_s, double line_lengt
         LocalParticle_set_at_element(part, next_at_element);
         if (flag_reset_s > 0) {
             LocalParticle_set_s(part, next_s);
+            LocalParticle_set_cumulative_radiated_energy(part, 0.);
         }
     END_PER_PARTICLE_BLOCK;
     // Advance the local clock once per tracking context, not once per particle
     // in a CPU chunk. The Python tracker advances the shared Particles values.
-    part0->time_s += direction * part0->t_sim;
+    // Compensated addition of the frame duration (two sums).
+    double const step = direction * part0->t_sim;
+    double const sum = part0->time_s + step;
+    double const b = sum - part0->time_s;
+    double const error = (part0->time_s - (sum - b)) + (step - b);
+    double const low = part0->time_s_error + error;
+    double const high = sum + low;
+    double const bb = high - sum;
+    part0->time_s_error = (sum - (high - bb)) + (low - bb);
+    part0->time_s = high;
     part0->reference_turns += direction;
 }
 
@@ -295,23 +321,34 @@ int64_t check_is_active(LocalParticle* part) {
 
 #elif defined(XO_CONTEXT_CPU_SERIAL)
 
+// Index of the first lost particle, n if none. Out of line: the scan then does not
+// depend on the register allocation of the large track_line function that calls it.
+__attribute__((noinline))
+int64_t first_lost_particle(const int64_t* state, int64_t n) {
+    int64_t ipart = 0;
+    while (ipart < n && state[ipart] > 0) {
+        ipart++;
+    }
+    return ipart;
+}
+
 GPUFUN
 int64_t check_is_active(LocalParticle* part) {
-    int64_t ipart = 0;
-    while (ipart < part->_num_active_particles) {
-        #ifdef XSUITE_RESTORE_LOSS
-            ipart++;
-        #else
+    int64_t num_active = part->_num_active_particles;
+    #ifndef XSUITE_RESTORE_LOSS
+        int64_t ipart = first_lost_particle(part->state, num_active);
+        while (ipart < num_active) {
             if (part->state[ipart] < 1) {
-                LocalParticle_exchange(part, ipart, part->_num_active_particles - 1);
-                part->_num_active_particles--;
+                LocalParticle_exchange(part, ipart, num_active - 1);
+                num_active--;
                 part->_num_lost_particles++;
             } else {
                 ipart++;
             }
-        #endif
-    }
-    return part->_num_active_particles > 0;
+        }
+        part->_num_active_particles = num_active;
+    #endif
+    return num_active > 0;
 }
 
 #elif defined(XO_CONTEXT_CPU_OPENMP)

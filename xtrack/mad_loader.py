@@ -31,13 +31,13 @@ import math
 from typing import List, Union
 
 import numpy as np
-
 import xobjects
+
 import xtrack
+
+from .functions import Functions
 from .general import _print
 from .progress_indicator import progress
-from .functions import Functions
-
 
 _default_functions = Functions()
 

@@ -35,6 +35,12 @@ def test_multispecies_magnet_orbit_and_spin_scaling(test_context, kind):
     line.build_tracker(_context=test_context, compile=False)
     line.configure_spin(True)
     ctx2np = test_context.nparray_from_context_array
+    # Keep array-valued profile updates on the selected context.
+    strengths = {
+        field: test_context.nparray_to_context_array(value)
+        if isinstance(value, np.ndarray) else value
+        for field, value in strengths.items()
+    }
     x = np.array([.001, .02, -.01])
     y = np.array([-.002, -.01, .03])
     basis = np.eye(3)
