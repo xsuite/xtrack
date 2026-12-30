@@ -192,7 +192,7 @@ def twiss_line(line, particle_ref=None, method=None,
         beam covariance is computed using the damped transfer matrices in
         canonical coordinates (see E. Forest, "From tracking code to analysis").
         Each element's excitation is split equally between its entrance and
-        exit, using the local mechanical momenta for the photon recoil.
+        exit, using the local mechanical momenta for the transverse kick.
         If 'kick_as_co' all particles receive the same
         radiation kicks as the closed orbit. If 'scale_as_co' all particles
         momenta are scaled by radiation as much as the closed orbit.

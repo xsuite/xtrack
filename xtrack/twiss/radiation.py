@@ -235,7 +235,7 @@ def _get_equilibrium_emittance_full(twiss_res, R_matrix_ebe,
     R = R_matrix_ebe
     M = R[-1]
 
-    # The same photon changes px, py and pzeta. The transverse recoil
+    # The same photon changes px, py and pzeta. The transverse kick
     # depends on the mechanical momenta, even in canonical coordinates.
     # We use Delta pzeta = Delta delta in the ultrarelativistic limit.
     g = np.zeros((len(R), 6))
