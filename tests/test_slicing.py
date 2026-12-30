@@ -960,5 +960,26 @@ def test_load_slices_with_offset_in_metres(resize):
 
     # The file is upgraded when it is saved again
     again = xt.Line.from_dict(loaded.to_dict())
-    again.build_tracker()
     assert again['ee..3'].slice_offset == 1.5
+
+
+@pytest.mark.parametrize('container', ['line', 'environment'])
+def test_slices_are_linked_to_parent_on_load(container):
+    line = xt.Line(elements={
+        'ee': xt.Quadrupole(length=1., k1=0.5, **_MISALIGNMENT)})
+    line.slice_thick_elements([Strategy(Uniform(4, mode='thick'))])
+
+    if container == 'line':
+        loaded = xt.Line.from_dict(line.to_dict())
+    else:
+        loaded = xt.Environment.from_dict(line.env.to_dict())
+
+    # No tracker is built
+    parent = loaded.get('ee')
+    for ii in range(4):
+        assert loaded.get(f'ee..{ii}')._parent is parent
+        assert loaded[f'ee..{ii}'].slice_offset == ii * 0.25
+
+    loaded['ee'].length = 2.
+    for ii in range(4):
+        assert loaded[f'ee..{ii}'].slice_offset == ii * 0.5

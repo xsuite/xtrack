@@ -90,13 +90,13 @@ def test_thin_slice_bend(test_context, bend_type, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..995'], thin_slice_cls)
     assert line2['e0..995'].parent_name == 'e0'
-    assert line2['e0..995']._parent is None
+    assert line2['e0..995']._parent is line2.get('e0')
     assert line2['drift_e0..995'].parent_name == 'e0'
-    assert line2['drift_e0..995']._parent is None
+    assert line2['drift_e0..995']._parent is line2.get('e0')
     assert line2['e0..entry_map'].parent_name == 'e0'
-    assert line2['e0..entry_map']._parent is None
+    assert line2['e0..entry_map']._parent is line2.get('e0')
     assert line2['e0..exit_map'].parent_name == 'e0'
-    assert line2['e0..exit_map']._parent is None
+    assert line2['e0..exit_map']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..995'], thin_slice_cls)
@@ -184,9 +184,9 @@ def test_thin_slice_quadrupole(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..995'], xt.ThinSliceQuadrupole)
     assert line2['e0..995'].parent_name == 'e0'
-    assert line2['e0..995']._parent is None
+    assert line2['e0..995']._parent is line2.get('e0')
     assert line2['drift_e0..995'].parent_name == 'e0'
-    assert line2['drift_e0..995']._parent is None
+    assert line2['drift_e0..995']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..995'], xt.ThinSliceQuadrupole)
@@ -266,9 +266,9 @@ def test_thin_slice_sextupole(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..0'], xt.ThinSliceSextupole)
     assert line2['e0..0'].parent_name == 'e0'
-    assert line2['e0..0']._parent is None
+    assert line2['e0..0']._parent is line2.get('e0')
     assert line2['drift_e0..0'].parent_name == 'e0'
-    assert line2['drift_e0..0']._parent is None
+    assert line2['drift_e0..0']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..0'], xt.ThinSliceSextupole)
@@ -346,9 +346,9 @@ def test_thin_slice_octupole(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..0'], xt.ThinSliceOctupole)
     assert line2['e0..0'].parent_name == 'e0'
-    assert line2['e0..0']._parent is None
+    assert line2['e0..0']._parent is line2.get('e0')
     assert line2['drift_e0..0'].parent_name == 'e0'
-    assert line2['drift_e0..0']._parent is None
+    assert line2['drift_e0..0']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..0'], xt.ThinSliceOctupole)
@@ -423,7 +423,7 @@ def test_thin_slice_drift(test_context, tmp_path):
     line.to_json(json_path)
     line2 = xt.load(json_path)
     assert line2['drift_e0..0'].parent_name == 'e0'
-    assert line2['drift_e0..0']._parent is None
+    assert line2['drift_e0..0']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['drift_e0..0'], xt.DriftSlice)
@@ -523,11 +523,11 @@ def test_thick_slice_bend(test_context, bend_type, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..3'], thick_slice_cls)
     assert line2['e0..3'].parent_name == 'e0'
-    assert line2['e0..3']._parent is None
+    assert line2['e0..3']._parent is line2.get('e0')
     assert line2['e0..entry_map'].parent_name == 'e0'
-    assert line2['e0..entry_map']._parent is None
+    assert line2['e0..entry_map']._parent is line2.get('e0')
     assert line2['e0..exit_map'].parent_name == 'e0'
-    assert line2['e0..exit_map']._parent is None
+    assert line2['e0..exit_map']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..3'], thick_slice_bend_cls)
@@ -581,7 +581,7 @@ def test_thick_slice_quadrupole(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..3'], xt.ThickSliceQuadrupole)
     assert line2['e0..3'].parent_name == 'e0'
-    assert line2['e0..3']._parent is None
+    assert line2['e0..3']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..3'], xt.ThickSliceQuadrupole)
@@ -630,7 +630,7 @@ def test_thick_slice_sextupole(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..0'], xt.ThickSliceSextupole)
     assert line2['e0..0'].parent_name == 'e0'
-    assert line2['e0..0']._parent is None
+    assert line2['e0..0']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..0'], xt.ThickSliceSextupole)
@@ -679,7 +679,7 @@ def test_thick_slice_octupole(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..0'], xt.ThickSliceOctupole)
     assert line2['e0..0'].parent_name == 'e0'
-    assert line2['e0..0']._parent is None
+    assert line2['e0..0']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..0'], xt.ThickSliceOctupole)
@@ -728,7 +728,7 @@ def test_thick_slice_solenoid(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..0'], xt.ThickSliceUniformSolenoid)
     assert line2['e0..0'].parent_name == 'e0'
-    assert line2['e0..0']._parent is None
+    assert line2['e0..0']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..0'], xt.ThickSliceUniformSolenoid)
@@ -910,13 +910,13 @@ def test_thin_slice_bend_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..995'], xt.ThinSliceBend)
     assert line2['e0..995'].parent_name == 'e0'
-    assert line2['e0..995']._parent is None
+    assert line2['e0..995']._parent is line2.get('e0')
     assert line2['drift_e0..995'].parent_name == 'e0'
-    assert line2['drift_e0..995']._parent is None
+    assert line2['drift_e0..995']._parent is line2.get('e0')
     assert line2['e0..entry_map'].parent_name == 'e0'
-    assert line2['e0..entry_map']._parent is None
+    assert line2['e0..entry_map']._parent is line2.get('e0')
     assert line2['e0..exit_map'].parent_name == 'e0'
-    assert line2['e0..exit_map']._parent is None
+    assert line2['e0..exit_map']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..995'], xt.ThinSliceBend)
@@ -1015,11 +1015,11 @@ def test_thick_slice_bend_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..995'], xt.ThickSliceBend)
     assert line2['e0..995'].parent_name == 'e0'
-    assert line2['e0..995']._parent is None
+    assert line2['e0..995']._parent is line2.get('e0')
     assert line2['e0..entry_map'].parent_name == 'e0'
-    assert line2['e0..entry_map']._parent is None
+    assert line2['e0..entry_map']._parent is line2.get('e0')
     assert line2['e0..exit_map'].parent_name == 'e0'
-    assert line2['e0..exit_map']._parent is None
+    assert line2['e0..exit_map']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..995'], xt.ThickSliceBend)
@@ -1093,13 +1093,13 @@ def test_thin_slice_bend_with_multipoles_bend_off(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..5'], xt.ThinSliceBend)
     assert line2['e0..5'].parent_name == 'e0'
-    assert line2['e0..5']._parent is None
+    assert line2['e0..5']._parent is line2.get('e0')
     assert line2['drift_e0..5'].parent_name == 'e0'
-    assert line2['drift_e0..5']._parent is None
+    assert line2['drift_e0..5']._parent is line2.get('e0')
     assert line2['e0..entry_map'].parent_name == 'e0'
-    assert line2['e0..entry_map']._parent is None
+    assert line2['e0..entry_map']._parent is line2.get('e0')
     assert line2['e0..exit_map'].parent_name == 'e0'
-    assert line2['e0..exit_map']._parent is None
+    assert line2['e0..exit_map']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..5'], xt.ThinSliceBend)
@@ -1189,7 +1189,7 @@ def test_thick_slice_quad_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..5'], xt.ThickSliceQuadrupole)
     assert line2['e0..5'].parent_name == 'e0'
-    assert line2['e0..5']._parent is None
+    assert line2['e0..5']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..5'], xt.ThickSliceQuadrupole)
@@ -1247,9 +1247,9 @@ def test_thin_slice_quad_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..5'], xt.ThinSliceQuadrupole)
     assert line2['e0..5'].parent_name == 'e0'
-    assert line2['e0..5']._parent is None
+    assert line2['e0..5']._parent is line2.get('e0')
     assert line2['drift_e0..5'].parent_name == 'e0'
-    assert line2['drift_e0..5']._parent is None
+    assert line2['drift_e0..5']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..5'], xt.ThinSliceQuadrupole)
@@ -1336,9 +1336,9 @@ def test_thin_slice_quad_with_multipoles_quad_off(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..5'], xt.ThinSliceQuadrupole)
     assert line2['e0..5'].parent_name == 'e0'
-    assert line2['e0..5']._parent is None
+    assert line2['e0..5']._parent is line2.get('e0')
     assert line2['drift_e0..5'].parent_name == 'e0'
-    assert line2['drift_e0..5']._parent is None
+    assert line2['drift_e0..5']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..5'], xt.ThinSliceQuadrupole)
@@ -1420,7 +1420,7 @@ def test_thick_slice_sextupole_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..0'], xt.ThickSliceSextupole)
     assert line2['e0..1'].parent_name == 'e0'
-    assert line2['e0..1']._parent is None
+    assert line2['e0..1']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..0'], xt.ThickSliceSextupole)
@@ -1477,9 +1477,9 @@ def test_thin_slice_sextupole_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..1'], xt.ThinSliceSextupole)
     assert line2['e0..1'].parent_name == 'e0'
-    assert line2['e0..1']._parent is None
+    assert line2['e0..1']._parent is line2.get('e0')
     assert line2['drift_e0..1'].parent_name == 'e0'
-    assert line2['drift_e0..1']._parent is None
+    assert line2['drift_e0..1']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..1'], xt.ThinSliceSextupole)
@@ -1560,7 +1560,7 @@ def test_thick_slice_octupole_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..0'], xt.ThickSliceOctupole)
     assert line2['e0..1'].parent_name == 'e0'
-    assert line2['e0..1']._parent is None
+    assert line2['e0..1']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..0'], xt.ThickSliceOctupole)
@@ -1618,9 +1618,9 @@ def test_thin_slice_octupole_with_multipoles(test_context, tmp_path):
     line2 = xt.load(json_path)
     assert isinstance(line2['e0..1'], xt.ThinSliceOctupole)
     assert line2['e0..1'].parent_name == 'e0'
-    assert line2['e0..1']._parent is None
+    assert line2['e0..1']._parent is line2.get('e0')
     assert line2['drift_e0..1'].parent_name == 'e0'
-    assert line2['drift_e0..1']._parent is None
+    assert line2['drift_e0..1']._parent is line2.get('e0')
 
     line2.build_tracker(_context=test_context)
     assert isinstance(line2['e0..1'], xt.ThinSliceOctupole)
