@@ -92,13 +92,17 @@ def _poly(x):
      return 3 * x**3 - 2 * x**4
 
 def _transition_poly(x):
-        x_cut = 1/16 + np.sqrt(33)/16
-        if x < 0:
-            return 0
-        if x < x_cut:
-            return _poly(x)
-        else:
-            return x - x_cut + _poly(x_cut)
+    x_cut = 1/16 + np.sqrt(33)/16
+    return _poly(np.clip(x, 0., x_cut)) + np.maximum(x - x_cut, 0.)
+
+
+def _format_bound(bound):
+    if xd.refs.is_ref(bound):
+        bound = bound._value
+    if np.ndim(bound) == 0:
+        return f'{bound:.4g}'
+    return np.array2string(np.asarray(bound), precision=4, threshold=6)
+
 
 class GreaterThan:
 
@@ -131,10 +135,7 @@ class GreaterThan:
         else:
             lower_val = self.lower
         if self.mode == 'step':
-            if res < lower_val:
-                return res - lower_val
-            else:
-                return 0
+            return np.minimum(res - lower_val, 0.)
         elif self.mode == 'smooth':
             return self.sigma * self._transition((lower_val - res) / self.sigma)
         elif self.mode == 'auxvar':
@@ -144,10 +145,7 @@ class GreaterThan:
             raise ValueError(f'Unknown mode {self.mode}')
 
     def __repr__(self):
-        val = self.lower
-        if xd.refs.is_ref(self.lower):
-            val = self.lower._value
-        return f'GreaterThan({val:.4g})'
+        return f'GreaterThan({_format_bound(self.lower)})'
 
     # Part of the `auxvar` experimental code
     # def _set_value(self, val, target):
@@ -189,10 +187,7 @@ class LessThan:
         else:
             upper_val = self.upper
         if self.mode == 'step':
-            if res > upper_val:
-                return upper_val - res
-            else:
-                return 0
+            return np.minimum(upper_val - res, 0.)
         elif self.mode == 'smooth':
             return self.sigma * self._transition((res - upper_val) / self.sigma)
         elif self.mode == 'auxvar':
@@ -202,10 +197,7 @@ class LessThan:
             raise ValueError(f'Unknown mode {self.mode}')
 
     def __repr__(self):
-        val = self.upper
-        if xd.refs.is_ref(self.upper):
-            val = self.upper._value
-        return f'LessThan({val:.4g})'
+        return f'LessThan({_format_bound(self.upper)})'
 
 # part of the `auxvar` experimental code
 # def _gen_vary(container):
@@ -223,7 +215,7 @@ class Target(xd.Target):
 
     def __init__(self, tar=None, value=None, at=None, tol=None, weight=None, scale=None,
                  line=None, action=None, tag=None, optimize_log=False,
-                 **kwargs):
+                 labels=None, **kwargs):
 
         """
         Target object for matching. Usage examples:
@@ -234,6 +226,8 @@ class Target(xd.Target):
             Target(betx=0.15, at='ip1', tol=1e-3)
             Target('betx', LessThan(0.15), at='ip1', tol=1e-3)
             Target('betx', GreaterThan(0.15), at='ip1', tol=1e-3)
+            Target('betx', [0.15, 0.20], at=['ip1', 'ip5'], tol=1e-3)
+            Target(lambda tw: tw.dx[i_bpm], 0., tol=1e-4, tag='bpm_dx')
 
 
         Parameters
@@ -243,17 +237,21 @@ class Target(xd.Target):
             quantity to be matched from the output of the action (by default the
             action is the Twiss action). Basic targets can also be specified
             using keyword arguments.
-        value : float or xdeps.GreaterThan or xdeps.LessThan or xtrack.TwissTable
+        value : float, array-like, GreaterThan, LessThan or xtrack.TwissTable
             Value to be matched. Inequality constraints can also be specified.
             If a TwissTable is specified, the value is obtained from the
             table using the specified tar and at.
-        at : str, optional
-            Element at which the quantity is evaluated. Needs to be specified
-            if the quantity to be matched is not a scalar.
-        tol : float, optional
-            Tolerance below which the target is considered to be met.
-        weight : float, optional
-            Weight used for this target in the cost function.
+        at : str or sequence of str, optional
+            Element name or ordered names for one vector target. A callable
+            can also return a vector directly. For vector targets, value,
+            tol and weight may be scalars or arrays of the same length.
+        tol : float or array-like, optional
+            Tolerance below which each component must lie.
+        weight : float or array-like, optional
+            Multipliers of the residual components in the cost function.
+        labels : sequence of str, optional
+            Component labels for a vector callable. A list of names in
+            ``at`` supplies the labels automatically.
         line : Line, optional
             Line in which the quantity is defined. Needs to be specified if the
             match involves multiple lines.
@@ -287,6 +285,12 @@ class Target(xd.Target):
             tar = list(kwargs.keys())[0]
             value = list(kwargs.values())[0]
 
+        if isinstance(at, (list, np.ndarray)) or (
+                isinstance(at, tuple) and all(isinstance(s, str) for s in at)):
+            if labels is not None:
+                raise ValueError('A vector of locations already defines the labels')
+            at = list(at)
+            labels = at
         if at is not None:
             xdtar = (tar, at)
         else:
@@ -298,7 +302,7 @@ class Target(xd.Target):
             tag_parts = []
             if line is not None:
                 tag_parts.append(line)
-            if at is not None:
+            if at is not None and not isinstance(at, list):
                 tag_parts.append(str(at))
             if isinstance(tar, str):
                 tag_parts.append(tar)
@@ -307,6 +311,8 @@ class Target(xd.Target):
         xd.Target.__init__(self, tar=xdtar, value=value, tol=tol,
                             weight=weight, scale=scale, action=action, tag=tag,
                             optimize_log=optimize_log)
+        if labels is not None:
+            self.labels = tuple(map(str, labels))
         self.line = line
 
     def __repr__(self):
@@ -356,6 +362,8 @@ class Target(xd.Target):
     def freeze(self):
         self._freeze_value = True # to bypass inequality logic
         self._freeze_value = self.runeval()
+        if isinstance(self._freeze_value, np.ndarray):
+            self._freeze_value = self._freeze_value.copy()
 
     def unfreeze(self):
         self._freeze_value = None
@@ -380,15 +388,14 @@ class TargetSet(xd.TargetList):
         tars : list, optional
             List of quantities to be matched. Basic targets can also be
             specified using keyword arguments.
-        value : float or xdeps.GreaterThan or xdeps.LessThan
-            Value to be matched. Inequality constraints can also be specified.
-        at : str, optional
-            Element at which the quantity is evaluated. Needs to be specified
-            if the quantity to be matched is not a scalar.
-        tol : float, optional
-            Tolerance below which the target is considered to be met.
-        weight : float, optional
-            Weight used for this target in the cost function.
+        value : float, array-like, GreaterThan, LessThan or xtrack.TwissTable
+            Reference for each quantity, with the same semantics as Target.
+        at : str or sequence of str, optional
+            An ordered sequence creates one vector target per quantity.
+        tol : float or array-like, optional
+            Tolerance below which each component must lie.
+        weight : float or array-like, optional
+            Multipliers of the residual components in the cost function.
         line : Line, optional
             Line in which the quantity is defined. Needs to be specified if the
             match involves multiple lines.
@@ -854,20 +861,12 @@ class MeritFunctionLine(xd.MeritFunctionForMatch):
             use_tpsa=False,
     ):
 
-        self.vary = merit_function_match.vary
-        self.targets = merit_function_match.targets
-        self.actions = merit_function_match.actions
-        self.return_scalar = merit_function_match.return_scalar
-        self.call_counter = merit_function_match.call_counter
-        self.verbose = merit_function_match.verbose
-        self.tw_kwargs = merit_function_match.tw_kwargs
-        self.steps_for_jacobian = merit_function_match.steps_for_jacobian
-        self.found_point_within_tol = merit_function_match.found_point_within_tol
-        self.zero_if_met = merit_function_match.zero_if_met
-        self.show_call_counter = merit_function_match.show_call_counter
-        self.check_limits = merit_function_match.check_limits
-        self._print = merit_function_match._print
+        # Preserve Xdeps' initial evaluation and target layout without
+        # evaluating any actions again.
+        self.__dict__.update(vars(merit_function_match))
         self.use_tpsa = use_tpsa
+        if use_tpsa and any(isinstance(r, slice) for r in getattr(self, '_target_rows', ())):
+            raise NotImplementedError('TPSA matching requires scalar targets')
 
     def get_jacobian(self, x=None, f0=None):
         if self.use_tpsa:
@@ -971,6 +970,9 @@ class OptimizeLine(xd.Optimize):
         if not isinstance(vary, (list, tuple)):
             vary = [vary]
 
+        if use_tpsa and any(getattr(t, 'labels', None) is not None for t in targets_flatten):
+            raise NotImplementedError('TPSA matching requires scalar targets')
+
         vary = list(vary) + aux_vary
 
         vary_flatten = _flatten_vary(vary)
@@ -1041,14 +1043,13 @@ class OptimizeLine(xd.Optimize):
 
             # Handle value
             if isinstance(tt.value, xt.MultiTwiss):
-                tt.value=tt.value[tt.line][tt.tar]
+                tt.value = tt.value[tt.line]
             if isinstance(tt.value, xt.TwissTable):
-                if isinstance(tt.tar, tuple) and tt.tar[1] == '_end_point':
-                    # '_end_point' of the tar table might be different from the one of the action
+                # The reference and the action may have different end points.
+                if tt_at == '_end_point' or (
+                        isinstance(tt_at, list) and '_end_point' in tt_at):
                     raise ValueError('TwissTable target value cannot be used with at=_end_point')
-                tt.value=tt.value[tt.tar]
-            if isinstance(tt.value, np.ndarray):
-                raise ValueError('Target value must be a scalar')
+                tt.value = tt.tar(tt.value) if callable(tt.tar) else tt.value[tt.tar]
 
             # Handle weight
             if tt.weight is None:
