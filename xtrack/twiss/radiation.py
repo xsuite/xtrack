@@ -15,8 +15,6 @@ from ..table import Table
 from .beam_covariance import _build_sigma_table
 from .trajectory_curvatures import _get_trajectory_curvatures
 
-import xtrack as xt  # To avoid circular imports
-
 
 def _get_eneloss_and_damping_rates(particle_on_co, R_matrix,
                                        ptau_co, cumulative_radiated_energy, t_rev0):
@@ -218,134 +216,73 @@ def _get_equilibrium_emittance_kick_as_co(twiss_res,
 
 
 def _get_equilibrium_emittance_full(twiss_res, R_matrix_ebe,
-                                        radiation_method):
+                                    radiation_method):
+    """Compute the periodic covariance and mean actions of the damped modes.
 
-    kin_px_co = twiss_res['kin_px']
-    kin_py_co = twiss_res['kin_py']
-    ptau_co = twiss_res['ptau']
-
-    sr_distrib_properties = _extract_sr_distribution_properties(twiss_res)
-
-    n_dot_delta_kick_sq_ave = sr_distrib_properties['n_dot_delta_kick_sq_ave'][:-1]
-    dl = sr_distrib_properties['dl_radiation'][:-1]
+    The notation follows the full method in the Xsuite physics manual.
+    Delta_Sigma0 is the one-turn excitation referred back to the start of
+    the ring. Its contribution at the end is M @ Delta_Sigma0 @ M.T.
+    """
 
     assert radiation_method == 'full'
 
-    d_delta_sq_ave = n_dot_delta_kick_sq_ave * dl / clight
+    sr_distrib_properties = _extract_sr_distribution_properties(twiss_res)
+    n_dot_delta_kick_sq_ave = sr_distrib_properties['n_dot_delta_kick_sq_ave'][:-1]
+    dl = sr_distrib_properties['dl_radiation'][:-1]
+    q_ds = n_dot_delta_kick_sq_ave * dl / clight
 
-    # Going to x', y'
-    RR_ebe = R_matrix_ebe
-    delta = ptau_co # ultrarelativistic approximation
+    # Damped maps in canonical coordinates (x, px, y, py, zeta, pzeta).
+    R = R_matrix_ebe
+    M = R[-1]
 
-    TT = RR_ebe * 0.
-    TT[:, 0, 0] = 1
-    TT[:, 1, 1] = (1 - delta)
-    TT[:, 1, 5] = -kin_px_co
-    TT[:, 2, 2] = 1
-    TT[:, 3, 3] = (1 - delta)
-    TT[:, 3, 5] = -kin_py_co
-    TT[:, 4, 4] = 1
-    TT[:, 5, 5] = 1
+    # The same photon changes px, py and pzeta. The transverse kick
+    # depends on the mechanical momenta, even in canonical coordinates.
+    # We use Delta pzeta = Delta delta in the ultrarelativistic limit.
+    g = np.zeros((len(R), 6))
+    g[:, 1] = twiss_res['kin_px'] / (1 + twiss_res['delta'])
+    g[:, 3] = twiss_res['kin_py'] / (1 + twiss_res['delta'])
+    g[:, 5] = 1.
 
-    TTinv = np.linalg.inv(TT)
-    TTinv0 = TTinv.copy()
-    for ii in range(6):
-        for jj in range(6):
-            TTinv0[:, ii, jj] = TTinv[0, ii, jj]
+    # Transport each kick back to the start. Since Q = g g^T q ds,
+    # only the product R^-1 g is needed to form R^-1 Q R^-T.
+    g_back = np.linalg.solve(R, g[:, :, None])
+    gg_back = g_back @ g_back.swapaxes(1, 2)
 
-    RR_ebe_hat = TT @ RR_ebe @ TTinv0
-    RR = RR_ebe_hat[-1, :, :]
+    # As in the fast method, average the two endpoint contributions to
+    # the covariance. F[i] includes the excitation up to the entrance of i.
+    F = np.zeros_like(R)
+    F[1:] = 0.5 * (gg_back[:-1] + gg_back[1:]) * q_ds[:, None, None]
+    np.cumsum(F[1:], axis=0, out=F[1:])
+    Delta_Sigma0 = F[-1]
 
-    lnf = xt.linear_normal_form
-    WW, _, Rot, lam_eig = lnf.get_linear_normal_form(RR)
-    DSigma = np.zeros_like(RR_ebe_hat)
+    # Conjugate pairs of eigenvectors of M, normalized in canonical coordinates.
+    W_d, _, _, eigenvalues = lnf.get_linear_normal_form(M)
+    C2 = np.array([[1, 1], [1j, -1j]]) / np.sqrt(2)
+    B = W_d @ np.kron(np.eye(3), C2)
+    B_inv = np.linalg.inv(B)
+    lam = np.column_stack((eigenvalues, eigenvalues.conj())).ravel()
 
-    # The following is needed if RR is in px, py instead of x', y'
-    # DSigma[:-1, 1, 1] = (d_delta_sq_ave * 0.5 * (px_co[:-1]**2 + px_co[1:]**2)
-    #                                             / (ptau_co[:-1] + 1)**2)
-    # DSigma[:-1, 3, 3] = (d_delta_sq_ave * 0.5 * (py_co[:-1]**2 + py_co[1:]**2)
-    #                                             / (ptau_co[:-1] + 1)**2)
+    # Solve S = Lambda (S + Delta_S) Lambda. These are the second
+    # moments <w_i w_j>, using the ordinary transpose throughout. Keep
+    # their imaginary parts until we return to canonical coordinates.
+    Delta_S = B_inv @ Delta_Sigma0 @ B_inv.T
+    lam_ij = np.outer(lam, lam)
+    S = lam_ij / (1 - lam_ij) * Delta_S
+    Sigma0 = (B @ S @ B.T).real
 
-    # DSigma[:-1, 1, 5] = (d_delta_sq_ave * 0.5 * (px_co[:-1] + px_co[1:])
-    #                                             / (ptau_co[:-1] + 1))
-    # DSigma[:-1, 5, 1] = (d_delta_sq_ave * 0.5 * (px_co[:-1] + px_co[1:])
-    #                                             / (ptau_co[:-1] + 1))
-
-    # DSigma[:-1, 3, 5] = (d_delta_sq_ave * 0.5 * (py_co[:-1] + py_co[1:])
-    #                                              / (ptau_co[:-1] + 1))
-    # DSigma[:-1, 5, 3] = (d_delta_sq_ave * 0.5 * (py_co[:-1] + py_co[1:])
-    #                                              / (ptau_co[:-1] + 1))
-
-    DSigma[:-1, 5, 5] = d_delta_sq_ave
-
-    RR_ebe_hat_inv = np.linalg.inv(RR_ebe_hat)
-
-    DSigma0 = np.zeros((6, 6))
-
-    n_calc = d_delta_sq_ave.shape[0]
-    for ii in range(n_calc):
-        if d_delta_sq_ave[ii] > 0:
-            to_end = RR @ RR_ebe_hat_inv[ii, :, :]
-            DSigma0 += to_end @ DSigma[ii, :, :] @ to_end.T
-
-    CC_split, _, RRR, reig = lnf.get_linear_normal_form(Rot)
-    reig_full = np.zeros_like(Rot, dtype=complex)
-    reig_full[0, 0] = reig[0]
-    reig_full[1, 1] = reig[0].conjugate()
-    reig_full[2, 2] = reig[1]
-    reig_full[3, 3] = reig[1].conjugate()
-    reig_full[4, 4] = reig[2]
-    reig_full[5, 5] = reig[2].conjugate()
-
-    lam_eig_full = np.zeros_like(reig_full, dtype=complex)
-    lam_eig_full[0] = lam_eig[0]
-    lam_eig_full[1] = lam_eig[0].conjugate()
-    lam_eig_full[2] = lam_eig[1]
-    lam_eig_full[3] = lam_eig[1].conjugate()
-    lam_eig_full[4] = lam_eig[2]
-    lam_eig_full[5] = lam_eig[2].conjugate()
-
-    CC = np.zeros_like(CC_split, dtype=complex)
-    CC[:, 0] = 0.5*np.sqrt(2)*(CC_split[:, 0] + 1j*CC_split[:, 1])
-    CC[:, 1] = 0.5*np.sqrt(2)*(CC_split[:, 0] - 1j*CC_split[:, 1])
-    CC[:, 2] = 0.5*np.sqrt(2)*(CC_split[:, 2] + 1j*CC_split[:, 3])
-    CC[:, 3] = 0.5*np.sqrt(2)*(CC_split[:, 2] - 1j*CC_split[:, 3])
-    CC[:, 4] = 0.5*np.sqrt(2)*(CC_split[:, 4] + 1j*CC_split[:, 5])
-    CC[:, 5] = 0.5*np.sqrt(2)*(CC_split[:, 4] - 1j*CC_split[:, 5])
-
-    BB = WW @ CC
-
-    BB_inv = np.linalg.inv(BB)
-
-    EE_norm = BB_inv @ DSigma0 @ BB_inv.T
-
-    eq_gemitt_x = EE_norm[0, 1].real / (1 - np.abs(lam_eig[0])**2)
-    eq_gemitt_y = EE_norm[2, 3].real / (1 - np.abs(lam_eig[1])**2)
-    eq_gemitt_zeta = EE_norm[4, 5].real / (1 - np.abs(lam_eig[2])**2)
-
+    # Mean actions of the three modes at the start of the ring.
+    eq_gemitt_x = S[0, 1].real
+    eq_gemitt_y = S[2, 3].real
+    eq_gemitt_zeta = S[4, 5].real
     beta0 = twiss_res.particle_on_co._xobject.beta0[0]
     gamma0 = twiss_res.particle_on_co._xobject.gamma0[0]
-
     eq_nemitt_x = float(eq_gemitt_x * (beta0 * gamma0))
     eq_nemitt_y = float(eq_gemitt_y * (beta0 * gamma0))
     eq_nemitt_zeta = float(eq_gemitt_zeta * (beta0 * gamma0))
 
-    Sigma_norm = np.zeros_like(EE_norm, dtype=complex)
-    for ii in range(6):
-        for jj in range(6):
-            Sigma_norm[ii, jj] = EE_norm[ii, jj]/(1 - lam_eig_full[ii, ii]*lam_eig_full[jj, jj])
-
-    Sigma_hat_at_start = (BB @ Sigma_norm @ BB.T).real
-
-    RR_step_hat = RR_ebe_hat[1:] @ RR_ebe_hat_inv[:-1]
-    Sigma_hat = np.empty_like(RR_ebe_hat)
-    Sigma_hat[0] = Sigma_hat_at_start
-    for ii in range(len(RR_step_hat)):
-        R_ii = RR_step_hat[ii]
-        Sigma_hat[ii + 1] = R_ii @ (Sigma_hat[ii] + DSigma[ii]) @ R_ii.T
-    Sigma = TTinv @ Sigma_hat @ np.transpose(TTinv, axes=(0, 2, 1))
-
-    eq_sigma_tab = _build_sigma_table(Sigma=Sigma, s=None, name=twiss_res['name'],)
+    # Include the excitation accumulated between the start and each position.
+    Sigma = R @ (Sigma0 + F) @ R.swapaxes(1, 2)
+    eq_sigma_tab = _build_sigma_table(Sigma=Sigma, name=twiss_res['name'])
 
     res = {
         'eq_gemitt_x': float(eq_gemitt_x),
