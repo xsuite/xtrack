@@ -32,8 +32,7 @@ class _ThickSliceElementBase(_SliceBase):
 class ThickSliceBFieldExpansion(_ThickSliceElementBase, BeamElement):
     """A longitudinal interval sharing a BFieldExpansion's coefficients/cache.
 
-    ``slice_offset`` is measured from the parent's entrance. Its stored fraction
-    follows changes of the parent's length, as does the slice's weight.
+    ``slice_offset`` is measured from the parent's entrance.
     ``s_start`` includes the parent's polynomial-coordinate origin.
     """
 
@@ -48,23 +47,11 @@ class ThickSliceBFieldExpansion(_ThickSliceElementBase, BeamElement):
     _xofields = {
         '_parent': xo.Ref(BFieldExpansion),
         **COMMON_SLICE_XO_FIELDS,
-        '_slice_offset_fraction': xo.Float64,
     }
-    del _xofields['slice_offset']
 
     _extra_c_sources = [
         '#include "xtrack/beam_elements/elements_src/thick_slice_bfieldexpansion.h"'
     ]
-
-    def __init__(self, slice_offset=None, **kwargs):
-        if slice_offset is not None:
-            parent = kwargs['_parent']
-            kwargs['_slice_offset_fraction'] = slice_offset / parent.length
-        super().__init__(**kwargs)
-
-    @property
-    def slice_offset(self):
-        return self._slice_offset_fraction * self._parent.length
 
     @property
     def s_start(self):

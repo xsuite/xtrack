@@ -325,6 +325,18 @@ def _generate_track_local_particle_with_transformations(
     return '\n'.join(source_lines)
 
 
+def _generate_slice_offset_getter(element_name):
+    # Slices store their offset as a fraction of the parent's length
+    data = f'{element_name}Data'
+    return f'''
+        GPUFUN
+        double {data}_get_slice_offset({data} el){{
+            return {data}_get__slice_offset_fraction(el)
+                * {data}_get__parent_length(el);
+        }}
+    '''
+
+
 def _generate_per_particle_kernel_source(
         element_name, kernel_name, local_particle_function_name, additional_args=None):
 
@@ -498,6 +510,9 @@ class MetaBeamElement(xo.MetaHybridClass):
                     name=_INTERNAL_RECORD_GETTER_SOURCE_NAME,
                 )
             )
+
+        if '_slice_offset_fraction' in xofields:
+            extra_c_source.append(_generate_slice_offset_getter(name))
 
         # Get user-defined source, dependencies and kernels
         if '_extra_c_sources' in data.keys():

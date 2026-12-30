@@ -3242,6 +3242,17 @@ def _deserialize_elements(dct, classes, _buffer, _context,
                 element_items, desc='Loading line from dict')
         for kk, ee in element_items:
             elements[kk] = xt.line._deserialize_element(ee, class_dict, _buffer)
+        # Link the slices to their parents, so that the properties depending on
+        # the parent are available without building the tracker
+        for ee in elements.values():
+            if not hasattr(ee, '_parent') or ee.parent_name not in elements:
+                continue
+            parent = elements[ee.parent_name]
+            if parent._buffer is ee._buffer:
+                ee._parent = parent
+                parent._movable = True # Force movable
+            # Files saved by older versions give the offset in metres
+            ee._resolve_pending_slice_offset(parent)
     elif isinstance(dct['elements'], list):
         elements = []
         serialized_elements = dct['elements']
