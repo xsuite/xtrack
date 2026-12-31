@@ -22,7 +22,7 @@ int BFieldExpansion_track_boris_step(
             px -= LocalParticle_get_ax(part);
             py -= LocalParticle_get_ay(part);
         } else {
-            evaluate_expansion_straight(f, x, y, step->s, &field);
+            evaluate_expansion_straight(f, x, y, step->s, &field, 0);
             px -= chi * field.Ax;
             py -= chi * field.Ay;
         }
@@ -36,7 +36,7 @@ int BFieldExpansion_track_boris_step(
     const xt_float_or_tpsa drift_in = half_ds / sqrt(ps_in_sq);
     x += drift_in * px;
     y += drift_in * py;
-    evaluate_expansion_straight_impl(f, x, y, step->s + half_ds, &field, 1);
+    evaluate_expansion_straight(f, x, y, step->s + half_ds, &field, 1);
 
     /* Half transverse kick, rotation about s, second half kick. */
     const xt_float_or_tpsa kick_x = -chi * half_ds * field.By;
@@ -101,7 +101,7 @@ int BFieldExpansion_track_boris_step(
     }
 #endif
     if (step->last && !step->pkin_const) {
-        evaluate_expansion_straight(f, x, y, step->s + ds, &field);
+        evaluate_expansion_straight(f, x, y, step->s + ds, &field, 0);
         LocalParticle_add_to_px(part, chi * field.Ax);
         LocalParticle_add_to_py(part, chi * field.Ay);
         LocalParticle_set_ax(part, chi * field.Ax);

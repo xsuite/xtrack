@@ -74,7 +74,7 @@ int evaluate_bfield_expansion(
     FieldValue* out
 ) {
     if (f->straight) {
-        return evaluate_expansion_straight(f, x, y, s, out);
+        return evaluate_expansion_straight(f, x, y, s, out, 0);
     }
     return evaluate_expansion_bent(f, x, y, s, out);
 }
@@ -132,7 +132,7 @@ typedef struct {
 
 #define TRACK_EXPANSION_STEP BFieldExpansion_track_straight_step
 #define HAMILTONIAN_FLOW bfieldexpansion_hamiltonian_flow_straight
-#define EVALUATE_EXPANSION evaluate_expansion_straight
+#define EVALUATE_EXPANSION(f, x, y, s, out) evaluate_expansion_straight(f, x, y, s, out, 0)
 #include "track_bfieldexpansion_body.h"
 #undef TRACK_EXPANSION_STEP
 #undef HAMILTONIAN_FLOW
