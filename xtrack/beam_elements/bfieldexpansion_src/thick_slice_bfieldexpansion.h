@@ -3,12 +3,12 @@
 
 #include "bfieldexpansion.h"
 
-/* The standard misalignment wrapper requests a physical slice_offset. Store
- * a fraction so that it follows parent length updates without rewriting slices.
- */
 GPUFUN
 double ThickSliceBFieldExpansionData_get_slice_offset(
         ThickSliceBFieldExpansionData el) {
+    // Return the physical distance from the parent entrance to the slice
+    // entrance, using the current parent length.
+
     return ThickSliceBFieldExpansionData_get__slice_offset_fraction(el)
         * ThickSliceBFieldExpansionData_get__parent_length(el);
 }
@@ -16,14 +16,18 @@ double ThickSliceBFieldExpansionData_get_slice_offset(
 GPUFUN
 void ThickSliceBFieldExpansion_track_local_particle(
         ThickSliceBFieldExpansionData el, LocalParticle* part0) {
+    // Track the slice over its own interval of the parent's field expansion.
     BFieldExpansionData parent = ThickSliceBFieldExpansionData_getp__parent(el);
     const double weight = ThickSliceBFieldExpansionData_get_weight(el);
     const double parent_length = BFieldExpansionData_get_length(parent);
     const double s_start = BFieldExpansionData_get_s_start(parent)
         + parent_length * ThickSliceBFieldExpansionData_get__slice_offset_fraction(el);
+
+    // Round the slice share of the parent step count up to at least one.
     int64_t nstep = (int64_t)ceil(BFieldExpansionData_get_num_integration_steps(parent) * weight);
     if (nstep < 1) nstep = 1;
 
+    // Resolve the parent radiation setting unless the slice overrides it.
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     int64_t radiation_flag = ThickSliceBFieldExpansionData_get_radiation_flag(el);
     if (radiation_flag == 10) { // ID_RADIATION_FROM_PARENT

@@ -12,6 +12,9 @@ int evaluate_expansion_bent(
     double s,
     FieldValue* out
 ) {
+    // Evaluate the field and potentials in powers of q = 1 + h*x.
+    // Return -1 if the point lies on the singular axis q = 0.
+
     bfieldexpansion_reset_field_value(out);
 
     const xt_float_or_tpsa q = 1.0 + f->h * x;
@@ -26,10 +29,8 @@ int evaluate_expansion_bent(
     const int64_t num_nonzero_terms = f->num_nonzero_terms;
     const xt_float_or_tpsa q_mmin1 = pow(q, (double)(f->mmin - 1)); /* q^(mmin-1) */
 
-    /* As(x,0,s)
-    = 1/(1+hx) int_0^x dx' *(1+hx) By(x',0,s)
-    = 1/qh int_1^q dq' q' phi_1(q',s)
-    = 1/qh sum_m c[1,m] q^(m+2)/(m+2) - 1/q sum_m c[1,m] 1/(m+2) */
+    // Integrate phi_1 = -By on the midplane with the curvature factor q.
+    // As(x,0,s) = sum_m c[1,m](s) (q^(m+1) - 1/q) / (h (m+2)).
     {
         const xt_float_or_tpsa qinv = 1.0 / q;
         int pm = 0;
@@ -52,7 +53,8 @@ int evaluate_expansion_bent(
         }
     }
 
-    /* Row i gives the terms in y^i/i! and, through c[i,m], By at y^(i-1) */
+    // Sum the expansion in powers of y. Differentiating in y makes row i
+    // contribute to By at order i-1.
     int64_t n = 0;
     xt_float_or_tpsa yi = 1.0;      /* y^i / i! */
     xt_float_or_tpsa yi_prev = 0.0; /* y^(i-1) / (i-1)! */
@@ -64,6 +66,8 @@ int evaluate_expansion_bent(
         int pm = f->mmin;
         /* q^pm, q^(pm-1), q^(pm-2) */
         xt_float_or_tpsa qm1 = q_mmin1, qm2 = q_mmin1 / q, qm = q_mmin1 * q;
+
+        // Sum the horizontal powers and their derivatives for this row.
         for (; n < num_nonzero_terms && f->nonzero_i_indices[n] == i; ++n) {
             const int j = (int)f->nonzero_m_indices[n];
             const int m = j - f->moff;
@@ -89,6 +93,7 @@ int evaluate_expansion_bent(
             dgs_ds += ddcim * qm1;
         }
 
+        // Only By needs the extra row at i = num_phi + 1.
         if (i > 0) out->By -= gy * yi_prev; /* -c[i,m] q^m y^(i-1)/(i-1)! */
         if (i > f->num_phi) break;
 
@@ -96,10 +101,10 @@ int evaluate_expansion_bent(
         out->Bx  -= gx   * yi;  /* -h m c[i,m] q^(m-1) y^i/i! */
         out->Bs  -= gs   * yi;  /* -c[i,m]' q^(m-1) y^i/i! */
 
-        /* A_x, A_s through order num_phi in y: need i = 0..num_phi-1 */
+        // Integrate in y to obtain Ax and As through order num_phi.
         if (i < f->num_phi) {
             xt_float_or_tpsa yi1 = yi * y / (double)(i + 1); /* y^(i+1)/(i+1)! */
-            out->Ax += gs * yi1;                    /* -c[i,m]' q^(m-1) y^(i+1)/(i+1)! */
+            out->Ax += gs * yi1;                    /* c[i,m]' q^(m-1) y^(i+1)/(i+1)! */
             out->As -= gx * yi1;                    /* -h m c[i,m] q^(m-1) y^(i+1)/(i+1)! */
             out->dAx_dx += dgs_dx  * yi1;
             out->dAx_ds += dgs_ds  * yi1;
@@ -111,6 +116,7 @@ int evaluate_expansion_bent(
         yi *= y / (double)(i + 1);
     }
 
+    // Use B = curl A with Ay = 0 for the remaining derivatives.
     out->dAx_dy = -out->Bs;
     out->dAs_dy =  out->Bx;
 

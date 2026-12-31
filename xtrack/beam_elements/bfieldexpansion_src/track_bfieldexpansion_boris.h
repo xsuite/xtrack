@@ -6,14 +6,20 @@ void bfieldexpansion_boris_spin_and_radiation(
     LocalParticle* part, BFieldExpansionStep* step, const FieldValue* field,
     xt_float_or_tpsa_arg px_in, xt_float_or_tpsa_arg py_in, xt_float_or_tpsa_arg path)
 {
+    // Use the Boris midpoint field and the path through both half drifts
+    // to rotate the spin and apply the radiation kick at the step exit.
+
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     double spin[3];
     const int track_spin = bfieldexpansion_load_spin(part, spin);
     if (!track_spin && !step->radiation_flag) return;
 
+    // Estimate the midpoint momentum from the incoming and outgoing momenta.
     const double delta = LocalParticle_get_delta(part);
     const double mid_px = 0.5 * (px_in + LocalParticle_get_px(part));
     const double mid_py = 0.5 * (py_in + LocalParticle_get_py(part));
+
+    // Rotate the spin over the full path before applying radiation.
     if (track_spin) {
         const double gamma = LocalParticle_get_gamma0(part)
             * (1. + LocalParticle_get_beta0(part) * LocalParticle_get_ptau(part));
@@ -27,6 +33,8 @@ void bfieldexpansion_boris_spin_and_radiation(
         LocalParticle_set_spin_y(part, spin[1]);
         LocalParticle_set_spin_z(part, spin[2]);
     }
+
+    // Use the field component perpendicular to the trajectory, in tesla.
     if (step->radiation_flag) {
         const double brho = LocalParticle_get_p0c(part)
                             / (LocalParticle_get_q0(part) * C_LIGHT);
@@ -38,12 +46,14 @@ void bfieldexpansion_boris_spin_and_radiation(
 #endif
 }
 
-/* Spatial Boris integration in a straight frame. px and py below are
- * normalized kinetic momenta. The field is normalized by signed B rho. */
 GPUFUN
 int BFieldExpansion_track_boris_step(
     Expansion* f, LocalParticle* part, BFieldExpansionStep* step)
 {
+    // Advance one particle by a spatial Boris step in a straight frame.
+    // The field is normalized by the signed reference rigidity. Return
+    // XT_INVALID_BORIS_STEP if the squared longitudinal momentum is not positive.
+
     const double ds = step->ds;
     const double chi = LocalParticle_get_chi(part);
     const double half_ds = 0.5 * ds;
@@ -53,7 +63,8 @@ int BFieldExpansion_track_boris_step(
     xt_float_or_tpsa py = LocalParticle_get_py(part);
     xt_float_or_tpsa zeta = LocalParticle_get_zeta(part);
     FieldValue field;
-    // Keep kinetic momenta between steps. Change gauge only at the boundaries.
+
+    // Convert to normalized kinetic momenta at entry and keep them between steps.
     if (step->first) {
         if (step->pkin_const) {
             px -= LocalParticle_get_ax(part);
@@ -64,6 +75,8 @@ int BFieldExpansion_track_boris_step(
             py -= chi * field.Ay;
         }
     }
+
+    // Drift to the midpoint and evaluate the magnetic field there.
     const xt_float_or_tpsa delta = LocalParticle_get_delta(part);
     const xt_float_or_tpsa p = 1. + delta;
     const xt_float_or_tpsa ps_in_sq = p*p - px*px - py*py;
@@ -76,7 +89,7 @@ int BFieldExpansion_track_boris_step(
     y += drift_in * py;
     evaluate_expansion_straight(f, x, y, step->s + half_ds, &field, 1);
 
-    /* Half transverse kick, rotation about s, second half kick. */
+    // Apply the first half kick from the transverse field.
     const xt_float_or_tpsa kick_x = -chi * half_ds * field.By;
     const xt_float_or_tpsa kick_y =  chi * half_ds * field.Bx;
     const xt_float_or_tpsa pxm = px + kick_x;
@@ -86,6 +99,8 @@ int BFieldExpansion_track_boris_step(
     if (!(ps_mid_sq_const > 0.)) {
         return XT_INVALID_BORIS_STEP;
     }
+
+    // Rotate about s in the longitudinal field and apply the second half kick.
     const xt_float_or_tpsa t = chi * half_ds * field.Bs / sqrt(ps_mid_sq);
     const xt_float_or_tpsa c = (1. - t*t) / (1. + t*t);
     const xt_float_or_tpsa sn = 2.*t / (1. + t*t);
@@ -97,12 +112,14 @@ int BFieldExpansion_track_boris_step(
         return XT_INVALID_BORIS_STEP;
     }
 
+    // Complete the drift and use both halves of the path to update zeta.
     const xt_float_or_tpsa drift_out = half_ds / sqrt(ps_out_sq);
     x += drift_out * px1;
     y += drift_out * py1;
     const xt_float_or_tpsa path = p * (drift_in + drift_out);
     zeta += ds - path / LocalParticle_get_rvv(part);
 
+    // Store kinetic momenta with zero vector potential for the radiation kick.
     LocalParticle_set_x(part, x);
     LocalParticle_set_y(part, y);
     LocalParticle_set_zeta(part, zeta);
@@ -115,6 +132,7 @@ int BFieldExpansion_track_boris_step(
 
     bfieldexpansion_boris_spin_and_radiation(part, step, &field, px, py, path);
 
+    // Restore canonical momenta in the exit field when requested.
     if (step->last && !step->pkin_const) {
         evaluate_expansion_straight(f, x, y, step->s + ds, &field, 0);
         LocalParticle_add_to_px(part, chi * field.Ax);

@@ -5,6 +5,8 @@
 #include "evaluate_bfieldexpansion_straight.h"
 #include "evaluate_bfieldexpansion_bent.h"
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+
+// Declare the random number generators used by the radiation routines.
 GPUFUN uint32_t RandomUniformUInt32_generate(LocalParticle* part);
 GPUFUN double RandomUniform_generate(LocalParticle* part);
 GPUFUN double RandomExponential_generate(LocalParticle* part);
@@ -13,6 +15,7 @@ GPUFUN double RandomExponential_generate(LocalParticle* part);
 
 GPUFUN
 int bfieldexpansion_load_spin(LocalParticle* part, double spin[3]) {
+    // Load the spin when available and return whether it needs tracking.
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     spin[0] = LocalParticle_get_spin_x(part);
     spin[1] = LocalParticle_get_spin_y(part);
@@ -28,13 +31,16 @@ void bfieldexpansion_spin_omega(
     LocalParticle* part, double h_ref, const xt_float_or_tpsa z[6],
     const HamiltonianFlow* flow, double omega[3]
 ) {
+    // Compute the spin precession rate per unit reference length at one RK4
+    // stage, expressed in the local frame.
+
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     const double beta0 = LocalParticle_get_beta0(part);
     const double gamma0 = LocalParticle_get_gamma0(part);
     const double G_spin = LocalParticle_get_anomalous_magnetic_moment(part);
     const double chi = LocalParticle_get_chi(part);
     const double gamma = gamma0 * (1.0 + beta0 * z[5]);
-    // Fields are normalized to the reference rigidity.
+    // Convert the normalized field to a precession rate per unit path length.
     const double rigidity_ratio = chi / (1.0 + flow->delta);
     magnet_spin_omega(z[1] - chi * flow->pot.Ax, z[3] - chi * flow->pot.Ay,
                       flow->delta, gamma, G_spin, rigidity_ratio,
@@ -50,10 +56,12 @@ void bfieldexpansion_rotate_spin(
     LocalParticle* part, double spin[3], double ds,
     const double w1[3], const double w2[3], const double w3[3], const double w4[3]
 ) {
+    // Combine the four precession rates into a fourth-order Magnus rotation
+    // and store the rotated spin on the particle.
+
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    // Fourth-order Magnus rotation. The RK4 weights integrate the angular
-    // velocity. The commutator accounts for the changing rotation axis:
-    // ds^2 / 12 times (w4 cross w1) in the rotation vector.
+    // Correct the RK4 average for the changing rotation axis. The cross
+    // product contributes ds^2 / 12 times (w4 cross w1) to the rotation vector.
     double omega[3];
     for (int i = 0; i < 3; ++i) {
         const int j = (i + 1) % 3;
@@ -72,6 +80,7 @@ void bfieldexpansion_rotate_spin(
 
 GPUFUN
 void BFieldExpansionData_init_expansion(BFieldExpansionData el, Expansion *f) {
+    // Set up a view of the element's cached coefficients and evaluation bounds.
     f->num_phi  = BFieldExpansionData_get__eval_num_phi(el);
     f->ncoef    = BFieldExpansionData_get__ncoef(el);
     f->deg      = BFieldExpansionData_get__potential_degree(el);
@@ -96,6 +105,9 @@ int evaluate_bfield_expansion(
     double s,
     FieldValue* out
 ) {
+    // Evaluate the field, both potentials and the vector potential derivatives
+    // at (x, y, s). Return -1 on the singular axis of the curved frame.
+
     if (f->straight) {
         return evaluate_expansion_straight(f, x, y, s, out, 0);
     }
@@ -112,6 +124,9 @@ void BFieldExpansion_get_field(
     const int64_t n_points,
     GPUGLMEM double *field_values)
 {
+    // Evaluate the field and potentials at each point requested by get_field.
+    // Fill the output for a singular point with NaNs.
+
     VECTORIZE_OVER(ii, n_points);
         Expansion f;
         BFieldExpansionData_init_expansion(el, &f);
@@ -119,6 +134,8 @@ void BFieldExpansion_get_field(
         FieldValue field;
         const int status = evaluate_bfield_expansion(
             &f, x[ii], y[ii], s[ii], &field);
+
+        // Pack the results in the field order expected by the Python interface.
         const int64_t offset = ii * BFIELDEXPANSION_FIELD_VALUE_SIZE;
         if (status == 0) {
             field_values[offset + 0] = field.phi;
@@ -166,14 +183,19 @@ void BFieldExpansion_track_interval(
     const int64_t radiation_flag,
     SynchrotronRadiationRecordData radiation_record)
 {
+    // Track all active particles through an element or thick slice, advancing
+    // the whole bunch by one integration step at a time.
+
     double ds = length / nstep;
 
     Expansion f;
     BFieldExpansionData_init_expansion(el, &f);
 
+    // For backtracking, start at the far end and take negative steps.
     int64_t const backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
     if (backtrack) {s_start += length; ds = -ds;}
 
+    // Select the integrator and enable radiation only for forward steps.
     const int boris = BFieldExpansionData_get_integrator(el) == 1;
     BFieldExpansionStep step;
     step.pkin_const = BFieldExpansionData_get_pkin_const(el);
@@ -194,6 +216,7 @@ void BFieldExpansion_track_interval(
 #endif
         step.dpx = step.dpy = 0.;
 
+        // In shared radiation modes, the first particle supplies the kick or scale.
         START_PER_PARTICLE_BLOCK(part0, part);
             int64_t state = LocalParticle_get_state(part);
             if (state > 0) {
@@ -222,6 +245,7 @@ void BFieldExpansion_track_interval(
 GPUFUN
 void BFieldExpansion_track_local_particle(BFieldExpansionData el,
                                           LocalParticle* part0) {
+    // Track the full element using its integration steps and radiation settings.
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     const int64_t radiation_flag = BFieldExpansionData_get_radiation_flag(el);
     SynchrotronRadiationRecordData radiation_record =
