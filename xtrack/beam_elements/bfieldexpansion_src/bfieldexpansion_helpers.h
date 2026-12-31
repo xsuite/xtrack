@@ -1,8 +1,12 @@
-#ifndef TRACK_BFIELDEXPANSION_HELPERS_H
-#define TRACK_BFIELDEXPANSION_HELPERS_H
+#ifndef XTRACK_BFIELDEXPANSION_HELPERS_H
+#define XTRACK_BFIELDEXPANSION_HELPERS_H
 
 GPUFUN
 int cidx(int i, int m, int k, int nm, int moff, int deg) {
+    // Return the flat index of c[i,m,k]. The power k of s varies fastest,
+    // then the horizontal power m, then the vertical order i. Adding moff
+    // maps the lowest horizontal power to array index zero.
+
     return (i * nm + (m+moff)) * (deg + 1) + k;
 }
 
@@ -36,10 +40,14 @@ typedef struct FieldValue_s {
 typedef struct HamiltonianFlow_s {
     xt_float_or_tpsa rhs[6]; /* canonical flow dz/ds */
     FieldValue pot;
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    double delta, dl_ds;
+#endif
 } HamiltonianFlow;
 
 GPUFUN
 void bfieldexpansion_reset_field_value(FieldValue *out) {
+    // Clear the field, potentials and derivatives before summing the expansion.
     out->phi = 0.0;
     out->Bx = 0.0;
     out->By = 0.0;
@@ -57,12 +65,16 @@ void bfieldexpansion_reset_field_value(FieldValue *out) {
 
 GPUFUN
 GPUGLMEM const double *ccptr(const Expansion *f, int i, int m) {
+    // Return the start of the polynomial in s for row i and storage column m.
+    // The caller has already included the horizontal index offset.
+
     return f->c + (((size_t)i * (size_t)f->nm + (size_t)m) * (size_t)(f->deg + 1));
 }
 
 GPUFUN
 void poly_eval_d2(GPUGLMEM const double *p, int deg, double s,
                   double *v, double *d1, double *d2) {
+    // Evaluate a polynomial and its first two derivatives at s in one Horner pass.
     double a = p[deg], b = 0.0, c=0.0;
     for (int k = deg - 1; k >= 0; --k) {
         c = c * s + 2.0 * b;
@@ -82,6 +94,9 @@ void delta_from_ptau(
     xt_float_or_tpsa* delta1,
     xt_float_or_tpsa* ddelta1
 ) {
+    // Convert ptau to delta and return 1 + delta and its derivative with
+    // respect to ptau for Hamilton's equations.
+
     {
         const xt_float_or_tpsa r = 1.0 + 2.0 * ptau / beta0 + ptau * ptau;
         *delta1 = sqrt(r);
