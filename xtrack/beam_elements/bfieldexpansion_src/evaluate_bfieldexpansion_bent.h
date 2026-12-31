@@ -15,7 +15,10 @@ int evaluate_expansion_bent(
     bfieldexpansion_reset_field_value(out);
 
     const xt_float_or_tpsa q = 1.0 + f->h * x;
-    if (xt_float_or_tpsa_const_part(q) == 0.0) return -1; /* singular chart */
+    const double q_const = xt_float_or_tpsa_const_part(q);
+    if (q_const == 0.0) {
+        return -1; /* singular chart */
+    }
 
     /* Only the nonzero c[i,m] are visited, in increasing i and then m. The
      * powers of q are formed along each row by the same products as in a

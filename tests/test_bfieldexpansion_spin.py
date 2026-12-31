@@ -134,8 +134,10 @@ def test_bfieldexpansion_spin_vs_splineboris(test_context):
         xo.assert_allclose(getattr(p_bfe, coord), getattr(p_sb, coord), rtol=0, atol=5e-8)
 
 
-def test_bfieldexpansion_spin_disabled():
-    line = xt.Line(elements=[xt.BFieldExpansion(length=1., k0=0.1)])
+@pytest.mark.parametrize('integrator', ['rk4', 'boris'])
+def test_bfieldexpansion_spin_disabled(integrator):
+    line = xt.Line(elements=[
+        xt.BFieldExpansion(length=1., k0=0.1, integrator=integrator)])
     line.configure_spin(False)
     p = xt.Particles('proton', p0c=1e9, spin_z=1.)
     line.track(p)

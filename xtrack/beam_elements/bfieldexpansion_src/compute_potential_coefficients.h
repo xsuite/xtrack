@@ -5,7 +5,8 @@
 #include "compute_potential_coefficients_bent.h"
 
 GPUFUN
-void bfieldexpansion_update_evaluation_bounds(BFieldExpansionData el) {
+void bfieldexpansion_update_evaluation_bounds(
+    BFieldExpansionData el, const int64_t straight) {
     const int ncoef = BFieldExpansionData_get__ncoef(el);
     const int nm = BFieldExpansionData_get__nm(el);
     const int moff = BFieldExpansionData_get__moff(el);
@@ -44,20 +45,21 @@ void bfieldexpansion_update_evaluation_bounds(BFieldExpansionData el) {
     BFieldExpansionData_set__eval_num_phi(el, num_phi);
     BFieldExpansionData_set__eval_degree(el, last_k);
     BFieldExpansionData_set__eval_mmin(el,
-        last_i < 0 || BFieldExpansionData_get_straight(el) ? 0 : first_m - moff);
+        last_i < 0 || straight ? 0 : first_m - moff);
     BFieldExpansionData_set__eval_mmax(el, last_i < 0 ? -1 : last_m - moff);
 }
 
 GPUKERN
 void compute_potential_coefficients(BFieldExpansionData el) {
     VECTORIZE_OVER(ii, 1);
-        if (BFieldExpansionData_get_straight(el)) {
+        const int64_t straight = BFieldExpansionData_get_straight(el);
+        if (straight) {
             compute_potential_coefficients_straight(el);
         }
         else {
             compute_potential_coefficients_bent(el);
         }
-        bfieldexpansion_update_evaluation_bounds(el);
+        bfieldexpansion_update_evaluation_bounds(el, straight);
     END_VECTORIZE;
 }
 

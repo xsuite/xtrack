@@ -59,9 +59,12 @@ void compute_potential_coefficients_straight(BFieldExpansionData el){
             GPUGLMEM const double *an = ksc + (size_t)(n - 1) * (size_t)width_a;
             for (int k = 0; k < width_a; ++k) c[cidx(0,n,k,nm,moff,deg)] += fac * (scale * an[k]);
         }
-        if (n <= 4) c[cidx(0,n,0,nm,moff,deg)] += fac * ks[n - 1];
-        if (n <= nal)
+        if (n <= 4) {
+            c[cidx(0,n,0,nm,moff,deg)] += fac * ks[n - 1];
+        }
+        if (n <= nal) {
             c[cidx(0,n,0,nm,moff,deg)] += fac * BFieldExpansionData_get_ksl(el, n - 1) * inv_length;
+        }
     }
     if (ncoef > 1) {
         for (int n = 1; n <= nb; ++n) {
@@ -70,9 +73,12 @@ void compute_potential_coefficients_straight(BFieldExpansionData el){
                 GPUGLMEM const double *bn = knc + (size_t)(n - 1) * (size_t)width_b;
                 for (int k = 0; k < width_b; ++k) c[cidx(1,n-1,k,nm,moff,deg)] += fac * (scale * bn[k]);
             }
-            if (n <= 4) c[cidx(1,n-1,0,nm,moff,deg)] += fac * kn[n - 1];
-            if (n <= nbl)
+            if (n <= 4) {
+                c[cidx(1,n-1,0,nm,moff,deg)] += fac * kn[n - 1];
+            }
+            if (n <= nbl) {
                 c[cidx(1,n-1,0,nm,moff,deg)] += fac * BFieldExpansionData_get_knl(el, n - 1) * inv_length;
+            }
         }
     }
 
@@ -80,10 +86,12 @@ void compute_potential_coefficients_straight(BFieldExpansionData el){
         for (int m = 0; m <= mmax; ++m) {
             for (int k = 0; k <= deg; ++k) {
                 double v = 0.0;
-                if (m + 2 <= mmax)
+                if (m + 2 <= mmax) {
                     v += (double)(m + 2) * (double)(m + 1) * c[cidx(i,m+2,k,nm,moff,deg)];
-                if (k + 2 <= deg)
+                }
+                if (k + 2 <= deg) {
                     v += (double)(k + 2) * (double)(k + 1) * c[cidx(i,m,k+2,nm,moff,deg)];
+                }
                 c[cidx(i+2,m,k,nm,moff,deg)] = -v;
             }
         }

@@ -12,7 +12,11 @@ int bfieldexpansion_hamiltonian_flow(
 ) {
     xt_float_or_tpsa delta1 = 0., delta = 0., ddelta1 = 0.;
 
-    if (evaluate_bfield_expansion(f, z[0], z[2], s, &flow->pot) != 0) return -1;
+    const int status = evaluate_bfield_expansion(f, z[0], z[2], s, &flow->pot);
+    if (status != 0) {
+        return -1;
+    }
+
     delta_from_ptau(beta0, z[5], &delta, &delta1, &ddelta1);
     const xt_float_or_tpsa q = 1.0 + f->h * z[0];
     // Expansion potentials are normalized to the reference rigidity.
@@ -37,6 +41,53 @@ int bfieldexpansion_hamiltonian_flow(
 }
 
 GPUFUN
+int bfieldexpansion_rk4_radiation(
+    Expansion* f, LocalParticle* part, BFieldExpansionStep* step,
+    const xt_float_or_tpsa z_start[6], xt_float_or_tpsa z[6], const FieldValue* v)
+{
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    const double ds = step->ds;
+    const double beta0 = LocalParticle_get_beta0(part);
+    const double chi = LocalParticle_get_chi(part);
+    const double gamma0 = LocalParticle_get_gamma0(part);
+    const double q0 = LocalParticle_get_q0(part);
+    const double mass0 = LocalParticle_get_mass0(part);
+
+    HamiltonianFlow flow;
+    double zmid[6];
+    for (int i = 0; i < 6; ++i) zmid[i] = 0.5 * (z_start[i] + z[i]);
+
+    const int status = bfieldexpansion_hamiltonian_flow(
+        f, beta0, chi, step->s + 0.5 * ds, zmid, &flow);
+    if (status != 0) {
+        return XT_INVALID_BFIELD_EXPANSION;
+    }
+
+    const double mass0_kg = mass0 * QELEM / (C_LIGHT * C_LIGHT);
+    const double brho_ref = mass0_kg * beta0 * gamma0 * C_LIGHT
+        / (q0 * QELEM);
+    const double B_perp_T = compute_b_perp_mod(
+        zmid[1] - chi * flow.pot.Ax,
+        zmid[3] - chi * flow.pot.Ay,
+        flow.delta,
+        flow.pot.Bx * brho_ref,
+        flow.pot.By * brho_ref,
+        flow.pot.Bs * brho_ref);
+    const double l_path = ds * flow.dl_ds;
+
+    LocalParticle_set_px(part, z[1]);
+    LocalParticle_set_py(part, z[3]);
+    LocalParticle_set_ax(part, chi * v->Ax);
+    LocalParticle_set_ay(part, chi * v->Ay);
+    magnet_radiation(part, B_perp_T, ds, l_path, step->radiation_flag,
+                     step->radiation_record, &step->dp, &step->dpx, &step->dpy);
+    z[1] = LocalParticle_get_px(part);
+    z[3] = LocalParticle_get_py(part);
+#endif
+    return 0;
+}
+
+GPUFUN
 int BFieldExpansion_track_rk4_step(
     Expansion* f, LocalParticle* part, BFieldExpansionStep* step)
 {
@@ -44,15 +95,10 @@ int BFieldExpansion_track_rk4_step(
     const double s = step->s;
     HamiltonianFlow flow;
     FieldValue v;
+    int status;
     const double beta0  = LocalParticle_get_beta0(part);
     const double chi    = LocalParticle_get_chi(part);
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    const double gamma0 = LocalParticle_get_gamma0(part);
-    const double q0     = LocalParticle_get_q0(part);
-    const double mass0  = LocalParticle_get_mass0(part);
-    const double G_spin = LocalParticle_get_anomalous_magnetic_moment(part);
-#endif
-    xt_float_or_tpsa z[6] = {
+    xt_float_or_tpsa z_start[6] = {
         LocalParticle_get_x(part),
         LocalParticle_get_px(part),
         LocalParticle_get_y(part),
@@ -61,33 +107,28 @@ int BFieldExpansion_track_rk4_step(
         LocalParticle_get_ptau(part)
     };
 
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    double spin[3] = {
-        LocalParticle_get_spin_x(part),
-        LocalParticle_get_spin_y(part),
-        LocalParticle_get_spin_z(part)};
-    const int track_spin = (spin[0] != 0. || spin[1] != 0. || spin[2] != 0.);
-#endif
+    double spin[3];
+    const int track_spin = bfieldexpansion_load_spin(part, spin);
+
     // RK4 carries canonical momenta between steps.
     if (step->first && step->pkin_const) {
-        if (evaluate_bfield_expansion(f, z[0], z[2], s, &v) != 0) {
+        status = evaluate_bfield_expansion(f, z_start[0], z_start[2], s, &v);
+        if (status != 0) {
             return XT_INVALID_BFIELD_EXPANSION;
         }
-        z[1] += chi * v.Ax - LocalParticle_get_ax(part);
-        z[3] += chi * v.Ay - LocalParticle_get_ay(part);
+        z_start[1] += chi * v.Ax - LocalParticle_get_ax(part);
+        z_start[3] += chi * v.Ay - LocalParticle_get_ay(part);
     }
 
-    xt_float_or_tpsa ztmp[6] = {0., 0., 0., 0., 0., 0.};
+    xt_float_or_tpsa z[6] = {0., 0., 0., 0., 0., 0.};
     xt_float_or_tpsa k1[6] = {0., 0., 0., 0., 0., 0.};
     xt_float_or_tpsa k2[6] = {0., 0., 0., 0., 0., 0.};
     xt_float_or_tpsa k3[6] = {0., 0., 0., 0., 0., 0.};
     xt_float_or_tpsa k4[6] = {0., 0., 0., 0., 0., 0.};
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    double zold[6];
-    for (int i = 0; i < 6; ++i) zold[i] = z[i];
     double w1[3], w2[3], w3[3], w4[3];
-#endif
-    if (bfieldexpansion_hamiltonian_flow(f, beta0, chi, s, z, &flow) != 0) {
+
+    status = bfieldexpansion_hamiltonian_flow(f, beta0, chi, s, z_start, &flow);
+    if (status != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     // If a later stage hits the singular axis, keep the potential at
@@ -97,104 +138,67 @@ int BFieldExpansion_track_rk4_step(
         LocalParticle_set_ay(part, chi * flow.pot.Ay);
     }
     for (int i = 0; i < 6; ++i) k1[i] = flow.rhs[i];
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     if (track_spin) {
-        bfieldexpansion_spin_omega(f->h, beta0, gamma0, G_spin, chi,
-                                   z, &flow, w1);
+        bfieldexpansion_spin_omega(part, f->h, z_start, &flow, w1);
     }
-#endif
-    for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + 0.5 * ds * k1[i];
+    for (int i = 0; i < 6; ++i) z[i] = z_start[i] + 0.5 * ds * k1[i];
 
-    if (bfieldexpansion_hamiltonian_flow(
-            f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
+    status = bfieldexpansion_hamiltonian_flow(f, beta0, chi, s + 0.5 * ds, z, &flow);
+    if (status != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     for (int i = 0; i < 6; ++i) k2[i] = flow.rhs[i];
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     if (track_spin) {
-        bfieldexpansion_spin_omega(f->h, beta0, gamma0, G_spin, chi,
-                                   ztmp, &flow, w2);
+        bfieldexpansion_spin_omega(part, f->h, z, &flow, w2);
     }
-#endif
-    for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + 0.5 * ds * k2[i];
+    for (int i = 0; i < 6; ++i) z[i] = z_start[i] + 0.5 * ds * k2[i];
 
-    if (bfieldexpansion_hamiltonian_flow(
-            f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
+    status = bfieldexpansion_hamiltonian_flow(f, beta0, chi, s + 0.5 * ds, z, &flow);
+    if (status != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     for (int i = 0; i < 6; ++i) k3[i] = flow.rhs[i];
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     if (track_spin) {
-        bfieldexpansion_spin_omega(f->h, beta0, gamma0, G_spin, chi,
-                                   ztmp, &flow, w3);
+        bfieldexpansion_spin_omega(part, f->h, z, &flow, w3);
     }
-#endif
-    for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + ds * k3[i];
+    for (int i = 0; i < 6; ++i) z[i] = z_start[i] + ds * k3[i];
 
-    if (bfieldexpansion_hamiltonian_flow(
-            f, beta0, chi, s + ds, ztmp, &flow) != 0) {
+    status = bfieldexpansion_hamiltonian_flow(f, beta0, chi, s + ds, z, &flow);
+    if (status != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     for (int i = 0; i < 6; ++i) k4[i] = flow.rhs[i];
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     if (track_spin) {
-        bfieldexpansion_spin_omega(f->h, beta0, gamma0, G_spin, chi,
-                                   ztmp, &flow, w4);
+        bfieldexpansion_spin_omega(part, f->h, z, &flow, w4);
     }
-#endif
 
-    for (int i = 0; i < 6; ++i) z[i] += ds * (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]) / 6.0;
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    if (track_spin) {
-        bfieldexpansion_rotate_spin(spin, ds, w1, w2, w3, w4);
+    for (int i = 0; i < 6; ++i) {
+        z[i] = z_start[i] + ds * (k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]) / 6.0;
     }
-#endif
 
     // Radiation and the exit conversion use the same end-of-step potential.
     if (step->last || step->radiation_flag) {
-        if (evaluate_bfield_expansion(f, z[0], z[2], s + ds, &v) != 0) {
+        status = evaluate_bfield_expansion(f, z[0], z[2], s + ds, &v);
+        if (status != 0) {
             return XT_INVALID_BFIELD_EXPANSION;
         }
-    } else if (!f->straight && xt_float_or_tpsa_const_part(1. + f->h * z[0]) == 0.) {
-        return XT_INVALID_BFIELD_EXPANSION;
+    } else if (!f->straight) {
+        const double q_exit = xt_float_or_tpsa_const_part(1. + f->h * z[0]);
+        if (q_exit == 0.) {
+            return XT_INVALID_BFIELD_EXPANSION;
+        }
     }
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+
     if (step->radiation_flag) {
-        double zmid[6];
-        for (int i = 0; i < 6; ++i) zmid[i] = 0.5 * (zold[i] + z[i]);
-
-        if (bfieldexpansion_hamiltonian_flow(
-                f, beta0, chi, s + 0.5 * ds, zmid, &flow) != 0) {
-            return XT_INVALID_BFIELD_EXPANSION;
+        status = bfieldexpansion_rk4_radiation(f, part, step, z_start, z, &v);
+        if (status != 0) {
+            return status;
         }
-
-        const double mass0_kg = mass0 * QELEM / (C_LIGHT * C_LIGHT);
-        const double brho_ref = mass0_kg * beta0 * gamma0 * C_LIGHT
-            / (q0 * QELEM);
-        const double B_perp_T = compute_b_perp_mod(
-            zmid[1] - chi * flow.pot.Ax,
-            zmid[3] - chi * flow.pot.Ay,
-            flow.delta,
-            flow.pot.Bx * brho_ref,
-            flow.pot.By * brho_ref,
-            flow.pot.Bs * brho_ref);
-        const double l_path = ds * flow.dl_ds;
-
-        LocalParticle_set_px(part, z[1]);
-        LocalParticle_set_py(part, z[3]);
-        LocalParticle_set_ax(part, chi * v.Ax);
-        LocalParticle_set_ay(part, chi * v.Ay);
-        magnet_radiation(part, B_perp_T, ds, l_path, step->radiation_flag,
-                         step->radiation_record, &step->dp, &step->dpx, &step->dpy);
-        z[1] = LocalParticle_get_px(part);
-        z[3] = LocalParticle_get_py(part);
     }
     if (track_spin) {
-        LocalParticle_set_spin_x(part, spin[0]);
-        LocalParticle_set_spin_y(part, spin[1]);
-        LocalParticle_set_spin_z(part, spin[2]);
+        bfieldexpansion_rotate_spin(part, spin, ds, w1, w2, w3, w4);
     }
-#endif
+
     if (step->last) {
         if (step->pkin_const) {
             z[1] -= chi * v.Ax;

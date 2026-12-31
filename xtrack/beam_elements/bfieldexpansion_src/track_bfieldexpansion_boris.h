@@ -1,6 +1,43 @@
 #ifndef XTRACK_TRACK_BFIELDEXPANSION_BORIS_H
 #define XTRACK_TRACK_BFIELDEXPANSION_BORIS_H
 
+GPUFUN
+void bfieldexpansion_boris_spin_and_radiation(
+    LocalParticle* part, BFieldExpansionStep* step, const FieldValue* field,
+    xt_float_or_tpsa_arg px_in, xt_float_or_tpsa_arg py_in, xt_float_or_tpsa_arg path)
+{
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    double spin[3];
+    const int track_spin = bfieldexpansion_load_spin(part, spin);
+    if (!track_spin && !step->radiation_flag) return;
+
+    const double delta = LocalParticle_get_delta(part);
+    const double mid_px = 0.5 * (px_in + LocalParticle_get_px(part));
+    const double mid_py = 0.5 * (py_in + LocalParticle_get_py(part));
+    if (track_spin) {
+        const double gamma = LocalParticle_get_gamma0(part)
+            * (1. + LocalParticle_get_beta0(part) * LocalParticle_get_ptau(part));
+        double omega[3];
+        magnet_spin_omega(mid_px, mid_py, delta, gamma,
+            LocalParticle_get_anomalous_magnetic_moment(part),
+            LocalParticle_get_chi(part) / (1. + delta),
+            field->Bx, field->By, field->Bs, omega);
+        magnet_rotate_spin(spin, omega, path);
+        LocalParticle_set_spin_x(part, spin[0]);
+        LocalParticle_set_spin_y(part, spin[1]);
+        LocalParticle_set_spin_z(part, spin[2]);
+    }
+    if (step->radiation_flag) {
+        const double brho = LocalParticle_get_p0c(part)
+                            / (LocalParticle_get_q0(part) * C_LIGHT);
+        const double b_perp = compute_b_perp_mod(mid_px, mid_py, delta,
+            brho * field->Bx, brho * field->By, brho * field->Bs);
+        magnet_radiation(part, b_perp, step->ds, path, step->radiation_flag,
+                         step->radiation_record, &step->dp, &step->dpx, &step->dpy);
+    }
+#endif
+}
+
 /* Spatial Boris integration in a straight frame. px and py below are
  * normalized kinetic momenta. The field is normalized by signed B rho. */
 GPUFUN
@@ -30,7 +67,8 @@ int BFieldExpansion_track_boris_step(
     const xt_float_or_tpsa delta = LocalParticle_get_delta(part);
     const xt_float_or_tpsa p = 1. + delta;
     const xt_float_or_tpsa ps_in_sq = p*p - px*px - py*py;
-    if (!(xt_float_or_tpsa_const_part(ps_in_sq) > 0.)) {
+    const double ps_in_sq_const = xt_float_or_tpsa_const_part(ps_in_sq);
+    if (!(ps_in_sq_const > 0.)) {
         return XT_INVALID_BORIS_STEP;
     }
     const xt_float_or_tpsa drift_in = half_ds / sqrt(ps_in_sq);
@@ -44,7 +82,8 @@ int BFieldExpansion_track_boris_step(
     const xt_float_or_tpsa pxm = px + kick_x;
     const xt_float_or_tpsa pym = py + kick_y;
     const xt_float_or_tpsa ps_mid_sq = p*p - pxm*pxm - pym*pym;
-    if (!(xt_float_or_tpsa_const_part(ps_mid_sq) > 0.)) {
+    const double ps_mid_sq_const = xt_float_or_tpsa_const_part(ps_mid_sq);
+    if (!(ps_mid_sq_const > 0.)) {
         return XT_INVALID_BORIS_STEP;
     }
     const xt_float_or_tpsa t = chi * half_ds * field.Bs / sqrt(ps_mid_sq);
@@ -53,7 +92,8 @@ int BFieldExpansion_track_boris_step(
     const xt_float_or_tpsa px1 = c*pxm + sn*pym + kick_x;
     const xt_float_or_tpsa py1 = c*pym - sn*pxm + kick_y;
     const xt_float_or_tpsa ps_out_sq = p*p - px1*px1 - py1*py1;
-    if (!(xt_float_or_tpsa_const_part(ps_out_sq) > 0.)) {
+    const double ps_out_sq_const = xt_float_or_tpsa_const_part(ps_out_sq);
+    if (!(ps_out_sq_const > 0.)) {
         return XT_INVALID_BORIS_STEP;
     }
 
@@ -62,25 +102,7 @@ int BFieldExpansion_track_boris_step(
     y += drift_out * py1;
     const xt_float_or_tpsa path = p * (drift_in + drift_out);
     zeta += ds - path / LocalParticle_get_rvv(part);
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    double spin[3] = {LocalParticle_get_spin_x(part), LocalParticle_get_spin_y(part),
-                      LocalParticle_get_spin_z(part)};
-    const int track_spin = spin[0] != 0. || spin[1] != 0. || spin[2] != 0.;
-    const double mid_px = 0.5 * (px + px1);
-    const double mid_py = 0.5 * (py + py1);
-    if (track_spin) {
-        const double gamma = LocalParticle_get_gamma0(part)
-            * (1. + LocalParticle_get_beta0(part) * LocalParticle_get_ptau(part));
-        double omega[3];
-        magnet_spin_omega(mid_px, mid_py, delta, gamma,
-            LocalParticle_get_anomalous_magnetic_moment(part), chi / p,
-            field.Bx, field.By, field.Bs, omega);
-        magnet_rotate_spin(spin, omega, path);
-        LocalParticle_set_spin_x(part, spin[0]);
-        LocalParticle_set_spin_y(part, spin[1]);
-        LocalParticle_set_spin_z(part, spin[2]);
-    }
-#endif
+
     LocalParticle_set_x(part, x);
     LocalParticle_set_y(part, y);
     LocalParticle_set_zeta(part, zeta);
@@ -90,16 +112,9 @@ int BFieldExpansion_track_boris_step(
         LocalParticle_set_ax(part, 0.);
         LocalParticle_set_ay(part, 0.);
     }
-#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-    if (step->radiation_flag) {
-        const double brho = LocalParticle_get_p0c(part)
-                            / (LocalParticle_get_q0(part) * C_LIGHT);
-        const double b_perp = compute_b_perp_mod(mid_px, mid_py, delta,
-            brho * field.Bx, brho * field.By, brho * field.Bs);
-        magnet_radiation(part, b_perp, ds, path, step->radiation_flag,
-                         step->radiation_record, &step->dp, &step->dpx, &step->dpy);
-    }
-#endif
+
+    bfieldexpansion_boris_spin_and_radiation(part, step, &field, px, py, path);
+
     if (step->last && !step->pkin_const) {
         evaluate_expansion_straight(f, x, y, step->s + ds, &field, 0);
         LocalParticle_add_to_px(part, chi * field.Ax);
