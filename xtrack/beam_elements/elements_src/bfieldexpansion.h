@@ -130,22 +130,7 @@ typedef struct {
     double dp, dpx, dpy;
 } BFieldExpansionStep;
 
-#define TRACK_EXPANSION_STEP BFieldExpansion_track_straight_step
-#define HAMILTONIAN_FLOW bfieldexpansion_hamiltonian_flow_straight
-#define EVALUATE_EXPANSION(f, x, y, s, out) evaluate_expansion_straight(f, x, y, s, out, 0)
 #include "track_bfieldexpansion_body.h"
-#undef TRACK_EXPANSION_STEP
-#undef HAMILTONIAN_FLOW
-#undef EVALUATE_EXPANSION
-
-#define TRACK_EXPANSION_STEP BFieldExpansion_track_bent_step
-#define HAMILTONIAN_FLOW bfieldexpansion_hamiltonian_flow_bent
-#define EVALUATE_EXPANSION evaluate_expansion_bent
-#include "track_bfieldexpansion_body.h"
-#undef TRACK_EXPANSION_STEP
-#undef HAMILTONIAN_FLOW
-#undef EVALUATE_EXPANSION
-
 #include "track_bfieldexpansion_boris.h"
 
 GPUFUN
@@ -191,10 +176,8 @@ void BFieldExpansion_track_interval(
                 int status;
                 if (boris) {
                     status = BFieldExpansion_track_boris_step(&f, part, &step);
-                } else if (f.straight) {
-                    status = BFieldExpansion_track_straight_step(&f, part, &step);
                 } else {
-                    status = BFieldExpansion_track_bent_step(&f, part, &step);
+                    status = BFieldExpansion_track_rk4_step(&f, part, &step);
                 }
                 // Accumulate s once, including only completed steps.
                 if (status != 0) {

@@ -1,7 +1,8 @@
-/* Intentionally included twice: specialize the RK4 step for each
- * geometry, with no geometry dispatch inside the Runge-Kutta stages. */
+#ifndef XTRACK_TRACK_BFIELDEXPANSION_BODY_H
+#define XTRACK_TRACK_BFIELDEXPANSION_BODY_H
+
 GPUFUN
-int HAMILTONIAN_FLOW(
+int bfieldexpansion_hamiltonian_flow(
     Expansion* f,
     const double beta0,
     const double chi,
@@ -11,7 +12,7 @@ int HAMILTONIAN_FLOW(
 ) {
     xt_float_or_tpsa delta1 = 0., delta = 0., ddelta1 = 0.;
 
-    if (EVALUATE_EXPANSION(f, z[0], z[2], s, &flow->pot) != 0) return -1;
+    if (evaluate_bfield_expansion(f, z[0], z[2], s, &flow->pot) != 0) return -1;
     delta_from_ptau(beta0, z[5], &delta, &delta1, &ddelta1);
     const xt_float_or_tpsa q = 1.0 + f->h * z[0];
     // Expansion potentials are normalized to the reference rigidity.
@@ -36,7 +37,7 @@ int HAMILTONIAN_FLOW(
 }
 
 GPUFUN
-int TRACK_EXPANSION_STEP(
+int BFieldExpansion_track_rk4_step(
     Expansion* f, LocalParticle* part, BFieldExpansionStep* step)
 {
     const double ds = step->ds;
@@ -69,7 +70,7 @@ int TRACK_EXPANSION_STEP(
 #endif
     // RK4 carries canonical momenta between steps.
     if (step->first && step->pkin_const) {
-        if (EVALUATE_EXPANSION(f, z[0], z[2], s, &v) != 0) {
+        if (evaluate_bfield_expansion(f, z[0], z[2], s, &v) != 0) {
             return XT_INVALID_BFIELD_EXPANSION;
         }
         z[1] += chi * v.Ax - LocalParticle_get_ax(part);
@@ -86,7 +87,7 @@ int TRACK_EXPANSION_STEP(
     for (int i = 0; i < 6; ++i) zold[i] = z[i];
     double w1[3], w2[3], w3[3], w4[3];
 #endif
-    if (HAMILTONIAN_FLOW(f, beta0, chi, s, z, &flow) != 0) {
+    if (bfieldexpansion_hamiltonian_flow(f, beta0, chi, s, z, &flow) != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     // If a later stage hits the singular axis, keep the potential at
@@ -104,7 +105,8 @@ int TRACK_EXPANSION_STEP(
 #endif
     for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + 0.5 * ds * k1[i];
 
-    if (HAMILTONIAN_FLOW(f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
+    if (bfieldexpansion_hamiltonian_flow(
+            f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     for (int i = 0; i < 6; ++i) k2[i] = flow.rhs[i];
@@ -116,7 +118,8 @@ int TRACK_EXPANSION_STEP(
 #endif
     for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + 0.5 * ds * k2[i];
 
-    if (HAMILTONIAN_FLOW(f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
+    if (bfieldexpansion_hamiltonian_flow(
+            f, beta0, chi, s + 0.5 * ds, ztmp, &flow) != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     for (int i = 0; i < 6; ++i) k3[i] = flow.rhs[i];
@@ -128,7 +131,8 @@ int TRACK_EXPANSION_STEP(
 #endif
     for (int i = 0; i < 6; ++i) ztmp[i] = z[i] + ds * k3[i];
 
-    if (HAMILTONIAN_FLOW(f, beta0, chi, s + ds, ztmp, &flow) != 0) {
+    if (bfieldexpansion_hamiltonian_flow(
+            f, beta0, chi, s + ds, ztmp, &flow) != 0) {
         return XT_INVALID_BFIELD_EXPANSION;
     }
     for (int i = 0; i < 6; ++i) k4[i] = flow.rhs[i];
@@ -148,7 +152,7 @@ int TRACK_EXPANSION_STEP(
 
     // Radiation and the exit conversion use the same end-of-step potential.
     if (step->last || step->radiation_flag) {
-        if (EVALUATE_EXPANSION(f, z[0], z[2], s + ds, &v) != 0) {
+        if (evaluate_bfield_expansion(f, z[0], z[2], s + ds, &v) != 0) {
             return XT_INVALID_BFIELD_EXPANSION;
         }
     } else if (!f->straight && xt_float_or_tpsa_const_part(1. + f->h * z[0]) == 0.) {
@@ -159,7 +163,8 @@ int TRACK_EXPANSION_STEP(
         double zmid[6];
         for (int i = 0; i < 6; ++i) zmid[i] = 0.5 * (zold[i] + z[i]);
 
-        if (HAMILTONIAN_FLOW(f, beta0, chi, s + 0.5 * ds, zmid, &flow) != 0) {
+        if (bfieldexpansion_hamiltonian_flow(
+                f, beta0, chi, s + 0.5 * ds, zmid, &flow) != 0) {
             return XT_INVALID_BFIELD_EXPANSION;
         }
 
@@ -208,3 +213,5 @@ int TRACK_EXPANSION_STEP(
     LocalParticle_add_to_zeta(part, z[4] * beta0);
     return 0;
 }
+
+#endif
