@@ -7,7 +7,8 @@ Run from the repository root, for example::
 
 The straight magnet has normal/skew dipole, quadrupole and sextupole
 components varying polynomially in local s, plus a longitudinal field.
-BFieldExpansion uses RK4; SplineBoris uses a second-order Boris scheme.
+Compare RK4 and second-order Boris in BFieldExpansion with SplineBoris.
+The Boris elements use the same physical spline input.
 Each step count is selected against the same DOP853 Lorentz-force reference,
 using the maximum error over a reproducible ensemble in
 (x/length, kin_px, y/length, kin_py, zeta/length, delta).
@@ -69,13 +70,18 @@ def make_elements(context, length, rigidity):
         # With this option, both elements accept and return kinetic px, py.
         pkin_const=True,
     )
-    boris = xt.SplineBoris(
-        _context=context, length=length, n_steps=1,
+    profiles = dict(
+        _context=context, length=length,
         bx=tuple(as_spline(row, length, rigidity) for row in ksc),
         by=tuple(as_spline(row, length, rigidity) for row in knc),
-        bs=as_spline(ksol, length, rigidity), radiation_flag=0,
+        bs=as_spline(ksol, length, rigidity),
     )
-    return {'BFieldExpansion': expansion, 'SplineBoris': boris}
+    return {
+        'BFieldExpansion RK4': expansion,
+        'BFieldExpansion Boris': xt.BFieldExpansion.from_splines(
+            **profiles, rigidity0=rigidity, integrator='boris', num_integration_steps=1),
+        'SplineBoris': xt.SplineBoris(**profiles, n_steps=1),
+    }
 
 
 def coordinates(particles):
@@ -183,8 +189,6 @@ def main():
             or min(args.particles, args.repeats, args.max_steps) < 1):
         parser.error('Use tolerance >= 1e-12 and positive particle/repeat/step counts.')
 
-    # Serial execution also avoids shared BFieldExpansion tracking work arrays
-    # being accessed concurrently by different particles.
     context = xo.ContextCpu(omp_num_threads=0)
     context.allow_kernel_compilation = True
     length = 0.8
@@ -203,12 +207,13 @@ def main():
         np.linspace(-0.15, 0.15, 5), np.linspace(-0.15, 0.15, 5),
         np.linspace(0, length, 9), indexing='ij',
     )
-    field = elements['BFieldExpansion'].get_field(xx, yy, ss)
-    normalized = np.array([field[name] for name in ('Bx', 'By', 'Bs')])
     physical = np.array(elements['SplineBoris'].get_field(xx, yy, ss))
-    np.testing.assert_allclose(normalized * rigidity, physical, rtol=2e-12, atol=2e-13)
-    print(f'Field agreement: max |difference| = '
-          f'{np.max(np.abs(normalized * rigidity - physical)):.3e} T')
+    for name in ('BFieldExpansion RK4', 'BFieldExpansion Boris'):
+        field = elements[name].get_field(xx, yy, ss)
+        normalized = np.array([field[key] for key in ('Bx', 'By', 'Bs')])
+        np.testing.assert_allclose(normalized * rigidity, physical, rtol=2e-12, atol=2e-13)
+        print(f'{name} max field difference: '
+              f'{np.max(np.abs(normalized * rigidity - physical)):.3e} T')
     reference = reference_solution(
         elements['SplineBoris'], probes, rigidity, args.tolerance)
 
@@ -258,7 +263,7 @@ def main():
 
     print(f'\nSerial CPU; {args.particles} particles; median of {args.repeats} passes')
     print(f'Common normalized exit-error tolerance: {args.tolerance:.3e}')
-    print('Element            steps     error       time [ms]    ns/particle')
+    print('Element                steps     error       time [ms]    ns/particle')
     for name, result in results.items():
         set_steps(elements[name], result['steps'])
         result['times'] = result['times_by_steps'][result['steps']]
@@ -266,11 +271,12 @@ def main():
         result['scan_seconds'] = np.array([
             np.median(result['times_by_steps'][int(n)]) for n in result['scan'][:, 0]
         ])
-        print(f'{name:18s} {result["steps"]:5d}   {result["error"]:.3e}'
+        print(f'{name:22s} {result["steps"]:5d}   {result["error"]:.3e}'
               f'   {result["seconds"] * 1e3:10.3f}'
               f'   {result["seconds"] / args.particles * 1e9:12.1f}')
-    ratio = results['BFieldExpansion']['seconds'] / results['SplineBoris']['seconds']
-    print(f'Time ratio BFieldExpansion / SplineBoris: {ratio:.3f}')
+    for name in ('BFieldExpansion RK4', 'BFieldExpansion Boris'):
+        ratio = results[name]['seconds'] / results['SplineBoris']['seconds']
+        print(f'Time ratio {name} / SplineBoris: {ratio:.3f}')
 
     if not args.no_plot:
         import matplotlib.pyplot as plt
@@ -292,7 +298,7 @@ def main():
         axes[1].set(xlabel='Tracking time per particle [µs]', title='Convergence vs runtime')
         axes[2].bar(
             [f'{name}\n{r["steps"]} steps' for name, r in results.items()],
-            [r['seconds'] * 1e3 for r in results.values()], color=['C0', 'C1'],
+            [r['seconds'] * 1e3 for r in results.values()], color=['C0', 'C1', 'C2'],
         )
         axes[2].set(ylabel=f'Time for {args.particles} particles [ms]',
                     title=f'Equal accuracy: tolerance {args.tolerance:g}')

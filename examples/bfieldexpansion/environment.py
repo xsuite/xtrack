@@ -13,13 +13,14 @@ env['field'] = 0.1
 env['curvature'] = 0.3
 env['magnet_scale'] = 1.
 for name, h in [('straight', 0.), ('curved', 'curvature')]:
-    # Omitted ksc and ksl are zero-filled to the inferred coefficient shapes.
+    # Reserve both ksl entries for the correctors configured below.
     env.new(name, 'BFieldExpansion', length=0.4, h=h, num_phi='auto',
-            kscale='magnet_scale', k1='0.1*field',
+            scale_polynomial='magnet_scale', k1='0.1*field',
             integrator='rk4', num_integration_steps=10,
             knc=[['field', 0., 0.], [0.02, 0., 0.]],
-            ksolc=[0.1, 0.02, 0.], knl=[0., '0.01*field'])
+            ksolc=[0.1, 0.02, 0.], knl=[0., '0.01*field'], ksl=[0., 0.])
 
+env.set('straight', integrator='boris')
 env.set('curved', knc=[['2*field', 0.01, 0.], [0.03, 0., 0.]],
         num_integration_steps=20)
 env['field'] = 0.12
@@ -33,7 +34,7 @@ env['x_offset'] = 1e-3
 env.set('curved', shift_x='x_offset', rot_s_rad=0.02)
 # Hard-edge inputs add knl/length and ksl/length to the field profiles.
 env.set('curved', knl=[0., '0.02*field'], ksl=['0.001*field', 0.])
-# Scale all field components, including the hard-edge inputs and solenoid.
+# Scale the polynomial profiles while keeping uniform and integrated inputs fixed.
 env['magnet_scale'] = 0.8
 # Tables use the profile integrals plus these additional hard-edge strengths.
 print('Curved total normal/skew strengths:', env.get('curved').get_total_knl_ksl())

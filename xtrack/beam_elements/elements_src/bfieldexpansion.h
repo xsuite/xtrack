@@ -10,6 +10,40 @@ GPUFUN uint32_t RandomUniformUInt32_generate(LocalParticle* part);
 GPUFUN double RandomUniform_generate(LocalParticle* part);
 GPUFUN double RandomExponential_generate(LocalParticle* part);
 #include "xtrack/beam_elements/elements_src/track_magnet_radiation.h"
+
+GPUFUN
+void bfieldexpansion_spin_omega(
+    double h_ref, double beta0, double gamma0, double G_spin, double chi,
+    const double z[6], const HamiltonianFlow* flow, double omega[3]
+) {
+    const double gamma = gamma0 * (1.0 + beta0 * z[5]);
+    // Fields are normalized to the reference rigidity.
+    const double rigidity_ratio = chi / (1.0 + flow->delta);
+    magnet_spin_omega(z[1] - chi * flow->pot.Ax, z[3] - chi * flow->pot.Ay,
+                      flow->delta, gamma, G_spin, rigidity_ratio,
+                      flow->pot.Bx, flow->pot.By, flow->pot.Bs, omega);
+    // Change from path length to reference s and follow the rotating frame.
+    for (int i = 0; i < 3; ++i) omega[i] *= flow->dl_ds;
+    omega[1] += h_ref;
+}
+
+GPUFUN
+void bfieldexpansion_rotate_spin(
+    double spin[3], double ds, const double w1[3], const double w2[3],
+    const double w3[3], const double w4[3]
+) {
+    // Fourth-order Magnus rotation. The RK4 weights integrate the angular
+    // velocity. The commutator accounts for the changing rotation axis:
+    // ds^2 / 12 times (w4 cross w1) in the rotation vector.
+    double omega[3];
+    for (int i = 0; i < 3; ++i) {
+        const int j = (i + 1) % 3;
+        const int k = (i + 2) % 3;
+        omega[i] = (w1[i] + 2.*w2[i] + 2.*w3[i] + w4[i]) / 6.
+                 + ds * (w4[j]*w1[k] - w4[k]*w1[j]) / 12.;
+    }
+    magnet_rotate_spin(spin, omega, ds);
+}
 #endif
 
 #define BFIELDEXPANSION_FIELD_VALUE_SIZE 13
@@ -89,46 +123,105 @@ void BFieldExpansion_get_field(
 #endif
 
 
-#define TRACK_EXPANSION BFieldExpansion_track_straight
+typedef struct {
+    double s, ds;
+    int first, last, pkin_const;
+    int64_t radiation_flag;
+    SynchrotronRadiationRecordData radiation_record;
+    double dp, dpx, dpy;
+} BFieldExpansionStep;
+
+#define TRACK_EXPANSION_STEP BFieldExpansion_track_straight_step
 #define HAMILTONIAN_FLOW bfieldexpansion_hamiltonian_flow_straight
 #define EVALUATE_EXPANSION evaluate_expansion_straight
 #include "track_bfieldexpansion_body.h"
-#undef TRACK_EXPANSION
+#undef TRACK_EXPANSION_STEP
 #undef HAMILTONIAN_FLOW
 #undef EVALUATE_EXPANSION
 
-#define TRACK_EXPANSION BFieldExpansion_track_bent
+#define TRACK_EXPANSION_STEP BFieldExpansion_track_bent_step
 #define HAMILTONIAN_FLOW bfieldexpansion_hamiltonian_flow_bent
 #define EVALUATE_EXPANSION evaluate_expansion_bent
 #include "track_bfieldexpansion_body.h"
-#undef TRACK_EXPANSION
+#undef TRACK_EXPANSION_STEP
 #undef HAMILTONIAN_FLOW
 #undef EVALUATE_EXPANSION
 
+#include "track_bfieldexpansion_boris.h"
+
 GPUFUN
-void BFieldExpansion_track_interval(BFieldExpansionData el,
-                                    LocalParticle* part0,
-                                    double length, double s_start, int64_t nstep,
-                                    int64_t radiation_flag,
-                                    SynchrotronRadiationRecordData radiation_record) {
-    if (BFieldExpansionData_get_straight(el)) {
-        BFieldExpansion_track_straight(el, part0, length, s_start, nstep,
-                                       radiation_flag, radiation_record);
-    }
-    else {
-        BFieldExpansion_track_bent(el, part0, length, s_start, nstep,
-                                   radiation_flag, radiation_record);
+void BFieldExpansion_track_interval(
+    BFieldExpansionData el,
+    LocalParticle* part0,
+    const double length,
+    double s_start,
+    const int64_t nstep,
+    const int64_t radiation_flag,
+    SynchrotronRadiationRecordData radiation_record)
+{
+    double ds = length / nstep;
+
+    Expansion f;
+    BFieldExpansionData_init_expansion(el, &f);
+
+    int64_t const backtrack = LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK);
+    if (backtrack) {s_start += length; ds = -ds;}
+
+    const int boris = BFieldExpansionData_get_integrator(el) == 1;
+    BFieldExpansionStep step;
+    step.pkin_const = BFieldExpansionData_get_pkin_const(el);
+    step.ds = ds;
+    step.radiation_flag = ds > 0. ? radiation_flag : 0;
+    step.radiation_record = radiation_record;
+
+    for (int64_t i = 0; i < nstep; ++i) {
+        step.s = s_start + i * ds;
+        step.first = i == 0;
+        step.last = i == nstep - 1;
+        // Start each step with a neutral kick in case the reference particle
+        // is lost before it can supply the kick or scale to the other particles.
+#ifdef XTRACK_SYNRAD_SCALE_SAME_AS_FIRST
+        step.dp = 1.;
+#else
+        step.dp = 0.;
+#endif
+        step.dpx = step.dpy = 0.;
+
+        START_PER_PARTICLE_BLOCK(part0, part);
+            if (LocalParticle_get_state(part) > 0) {
+                int status;
+                if (boris) {
+                    status = BFieldExpansion_track_boris_step(&f, part, &step);
+                } else if (f.straight) {
+                    status = BFieldExpansion_track_straight_step(&f, part, &step);
+                } else {
+                    status = BFieldExpansion_track_bent_step(&f, part, &step);
+                }
+                // Accumulate s once, including only completed steps.
+                if (status != 0) {
+                    LocalParticle_set_state(part, status);
+                    LocalParticle_add_to_s(part, i * ds);
+                } else if (step.last || LocalParticle_get_state(part) <= 0) {
+                    // A radiation loss occurs after the magnetic step.
+                    LocalParticle_add_to_s(part, (i + 1) * ds);
+                }
+            }
+        END_PER_PARTICLE_BLOCK
     }
 }
 
 GPUFUN
 void BFieldExpansion_track_local_particle(BFieldExpansionData el,
                                           LocalParticle* part0) {
-    const int64_t radiation_flag =
-        BFieldExpansionData_get_radiation_flag(el);
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
+    const int64_t radiation_flag = BFieldExpansionData_get_radiation_flag(el);
     SynchrotronRadiationRecordData radiation_record =
         (SynchrotronRadiationRecordData)
             BFieldExpansionData_getp_internal_record(el, part0);
+#else
+    const int64_t radiation_flag = 0;
+    SynchrotronRadiationRecordData radiation_record = NULL;
+#endif
     BFieldExpansion_track_interval(el, part0,
         BFieldExpansionData_get_length(el),
         BFieldExpansionData_get_s_start(el),

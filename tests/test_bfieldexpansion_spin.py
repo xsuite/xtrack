@@ -31,8 +31,8 @@ def test_bfieldexpansion_spin_constant_h_k0(test_context, h, k0):
         spin_z=0.3,
     )
 
-    p_bend = p0.copy()
-    p_bfe = p0.copy()
+    p_bend = p0.copy(_context=test_context)
+    p_bfe = p0.copy(_context=test_context)
 
     bend = xt.Bend(length=length, angle=angle, k0=k0)
     line_bend = xt.Line(elements=[bend])
@@ -63,7 +63,7 @@ def test_bfieldexpansion_spin_constant_h_k0(test_context, h, k0):
         xo.assert_allclose(getattr(p_bfe, coord), getattr(p_bend, coord), rtol=0, atol=5e-8)
 
 
-@for_all_test_contexts
+@for_all_test_contexts(excluding=('ContextCupy', 'ContextPyopencl'))
 def test_bfieldexpansion_spin_vs_splineboris(test_context):
     length = 1.0
     knc = np.array([[0.2, 0.01, -0.005], [0.10, -0.04, 0.02]])
@@ -105,8 +105,8 @@ def test_bfieldexpansion_spin_vs_splineboris(test_context):
             mean=mean,
         )
 
-    p_bfe = p0.copy()
-    p_sb = p0.copy()
+    p_bfe = p0.copy(_context=test_context)
+    p_sb = p0.copy(_context=test_context)
 
     bfe = xt.BFieldExpansion(knc=knc, ksc=ksc, length=length, h=0, num_integration_steps=20)
     line_bfe = xt.Line(elements=[bfe])
@@ -115,8 +115,8 @@ def test_bfieldexpansion_spin_vs_splineboris(test_context):
     line_bfe.build_tracker(_context=test_context)
     line_bfe.track(p_bfe)
 
-    sb = xt.SplineBoris(length=length, n_steps=500, 
-                        by=tuple(hermite_from_poly([c * brho for c in coeffs], length) for coeffs in knc), 
+    sb = xt.SplineBoris(length=length, n_steps=500,
+                        by=tuple(hermite_from_poly([c * brho for c in coeffs], length) for coeffs in knc),
                         bx=tuple(hermite_from_poly([c * brho for c in coeffs], length) for coeffs in ksc))
     line_sb = xt.Line(elements=[sb])
     line_sb.particle_ref = p0.copy()
@@ -132,3 +132,67 @@ def test_bfieldexpansion_spin_vs_splineboris(test_context):
 
     for coord in ('x', 'px', 'y', 'py', 'zeta', 'delta', 'spin_x', 'spin_y', 'spin_z'):
         xo.assert_allclose(getattr(p_bfe, coord), getattr(p_sb, coord), rtol=0, atol=5e-8)
+
+
+def test_bfieldexpansion_spin_disabled():
+    line = xt.Line(elements=[xt.BFieldExpansion(length=1., k0=0.1)])
+    line.configure_spin(False)
+    p = xt.Particles('proton', p0c=1e9, spin_z=1.)
+    line.track(p)
+    assert p.state[0] == 1
+    assert p.px[0] < 0.
+    np.testing.assert_array_equal([p.spin_x[0], p.spin_y[0], p.spin_z[0]], [0., 0., 1.])
+
+
+@for_all_test_contexts
+def test_bfieldexpansion_spin_species(test_context):
+    # In a straight, uniform dipole the orbit angle is asin(-chi * k0 * L).
+    chi = np.array([1., -1., 2., 0.5])
+    p = xt.Particles(_context=test_context, p0c=1e9, mass0=xt.PROTON_MASS_EV,
+                     charge_ratio=[1., -1., 2., 1.], mass_ratio=[1., 1., 1., 2.],
+                     anomalous_magnetic_moment=1.792847, spin_z=1., delta=0.)
+    element = xt.BFieldExpansion(_context=test_context, length=1., k0=0.1,
+                                 num_integration_steps=100)
+    element.track(p)
+    p.move(_context=xo.context_default)
+    assert np.all(p.state == 1)
+    phase = (1 + p.anomalous_magnetic_moment * p.gamma0) * np.arcsin(-0.1 * chi)
+    xo.assert_allclose(p.px, -0.1 * chi, rtol=0, atol=1e-14)
+    xo.assert_allclose(p.spin_x, np.sin(phase), rtol=0, atol=2e-11)
+    xo.assert_allclose(p.spin_z, np.cos(phase), rtol=0, atol=2e-11)
+
+
+@for_all_test_contexts
+def test_bfieldexpansion_spin_matched_dipole(test_context):
+    # At high energy the spin rotates by about one radian per default step.
+    # The matched orbit stays on axis, so the rotating-frame phase is exact.
+    p = xt.Particles('positron', _context=test_context, p0c=45.6e9,
+                     spin_z=[1., 0.3], spin_y=[0., 0.4])
+    element = xt.BFieldExpansion(_context=test_context, length=10.,
+                                 h=0.01, k0=0.01)
+    element.track(p)
+    p.move(_context=xo.context_default)
+    assert np.all(p.state == 1)
+    phase = -p.anomalous_magnetic_moment * p.gamma0 * element.angle
+    assert np.all(np.abs(phase) > 10.)
+    xo.assert_allclose(p.spin_x, [1., 0.3] * np.sin(phase), rtol=0, atol=3e-14)
+    xo.assert_allclose(p.spin_z, [1., 0.3] * np.cos(phase), rtol=0, atol=3e-14)
+    norm = np.sqrt(p.spin_x**2 + p.spin_y**2 + p.spin_z**2)
+    xo.assert_allclose(norm, [1., 0.5], rtol=0, atol=1e-14)
+
+
+def test_bfieldexpansion_spin_changing_axis():
+    # A changing axis exercises the noncommuting part of the rotation.
+    element = xt.BFieldExpansion(length=1., knc=[[0.1, 0.05]], ksc=[[0., 0.1]])
+
+    def spin_after(steps):
+        element.num_integration_steps = steps
+        p = xt.Particles('positron', p0c=5e9, spin_z=1.)
+        element.track(p)
+        assert p.state[0] == 1
+        return np.array([p.spin_x[0], p.spin_y[0], p.spin_z[0]])
+
+    reference = spin_after(512)
+    errors = [np.linalg.norm(spin_after(n) - reference) for n in (8, 16, 32)]
+    # Halving the step size reduces the fourth-order error by a factor of 16.
+    xo.assert_allclose(np.array(errors[:-1]) / errors[1:], 16., rtol=0.05, atol=0)

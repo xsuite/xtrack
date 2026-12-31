@@ -4,12 +4,12 @@
 #include "track_bfieldexpansion_helpers.h"
 
 GPUFUN
-int evaluate_expansion_straight(
+int evaluate_expansion_straight_impl(
     Expansion* f,
     xt_float_or_tpsa_arg x,
     xt_float_or_tpsa_arg y,
     double s,
-    FieldValue* out
+    FieldValue* out, const int magnetic_only
 ) {
 
     bfieldexpansion_reset_field_value(out);
@@ -20,7 +20,7 @@ int evaluate_expansion_straight(
     const int64_t num_nonzero_terms = f->num_nonzero_terms;
 
     /* As(x,0,s) */
-    {
+    if (!magnetic_only) {
         int pm = 0;
         xt_float_or_tpsa xm = 1.0;
         for (int64_t n = 0; n < num_nonzero_terms && f->nonzero_i_indices[n] <= 1; ++n) {
@@ -63,10 +63,11 @@ int evaluate_expansion_straight(
             gy += cim * xm; /* c[i,m] x^m, for By at y^(i-1) */
             if (i > f->num_phi) continue;
 
-            sphi += cim  * xm;
             gx   += (double)m * cim  * xm1;
             gs   += dcim * xm;
 
+            if (magnetic_only) continue;
+            sphi += cim * xm;
             dgx_dx += (double)m * (double)(m - 1) * cim * xm2;
             dgx_ds += (double)m * dcim * xm1;
             dgs_dx += (double)m * dcim * xm1;
@@ -81,7 +82,7 @@ int evaluate_expansion_straight(
         out->Bs  -= gs   * yi;  /* -c[i,m]' x^(m-1) y^i/i! */
 
         /* A_x, A_s through order num_phi in y: need i = 0..num_phi-1 */
-        if (i < f->num_phi) {
+        if (!magnetic_only && i < f->num_phi) {
             xt_float_or_tpsa yi1 = yi * y / (double)(i + 1); /* y^(i+1)/(i+1)! */
             out->Ax += gs * yi1;                    /* -c[i,m]' x^(m-1) y^(i+1)/(i+1)! */
             out->As -= gx * yi1;                    /* -m c[i,m] x^(m-1) y^(i+1)/(i+1)! */
@@ -101,5 +102,10 @@ int evaluate_expansion_straight(
     return 0;
 }
 
+GPUFUN
+int evaluate_expansion_straight(Expansion* f, xt_float_or_tpsa_arg x,
+                                xt_float_or_tpsa_arg y, double s, FieldValue* out) {
+    return evaluate_expansion_straight_impl(f, x, y, s, out, 0);
+}
 
 #endif

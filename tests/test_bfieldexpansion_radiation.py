@@ -8,7 +8,6 @@ import pytest
 import xobjects as xo
 import xtrack as xt
 from xobjects.test_helpers import fix_random_seed
-import xobjects
 
 p0c = 5e9
 
@@ -95,9 +94,9 @@ def test_bfieldexpansion_radiation_matches_bend(n_particles, rtol):
     loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
     loss_bfe2, with_radiation_bfe2, without_radiation_bfe2 = _energy_loss_vs_no_radiation(bfe2, radiation_flag, n_particles)
 
-    assert loss_bfe.all() > 0
-    assert loss_bend.all() > 0
-    assert loss_bfe2.all() > 0
+    assert np.all(loss_bfe > 0)
+    assert np.all(loss_bend > 0)
+    assert np.all(loss_bfe2 > 0)
     xo.assert_allclose(loss_bfe, loss_bend, rtol=rtol, atol=0)
     xo.assert_allclose(loss_bfe2, loss_bend, rtol=rtol, atol=0)
     xo.assert_allclose(with_radiation_bfe.x, with_radiation_bend.x, rtol=rtol, atol=0)
@@ -133,8 +132,8 @@ def test_bfieldexpansion_radiation_b1_s_dependent_matches_splineboris(knc, ksc, 
     loss_bfe, with_radiation_bfe, without_radiation_bfe = _energy_loss_vs_no_radiation(bfe, radiation_flag, n_particles)
     loss_sb, with_radiation_sb, without_radiation_sb = _energy_loss_vs_no_radiation(sb, radiation_flag, n_particles)
 
-    assert loss_bfe.all() > 0
-    assert loss_sb.all() > 0
+    assert np.all(loss_bfe > 0)
+    assert np.all(loss_sb > 0)
     xo.assert_allclose(loss_bfe, loss_sb, rtol=rtol, atol=0)
     xo.assert_allclose(with_radiation_bfe.x, with_radiation_sb.x, rtol=rtol, atol=0)
     xo.assert_allclose(without_radiation_bfe.px, without_radiation_sb.px, rtol=rtol, atol=0)
@@ -203,3 +202,82 @@ def test_bfieldexpansion_radiation_stochastic_models(knc, ksc, h, n_particles, r
                        atol=0, rtol=rtol)
     xo.assert_allclose(dct_mean['delta'], np.mean(dct_qntm_kick['delta']),
                        atol=0, rtol=rtol)
+
+
+@pytest.mark.parametrize('method', ['kick_as_co', 'scale_as_co'])
+@pytest.mark.parametrize('integrator', ['rk4', 'boris'])
+def test_bfieldexpansion_reference_radiation(method, integrator):
+    # A ramp makes the last kick very different from the first.
+    line = xt.Line(elements=[
+        xt.BFieldExpansion(length=1., knc=[[0., 0.1]], num_integration_steps=10,
+                           integrator=integrator),
+        xt.Marker(),
+    ])
+    line.configure_radiation(model='mean')
+    initial = xt.Particles('positron', p0c=5e9, x=[0., 0.])
+    full = initial.copy()
+    line.track(full, ele_stop=1)
+    assert full.delta[0] < 0.
+
+    line.tracker.track_flags.XS_FLAG_SR_KICK_SAME_AS_FIRST = method == 'kick_as_co'
+    line.config.XTRACK_SYNRAD_SCALE_SAME_AS_FIRST = method == 'scale_as_co'
+    same = initial.copy()
+    line.track(same, ele_stop=1)
+    assert np.all(same.state == 1)
+    for coord in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
+        xo.assert_allclose(getattr(same, coord), getattr(full, coord),
+                           rtol=0, atol=1e-14)
+
+    # Non-identical particles must also get the same kick or scale.
+    delta0 = np.array([0., 1e-3, -1e-3])
+    p = xt.Particles('positron', p0c=5e9, delta=delta0)
+    line.track(p, ele_stop=1)
+    if method == 'kick_as_co':
+        change = p.delta - delta0
+    else:
+        change = (1. + p.delta) / (1. + delta0)
+    xo.assert_allclose(change, change[0], rtol=0, atol=1e-14)
+
+    if integrator == 'boris':
+        # The ramp drives the reference particle to |px| >= 1 on step 3.
+        # Later steps must not repeat the last successful kick or scale.
+        p = xt.Particles('positron', p0c=5e9, px=[-.997, 0.])
+        line.track(p, ele_stop=1)
+        order = np.argsort(p.particle_id)
+        np.testing.assert_array_equal(p.state[order], [-44, 1])
+        xo.assert_allclose(p.s[order], [.2, 1.], rtol=0, atol=1e-15)
+        assert p.delta[0] < 0.
+        xo.assert_allclose(p.delta[0], p.delta[1], rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize('sliced', [False, True])
+@pytest.mark.parametrize('integrator,h', [('rk4', 0.01), ('boris', 0.)])
+@fix_random_seed(939)
+def test_bfieldexpansion_photon_record(sliced, integrator, h):
+    line = xt.Line(elements={
+        'e': xt.BFieldExpansion(length=1., h=h, k0=0.01, num_integration_steps=12,
+                                integrator=integrator),
+        'end': xt.Marker(),
+    })
+    if sliced:
+        line.slice_thick_elements([xt.Strategy(xt.Uniform(4, mode='thick'),
+                                               element_type=xt.BFieldExpansion)])
+    line.build_tracker()
+    line.configure_radiation(model='quantum')
+    cls = xt.ThickSliceBFieldExpansion if sliced else xt.BFieldExpansion
+    record = line.start_internal_logging_for_elements_of_type(cls, capacity=10000)
+    particles = xt.Particles('positron', p0c=45.6e9, x=np.zeros(128))
+    # Stop before end-of-turn actions reset cumulative_radiated_energy.
+    line.track(particles, ele_stop='end')
+
+    assert np.all(particles.state == 1)
+    count = record._index.num_recorded
+    assert 0 < count < 10000
+    assert len(np.unique(record.at_element[:count])) == (4 if sliced else 1)
+    # Compare the individual photon log with the per-particle energy totals.
+    logged = np.bincount(record.particle_id[:count], record.photon_energy[:count],
+                         minlength=len(particles.particle_id))
+    xo.assert_allclose(logged[particles.particle_id], particles.cumulative_radiated_energy,
+                       rtol=1e-13, atol=0)
+    xo.assert_allclose(np.sum(logged), -np.sum(particles.ptau * particles.p0c),
+                       rtol=1e-6, atol=0)
