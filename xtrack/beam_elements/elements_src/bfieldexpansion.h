@@ -5,7 +5,6 @@
 #include "track_bfieldexpansion_straight.h"
 #include "track_bfieldexpansion_bent.h"
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
-#define XTRACK_BFIELD_SPIN_RADIATION
 GPUFUN uint32_t RandomUniformUInt32_generate(LocalParticle* part);
 GPUFUN double RandomUniform_generate(LocalParticle* part);
 GPUFUN double RandomExponential_generate(LocalParticle* part);
@@ -229,5 +228,4 @@ void BFieldExpansion_track_local_particle(BFieldExpansionData el,
         radiation_flag, radiation_record);
 }
 
-#undef XTRACK_BFIELD_SPIN_RADIATION
 #endif

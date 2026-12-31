@@ -62,7 +62,7 @@ int BFieldExpansion_track_boris_step(
     y += drift_out * py1;
     const xt_float_or_tpsa path = p * (drift_in + drift_out);
     zeta += ds - path / LocalParticle_get_rvv(part);
-#ifdef XTRACK_BFIELD_SPIN_RADIATION
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     double spin[3] = {LocalParticle_get_spin_x(part), LocalParticle_get_spin_y(part),
                       LocalParticle_get_spin_z(part)};
     const int track_spin = spin[0] != 0. || spin[1] != 0. || spin[2] != 0.;
@@ -90,7 +90,7 @@ int BFieldExpansion_track_boris_step(
         LocalParticle_set_ax(part, 0.);
         LocalParticle_set_ay(part, 0.);
     }
-#ifdef XTRACK_BFIELD_SPIN_RADIATION
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
     if (step->radiation_flag) {
         const double brho = LocalParticle_get_p0c(part)
                             / (LocalParticle_get_q0(part) * C_LIGHT);
