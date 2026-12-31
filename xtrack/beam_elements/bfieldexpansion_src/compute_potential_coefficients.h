@@ -1,8 +1,8 @@
-#ifndef XTRACK_CREATE_BFIELDEXPANSION_H
-#define XTRACK_CREATE_BFIELDEXPANSION_H
+#ifndef XTRACK_COMPUTE_POTENTIAL_COEFFICIENTS_H
+#define XTRACK_COMPUTE_POTENTIAL_COEFFICIENTS_H
 
-#include "create_bfieldexpansion_straight.h"
-#include "create_bfieldexpansion_bent.h"
+#include "compute_potential_coefficients_straight.h"
+#include "compute_potential_coefficients_bent.h"
 
 GPUFUN
 void bfieldexpansion_update_evaluation_bounds(BFieldExpansionData el) {
@@ -49,13 +49,13 @@ void bfieldexpansion_update_evaluation_bounds(BFieldExpansionData el) {
 }
 
 GPUKERN
-void build_bfield_expansion(BFieldExpansionData el) {
+void compute_potential_coefficients(BFieldExpansionData el) {
     VECTORIZE_OVER(ii, 1);
         if (BFieldExpansionData_get_straight(el)) {
-            build_expansion_straight(el);
+            compute_potential_coefficients_straight(el);
         }
         else {
-            build_expansion_bent(el);
+            compute_potential_coefficients_bent(el);
         }
         bfieldexpansion_update_evaluation_bounds(el);
     END_VECTORIZE;

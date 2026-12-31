@@ -413,7 +413,7 @@ class _BFieldExpansionGeometry:
     def _update_expansion(self):
         # Both construction kernels accumulate seed coefficients.
         self._c[:] = 0
-        self.build_bfield_expansion(el=self)
+        self.compute_potential_coefficients(el=self)
         self._update_integrated_strengths()
 
     def _update_integrated_strengths(self):
@@ -779,8 +779,8 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     ]
 
     _extra_c_sources = [
-        '#include "xtrack/beam_elements/elements_src/bfieldexpansion.h"',
-        '#include "xtrack/beam_elements/elements_src/create_bfieldexpansion.h"',
+        '#include "xtrack/beam_elements/bfieldexpansion_src/bfieldexpansion.h"',
+        '#include "xtrack/beam_elements/bfieldexpansion_src/compute_potential_coefficients.h"',
     ]
 
     _field_evaluation_kernel_name = 'BFieldExpansion_get_field'
@@ -793,8 +793,9 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     _drift_slice_class = None
     _thin_slice_class = None
 
-    _kernels = {'build_bfield_expansion': xo.Kernel(
-            c_name='build_bfield_expansion',
+    _kernels = {
+        'compute_potential_coefficients': xo.Kernel(
+            c_name='compute_potential_coefficients',
             args=[xo.Arg(xo.ThisClass, name='el')],
             n_threads=1,
         ),

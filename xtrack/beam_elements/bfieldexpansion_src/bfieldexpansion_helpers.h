@@ -1,5 +1,5 @@
-#ifndef TRACK_BFIELDEXPANSION_HELPERS_H
-#define TRACK_BFIELDEXPANSION_HELPERS_H
+#ifndef XTRACK_BFIELDEXPANSION_HELPERS_H
+#define XTRACK_BFIELDEXPANSION_HELPERS_H
 
 GPUFUN
 int cidx(int i, int m, int k, int nm, int moff, int deg) {

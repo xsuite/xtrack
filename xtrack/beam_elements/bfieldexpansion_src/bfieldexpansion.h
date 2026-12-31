@@ -2,8 +2,8 @@
 #define XTRACK_BFIELDEXPANSION_H
 
 #include "xtrack/headers/particle_states.h"
-#include "track_bfieldexpansion_straight.h"
-#include "track_bfieldexpansion_bent.h"
+#include "evaluate_bfieldexpansion_straight.h"
+#include "evaluate_bfieldexpansion_bent.h"
 #if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_MULTIPOLE_NO_SYNRAD)
 GPUFUN uint32_t RandomUniformUInt32_generate(LocalParticle* part);
 GPUFUN double RandomUniform_generate(LocalParticle* part);
@@ -130,7 +130,7 @@ typedef struct {
     double dp, dpx, dpy;
 } BFieldExpansionStep;
 
-#include "track_bfieldexpansion_body.h"
+#include "track_bfieldexpansion_rk4.h"
 #include "track_bfieldexpansion_boris.h"
 
 GPUFUN

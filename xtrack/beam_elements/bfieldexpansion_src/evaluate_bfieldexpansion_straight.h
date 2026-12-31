@@ -1,7 +1,7 @@
-#ifndef XTRACK_TRACK_BFIELDEXPANSION_STRAIGHT_H
-#define XTRACK_TRACK_BFIELDEXPANSION_STRAIGHT_H
+#ifndef XTRACK_EVALUATE_BFIELDEXPANSION_STRAIGHT_H
+#define XTRACK_EVALUATE_BFIELDEXPANSION_STRAIGHT_H
 
-#include "track_bfieldexpansion_helpers.h"
+#include "bfieldexpansion_helpers.h"
 
 GPUFUN
 int evaluate_expansion_straight(

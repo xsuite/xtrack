@@ -1,7 +1,7 @@
-#ifndef XTRACK_TRACK_BFIELDEXPANSION_BENT_H
-#define XTRACK_TRACK_BFIELDEXPANSION_BENT_H
+#ifndef XTRACK_EVALUATE_BFIELDEXPANSION_BENT_H
+#define XTRACK_EVALUATE_BFIELDEXPANSION_BENT_H
 
-#include "track_bfieldexpansion_helpers.h"
+#include "bfieldexpansion_helpers.h"
 
 
 GPUFUN

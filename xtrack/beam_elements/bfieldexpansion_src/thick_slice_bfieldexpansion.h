@@ -1,7 +1,7 @@
 #ifndef XTRACK_THICK_SLICE_BFIELDEXPANSION_H
 #define XTRACK_THICK_SLICE_BFIELDEXPANSION_H
 
-#include "xtrack/beam_elements/elements_src/bfieldexpansion.h"
+#include "bfieldexpansion.h"
 
 /* The standard misalignment wrapper requests a physical slice_offset. Store
  * a fraction so that it follows parent length updates without rewriting slices.
