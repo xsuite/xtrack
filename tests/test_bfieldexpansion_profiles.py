@@ -115,9 +115,9 @@ def test_unused_field_capacity_does_not_expand_evaluation(h):
         for name in actual.dtype.names:
             xo.assert_allclose(actual[name], expected[name], rtol=0, atol=2e-14)
         assert element._eval_degree == (8 if value else 0)
-    element.kscale = 0.
+    element.scale_polynomial = 0.
     assert element._eval_num_phi == -1
-    element.kscale = 1.
+    element.scale_polynomial = 1.
     assert element._eval_num_phi <= 2
     empty = xt.BFieldExpansion(length=0.4, h=h)
     assert empty._eval_num_phi == -1

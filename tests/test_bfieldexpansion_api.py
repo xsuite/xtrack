@@ -8,7 +8,7 @@ import xtrack as xt
 def test_bfieldexpansion_lifecycle(h, monkeypatch):
     element = xt.BFieldExpansion(
         length=0.4, h=h, knc=[[0.1, 0.02], [0.03, 0.]], k1=0.2,
-        k2s=0.1, kscale=0.7, num_integration_steps=13, pkin_const=True)
+        k2s=0.1, scale_polynomial=0.7, num_integration_steps=13, pkin_const=True)
     serialized = element.to_dict()
     assert not any(name.startswith('_') and name != '__class__' for name in serialized)
     assert not {'na', 'nb', 'deg', 'ds', 'angle', 'straight', 'ksoll', 'order', 'nstep'} & serialized.keys()
@@ -49,7 +49,7 @@ def test_bfieldexpansion_readonly_metadata_and_integrator():
     element.knc[:] = 0.
     assert element.order == 5
     assert element.integrator == 'rk4'
-    assert element.get_available_integrators() == ['rk4']
+    assert element.get_available_integrators() == ['rk4', 'boris']
     element.integrator = 'rk4'
     assert not hasattr(element, 'nstep')
     assert element.num_integration_steps == 12
@@ -87,7 +87,7 @@ def test_bfieldexpansion_scalar_strengths(h, pkin_const):
                                 k0=0.002, k1=0.02, k2=0.03, k3=0.04,
                                 k0s=0.001, k1s=0.003, k2s=0.004, k3s=0.005)
     for scale in (1., 0., -0.7):
-        element.kscale = scale
+        element.scale_polynomial = scale
         # Change every scalar after allocation, including rows absent in knc/ksc.
         for skew in ('', 's'):
             for i in range(4):
@@ -96,11 +96,11 @@ def test_bfieldexpansion_scalar_strengths(h, pkin_const):
         for name, skew in [('knc', ''), ('ksc', 's')]:
             array = np.zeros((4, 3))
             original = np.asarray(getattr(element, name))
-            array[:len(original)] = original
+            array[:len(original)] = scale * original
             array[:, 0] += [getattr(element, f'k{i}{skew}') for i in range(4)]
             combined[name] = array
-        reference = xt.BFieldExpansion(**kwargs, **combined, kscale=scale,
-                                       num_phi=element.num_phi)
+        combined['ksolc'] = scale * np.asarray(element.ksolc)
+        reference = xt.BFieldExpansion(**(kwargs | combined), num_phi=element.num_phi)
         coords = dict(x=[0.01, -0.008], y=[0.007, -0.009], s_local=[0., 0.4])
         actual_field = element.get_field(**coords)
         expected_field = reference.get_field(**coords)
@@ -133,7 +133,7 @@ def test_bfieldexpansion_scalar_environment_and_strengths(h, sliced):
             knc=[[0.1, 0.01], [0.03, 0.]], ksc=[[0.001, 0.]],
             knl=[0.001, 0.002], ksl=[0.003],
             k0='strength', k1='2*strength', k2s='3*strength',
-            kscale='scale', num_integration_steps=40, integrator='rk4')
+            scale_polynomial='scale', num_integration_steps=40, integrator='rk4')
     env.new('m', 'Magnet', length=0.1, k0=0.01, k1=0.04, knl=[0.002])
     line = env.new_line(components=['e', 'm'])
     if sliced:
@@ -158,13 +158,13 @@ def test_bfieldexpansion_scalar_environment_and_strengths(h, sliced):
         assert table['k1l', 'm'] == pytest.approx(0.004)
         totals = parent.get_total_knl_ksl()
         assert sum(table['k1l', name] for name in names) == pytest.approx(totals[0][1])
-        assert totals[0][1] == pytest.approx(scale * ((0.03 + 2 * strength) * 0.4 + 0.002))
-        assert totals[1][2] == pytest.approx(scale * 3 * strength * 0.4)
+        assert totals[0][1] == pytest.approx((scale * 0.03 + 2 * strength) * 0.4 + 0.002)
+        assert totals[1][2] == pytest.approx(3 * strength * 0.4)
         x, s = 0.01, 0.2
         field = parent.get_field(x, 0., s)
-        expected_by = scale * (strength + 0.1 + 0.01*s + 0.001/0.4
-                              + (2*strength + 0.03 + 0.002/0.4)*x
-                              + 4*strength*x**3/6)
+        expected_by = (strength + scale * (0.1 + 0.01*s) + 0.001/0.4
+                       + (2*strength + scale * 0.03 + 0.002/0.4)*x
+                       + 4*strength*x**3/6)
         assert field['By'] == pytest.approx(expected_by, abs=1e-13)
     env['scale'] = 0.7
     twiss = line.twiss4d(betx=1., bety=1., strengths=True)

@@ -7,8 +7,10 @@ import numpy as np
 import xobjects as xo
 
 from ..base_element import BeamElement
-from ._common import _for_docstring_alignment
+from ._common import _for_docstring_alignment, SynchrotronRadiationRecord
+from ..random import RandomUniformAccurate, RandomExponential
 
+_INTEGRATORS = ('rk4', 'boris')  # Indices are stored in the Xobject.
 _FIELD_VALUE_NAMES = (
     'phi',
     'Bx', 'By', 'Bs',
@@ -192,7 +194,7 @@ class _BFieldExpansionGeometry:
         'knc': '_knc',
         'ksc': '_ksc',
         'ksolc': '_ksolc',
-        'kscale': '_kscale',
+        'scale_polynomial': '_scale_polynomial',
         'knl': '_knl',
         'ksl': '_ksl',
         'ksoll': '_ksoll',
@@ -317,18 +319,6 @@ class _BFieldExpansionGeometry:
             raise ValueError('num_phi is fixed at construction; create a new '
                              'BFieldExpansion to change the expansion order')
 
-    @staticmethod
-    def _check_spin_tracking(particles):
-        if particles is not None and hasattr(particles, 'spin_x'):
-            for name in ('spin_x', 'spin_y', 'spin_z'):
-                spin = particles._context.nparray_from_context_array(getattr(particles, name))
-                if np.any(spin != 0):
-                    raise NotImplementedError('BFieldExpansion does not support spin tracking.')
-
-    def track(self, particles=None, increment_at_element=False):
-        self._check_spin_tracking(particles)
-        return super().track(particles, increment_at_element=increment_at_element)
-
     @property
     def knc(self):
         return _BFieldExpansionArray(self, 'knc')
@@ -354,13 +344,13 @@ class _BFieldExpansionGeometry:
         self._check_inplace_result('ksolc', value)
 
     @property
-    def kscale(self):
-        """Common multiplier for all field components and integrated strengths."""
-        return self._kscale
+    def scale_polynomial(self):
+        """Multiplier for the knc, ksc and ksolc profiles only."""
+        return self._scale_polynomial
 
-    @kscale.setter
-    def kscale(self, value):
-        self._kscale = value
+    @scale_polynomial.setter
+    def scale_polynomial(self, value):
+        self._scale_polynomial = value
         self._update_expansion()
 
     def _check_inplace_result(self, name, value):
@@ -423,13 +413,7 @@ class _BFieldExpansionGeometry:
     def _update_expansion(self):
         # Both construction kernels accumulate seed coefficients.
         self._c[:] = 0
-        self.build_bfield_expansion(el=self)
-        # Rebuild from the unscaled inputs, including after kscale was zero.
-        # Scaling the shared cache covers all potentials, derivatives and slices.
-        if self.kscale != 1.:
-            self._c[:] *= self.kscale
-        if self.kscale == 0.:
-            self._eval_num_phi = self._eval_mmax = -1
+        self.compute_potential_coefficients(el=self)
         self._update_integrated_strengths()
 
     def _update_integrated_strengths(self):
@@ -437,7 +421,7 @@ class _BFieldExpansionGeometry:
         self._ksoll[:] = self._context.nparray_to_context_array(integrated)
 
     def get_total_knl_ksl(self):
-        """Return scaled totals of the profile and hard-edge strengths.
+        """Return the integrated scaled profiles plus the hard-edge strengths.
 
         Profiles are integrated from s_start to s_start + length. The
         returned NumPy arrays are detached from the element, padded to
@@ -454,14 +438,14 @@ class _BFieldExpansionGeometry:
             integrated = self._integrate_coefficients(source, s_start, length)
             total = np.zeros(size)
             total[:len(integrated)] = integrated
-            total[:len(hard_edge)] += self.kscale * weight * np.asarray(hard_edge)
-            total[:4] += self.kscale * length * np.array([
+            total[:len(hard_edge)] += weight * np.asarray(hard_edge)
+            total[:4] += length * np.array([
                 getattr(self, f'k{i}{skew}') for i in range(4)])
             totals.append(total)
         return tuple(totals)
 
     def _integrate_coefficients(self, name, s_start, length):
-        """Integrate a coefficient profile, including the common field scale."""
+        """Integrate a coefficient profile, including scale_polynomial."""
         # Each row uses ascending powers of the polynomial coordinate.
         coefficients = self._context.nparray_from_context_array(
             getattr(self, '_' + name))
@@ -471,7 +455,7 @@ class _BFieldExpansionGeometry:
             coefficients = coefficients.reshape(1, -1)
         powers = np.arange(1, coefficients.shape[1] + 1)
         weights = ((s_start + length)**powers - s_start**powers) / powers
-        return self.kscale * (coefficients @ weights)
+        return self.scale_polynomial * (coefficients @ weights)
 
     @property
     def s_start(self):
@@ -484,9 +468,9 @@ class _BFieldExpansionGeometry:
 
     @staticmethod
     def _validate_bent_curvature(h):
-        if h <= 1e-4:
+        if abs(h) <= 1e-4:
             raise ValueError(
-                "A curved BFieldExpansion requires h > 1e-4. "
+                "A curved BFieldExpansion requires |h| > 1e-4. "
                 "Create a new BFieldExpansion with h=0 for straight geometry.")
 
     @property
@@ -533,17 +517,24 @@ class _BFieldExpansionGeometry:
 
     @property
     def integrator(self):
-        return 'rk4'
+        return _INTEGRATORS[self._integrator]
 
     @integrator.setter
     def integrator(self, value):
-        if value != 'rk4':
-            raise ValueError("BFieldExpansion only supports integrator='rk4'")
-        self._integrator = 0
+        self._integrator = self._integrator_index(value, self.straight)
 
     @staticmethod
     def get_available_integrators():
-        return ['rk4']
+        """List the integration schemes. Boris requires straight geometry."""
+        return list(_INTEGRATORS)
+
+    @staticmethod
+    def _integrator_index(value, straight):
+        if value == 'boris' and not straight:
+            raise ValueError("integrator='boris' requires straight geometry (h=0)")
+        if value not in _INTEGRATORS:
+            raise ValueError("BFieldExpansion only supports integrator='rk4' or 'boris'")
+        return _INTEGRATORS.index(value)
 
     @property
     def h(self):
@@ -572,15 +563,15 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         Length in metres along the reference trajectory. Changing length
         preserves h and updates the read-only angle.
     h : float, optional
-        Reference curvature in 1/m. Zero selects straight geometry; curved
-        geometry requires h > 1e-4. The geometry mode is fixed at construction.
-        Curvature never implies a magnetic strength: k0 defaults to zero.
+        Signed reference curvature in 1/m. Zero selects straight geometry.
+        Curved geometry requires ``|h| > 1e-4``. The geometry mode is fixed
+        at construction. The dipole strength k0 defaults to zero for either sign.
     k0, k1, k2, k3 : float, optional
         Additional uniform normal dipole through octupole strengths, with
         the same normalization as Magnet. All default to zero. These are
         independent of the polynomial coefficients and integrated inputs:
-        the i-th normal strength is kscale * (k_i + sum_j knc[i,j]*s**j
-        + knl[i]/length). Updates rebuild the expansion cache.
+        the i-th normal strength is k_i + knl[i]/length
+        + scale_polynomial * sum_j knc[i,j]*s**j. Updates rebuild the expansion cache.
     k0s, k1s, k2s, k3s : float, optional
         Additional uniform skew strengths, analogous to the normal strengths.
     ksc : two-dimensional array or list of rows, optional
@@ -592,7 +583,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         Normal field coefficients, with the same convention as ksc for
         By/(B rho). The coefficient knc[i, 0] has the same normalization and
         factorial convention as Xtrack's k_i (k0, k1, k2, ...). Before adding
-        uniform and integrated strengths and applying kscale, the polynomial part obeys:
+        uniform and integrated strengths, the unscaled polynomial part obeys:
         By(x, 0, s)/(B rho) = sum_i sum_j knc[i, j]*s**j*x**i/i!.
         Thus knc[0, 0], knc[1, 0], and knc[2, 0] are respectively the
         constant dipole, quadrupole, and sextupole strengths. They are not
@@ -612,14 +603,11 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         On-axis Bs/(B rho) in ascending powers of s. All coefficients are
         retained: the scalar-potential cache reserves the degree needed for
         the integral. Its length is independent of the knc/ksc widths.
-    kscale : float, optional
-        Common multiplier for all magnetic-field components, default 1.
-        Applies to the scalar strengths, knc, ksc, ksolc and knl/ksl, including
-        the reconstructed potentials and derivatives. The input arrays remain
-        unscaled. Updating kscale rebuilds the shared field cache and updates
-        the integrated strengths returned by get_total_knl_ksl() and ksoll.
-        Zero switches off the field; negative values reverse it. Reference
-        geometry (h, length and angle) is unaffected.
+    scale_polynomial : float, optional
+        Multiplier for the knc, ksc and ksolc profiles, default 1.
+        Changing it rebuilds the field and potentials without changing the
+        input coefficients, uniform strengths or integrated knl/ksl inputs.
+        For example, zero disables the profiles while keeping correctors active.
     num_phi : int or 'auto', optional
         Vertical truncation order of the scalar-potential reconstruction.
         Default 'auto' uses the coefficient array shapes and polynomial
@@ -645,7 +633,9 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         Polynomial coordinate at the element entrance, in metres. Tracking
         evaluates the profiles from s_start to s_start + length. Default is 0.
     integrator : str, optional
-        Integration scheme. Currently only 'rk4' is supported (the default).
+        'rk4' (default) integrates the canonical equations to fourth order.
+        'boris' uses a second-order spatial Boris step in kinetic momenta
+        and requires straight geometry (h=0).
     num_integration_steps : int, optional
         Positive number of integration steps, default 10.
     pkin_const : bool, optional
@@ -654,6 +644,9 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         If False (default), retain canonical momenta and store the exit
         vector potential on the particles. This is a boundary convention,
         independent of the integrator: classical RK4 is not exactly symplectic.
+    radiation_flag : int, optional
+        Radiation model flag. ``0`` disables radiation, non-zero values select
+        synchrotron radiation models as for other thick elements.
 
     The three profiles can have independent sizes and polynomial degrees.
     No manual padding is needed, either between profiles or for the integral
@@ -668,10 +661,13 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     cannot be reassigned. Supply the desired profile shape at construction
     if its coefficients will be set later. Scalar strengths k0 through k3
     and their skew counterparts remain writable even when initially omitted.
-    Updates rebuild the cached field expansion. NumPy
-    conversions return detached copies. This element does not radiate yet,
-    even when radiation is enabled for the line. Spin tracking is not
-    supported and raises NotImplementedError.
+    Updates rebuild the cached field expansion. NumPy conversions return
+    detached copies.
+
+    RK4 uses a fourth-order Magnus spin rotation. Boris uses a midpoint
+    rotation with the field sampled in the orbital step. Both preserve
+    the spin magnitude. Check convergence of the spin direction
+    with ``num_integration_steps`` when the field varies rapidly.
 
     ``Environment.new`` and ``Environment.set`` accept coefficient matrices
     containing numbers or deferred expressions, without special handling.
@@ -682,14 +678,14 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     to tilted boundary planes. get_field uses the element's local frame.
 
     Thick slicing shares this element's coefficients and expansion cache.
-    Each slice uses its own longitudinal interval and at least one RK4 step,
+    Each slice uses its own longitudinal interval and at least one integration step,
     with ceil(num_integration_steps * slice_weight) steps. Use a slicing scheme with
     ``mode='thick'``; thin slicing is not supported.
 
     Attributes
     ----------
     ksoll : array, shape (1,)
-        Read-only integral of ksolc over the same interval, including kscale.
+        Read-only integral of ksolc over the same interval, including scale_polynomial.
     straight : int
         Read-only geometry mode: 1 for straight, 0 for curved.
     angle : float
@@ -735,7 +731,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         'ksc': xo.Float64[:, :],
         'knc': xo.Float64[:, :],
         'ksolc': xo.Float64[:],
-        'kscale': xo.Field(xo.Float64, default=1.),
+        'scale_polynomial': xo.Field(xo.Float64, default=1.),
         'knl': xo.Float64[:],
         'ksl': xo.Float64[:],
         'ksoll': xo.Float64[1],
@@ -765,7 +761,11 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
 
         "pkin_const": xo.Int64,
         "s_start": xo.Float64,
+        "radiation_flag": xo.Int64,
     }
+
+    _depends_on = [RandomUniformAccurate, RandomExponential]
+    _internal_record_class = SynchrotronRadiationRecord
 
     _rename = _BFieldExpansionGeometry._geometry_rename
 
@@ -779,8 +779,8 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     ]
 
     _extra_c_sources = [
-        '#include "xtrack/beam_elements/elements_src/bfieldexpansion.h"',
-        '#include "xtrack/beam_elements/elements_src/create_bfieldexpansion.h"',
+        '#include "xtrack/beam_elements/bfieldexpansion_src/bfieldexpansion.h"',
+        '#include "xtrack/beam_elements/bfieldexpansion_src/compute_potential_coefficients.h"',
     ]
 
     _field_evaluation_kernel_name = 'BFieldExpansion_get_field'
@@ -793,8 +793,9 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     _drift_slice_class = None
     _thin_slice_class = None
 
-    _kernels = {'build_bfield_expansion': xo.Kernel(
-            c_name='build_bfield_expansion',
+    _kernels = {
+        'compute_potential_coefficients': xo.Kernel(
+            c_name='compute_potential_coefficients',
             args=[xo.Arg(xo.ThisClass, name='el')],
             n_threads=1,
         ),
@@ -813,10 +814,13 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
     }
 
     def __init__(self, length=None, ksc=None, knc=None, ksolc=None, num_phi='auto',
-                 h=0, s_start=0, knl=None, ksl=None, kscale=1.,
+                 h=0, s_start=0, knl=None, ksl=None, scale_polynomial=1.,
                  k0=0., k1=0., k2=0., k3=0., k0s=0., k1s=0., k2s=0., k3s=0.,
                  integrator='rk4', num_integration_steps=10, pkin_const=False,
-                 **kwargs):
+                 radiation_flag=0, **kwargs):
+        if 'kscale' in kwargs:
+            raise TypeError('kscale has been removed. Use scale_polynomial for '
+                            'knc, ksc and ksolc and scale other strengths separately.')
         if 'ksol' in kwargs:
             raise TypeError('ksol is not supported; use ksolc')
         if 'nstep' in kwargs:
@@ -828,8 +832,6 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
             raise TypeError('BFieldExpansion requires length')
         if 'order' in kwargs:
             raise ValueError('order is read-only and determined by knc/ksc shapes')
-        if integrator != 'rk4':
-            raise ValueError("BFieldExpansion only supports integrator='rk4'")
         ksc, knc, ksolc, knl, ksl = self._coefficient_arrays(ksc, knc, ksolc, knl, ksl)
         if length == 0 and (np.any(knl) or np.any(ksl)):
             raise ValueError('Nonzero knl/ksl require a nonzero length')
@@ -842,11 +844,11 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         kwargs['angle'] = length * h
         kwargs['straight'] = straight
         kwargs['num_integration_steps'] = int(num_integration_steps)
-        kwargs['integrator'] = 0
+        kwargs['integrator'] = self._integrator_index(integrator, straight)
         kwargs.update(k0=k0, k1=k1, k2=k2, k3=k3,
                       k0s=k0s, k1s=k1s, k2s=k2s, k3s=k3s)
         kwargs['s_start'] = s_start
-        kwargs['kscale'] = kscale
+        kwargs['scale_polynomial'] = scale_polynomial
 
         kwargs['ksc'] = ksc
         kwargs['knc'] = knc
@@ -867,6 +869,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
                                            knc.shape[1] - 1, len(ksolc))
 
         kwargs['pkin_const'] = int(pkin_const)
+        kwargs['radiation_flag'] = int(radiation_flag)
 
         # Store one extra scalar-potential order for the y derivative in By.
         kwargs['_ncoef'] = kwargs['num_phi'] + 2
@@ -896,6 +899,40 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
         self._update_expansion()
 
     @classmethod
+    def from_splines(cls, *, length, rigidity0, bx=None, by=None, bs=None,
+                     integrator='rk4', pkin_const=True, **kwargs):
+        """Build a straight element from physical Spline4 profiles.
+
+        Supply the signed reference rigidity in T m. Each transverse channel
+        accepts a Spline4 or a sequence indexed by x derivative order (None
+        denotes zero). bs is a single on-axis Spline4. Values are in tesla
+        with the corresponding inverse powers of metres for derivatives.
+        The conversion fixes the normalized coefficients at construction.
+        The polynomial coordinate starts at zero. Kinetic momentum is
+        continuous by default, as for SplineBoris.
+        """
+        from .splineboris import _sanitize_init_tuple, _sanitize_init_tuple_elements
+        from .splineboris_src.spline_B_field_eval_python import hermite_to_polynomial
+
+        if not np.isfinite(length) or length <= 0:
+            raise ValueError('Spline length must be finite and positive')
+        if not np.isfinite(rigidity0) or rigidity0 == 0:
+            raise ValueError('rigidity0 must be finite and nonzero')
+        if kwargs.get('h', 0) != 0 or kwargs.get('s_start', 0) != 0:
+            raise ValueError('Spline profiles require h=0 and s_start=0')
+
+        def coefficients(spline):
+            if spline is None:
+                return np.zeros(5)
+            return hermite_to_polynomial(0., length, spline.as_list()).coef / rigidity0
+
+        ksc = [coefficients(row) for row in _sanitize_init_tuple(bx, 'bx')]
+        knc = [coefficients(row) for row in _sanitize_init_tuple(by, 'by')]
+        ksolc = None if bs is None else coefficients(_sanitize_init_tuple_elements(bs, 'bs'))
+        return cls(length=length, ksc=ksc, knc=knc, ksolc=ksolc,
+                   integrator=integrator, pkin_const=pkin_const, **kwargs)
+
+    @classmethod
     def from_dict(cls, dct, **kwargs):
         # Older dictionaries included derived values and work arrays. Always
         # reconstruct these from the physical inputs with the current layout.
@@ -918,7 +955,7 @@ class BFieldExpansion(_BFieldExpansionGeometry, BeamElement):
 
         Returns a structured NumPy array with the broadcast input shape and
         fields ``phi``, ``Bx``, ``By``, ``Bs``, ``Ax``, ``Ay``, ``As``, and
-        all derivatives stored by the C ``FieldValue`` structure. All returned
-        quantities include ``kscale``.
+        all derivatives stored by the C ``FieldValue`` structure. The polynomial
+        contributions include ``scale_polynomial``.
         """
         return _bfield_expansion_get_field(self, x=x, y=y, s_local=s_local)

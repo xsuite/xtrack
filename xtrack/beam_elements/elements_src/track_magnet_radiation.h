@@ -93,6 +93,64 @@ double compute_b_perp_mod(
 
 }
 
+// Magnetic Thomas-BMT angular velocity per unit path length. The field
+// and rigidity must use the same normalization.
+GPUFUN
+void magnet_spin_omega(
+    double kin_px, double kin_py, double delta, double gamma, double G_spin,
+    double inv_brho, double Bx, double By, double Bz, double omega[3]
+) {
+    double ix, iy, iz;
+    direction_of_motion(kin_px, kin_py, delta, &ix, &iy, &iz);
+    double par[3], perp[3];
+    separate_par_perp_components(Bx, By, Bz, ix, iy, iz,
+        &par[0], &par[1], &par[2], &perp[0], &perp[1], &perp[2]);
+
+    for (int i = 0; i < 3; ++i) {
+        omega[i] = -inv_brho * (
+            (1 + G_spin * gamma) * perp[i] + (1 + G_spin) * par[i]);
+    }
+}
+
+GPUFUN
+void magnet_rotate_spin(double spin[3], const double omega[3], double length) {
+    const double norm = sqrt(omega[0]*omega[0] + omega[1]*omega[1] + omega[2]*omega[2]);
+    if (norm > 0.){
+
+        double const omega_x = omega[0] / norm;
+        double const omega_y = omega[1] / norm;
+        double const omega_z = omega[2] / norm;
+
+        double const phi = norm * length;
+
+        double const sin_phi_2 = sin(phi/2);
+        double const cos_phi_2 = cos(phi/2);
+
+        // Quaternion rotation
+        double const t0 = cos_phi_2;
+        double const tx = omega_x * sin_phi_2;
+        double const ty = omega_y * sin_phi_2;
+        double const tz = omega_z * sin_phi_2;
+
+        // Rotation matrix
+        double const M11 = t0 * t0 + tx * tx - ty * ty - tz * tz;
+        double const M12 = 2 * (tx * ty - t0 * tz);
+        double const M13 = 2 * (tx * tz + t0 * ty);
+        double const M21 = 2 * (tx * ty + t0 * tz);
+        double const M22 = t0 * t0 - tx * tx + ty * ty - tz * tz;
+        double const M23 = 2 * (ty * tz - t0 * tx);
+        double const M31 = 2 * (tx * tz - t0 * ty);
+        double const M32 = 2 * (ty * tz + t0 * tx);
+        double const M33 = t0 * t0 - tx * tx - ty * ty + tz * tz;
+
+        const double sx = spin[0], sy = spin[1], sz = spin[2];
+        spin[0] = M11 * sx + M12 * sy + M13 * sz;
+        spin[1] = M21 * sx + M22 * sy + M23 * sz;
+        spin[2] = M31 * sx + M32 * sy + M33 * sz;
+
+    }
+}
+
 GPUFUN
 void magnet_spin(
     LocalParticle* part,
@@ -145,83 +203,17 @@ void magnet_spin(
             double const kin_px_mean = LocalParticle_get_px(part) - new_ax;
             double const kin_py_mean = LocalParticle_get_py(part) - new_ay;
 
-            double iv_x, iv_y, iv_z;
-            direction_of_motion(kin_px_mean, kin_py_mean, delta,
-                                &iv_x, &iv_y, &iv_z);
-
-            double B_par_spin_x, B_par_spin_y, B_par_spin_z;
-            double B_perp_spin_x, B_perp_spin_y, B_perp_spin_z;
-
-            separate_par_perp_components(
-                Bx_T,
-                By_T,
-                Bz_T,
-                iv_x,
-                iv_y,
-                iv_z,
-                &B_par_spin_x,
-                &B_par_spin_y,
-                &B_par_spin_z,
-                &B_perp_spin_x,
-                &B_perp_spin_y,
-                &B_perp_spin_z);
-
-
-            double const G_spin = LocalParticle_get_anomalous_magnetic_moment(part);
-
-            double const Omega_BMT_x = -1/brho_part * (
-                (1 + G_spin*gamma) * B_perp_spin_x + (1 + G_spin) * B_par_spin_x);
-            double const Omega_BMT_y = -1/brho_part * (
-                (1 + G_spin*gamma) * B_perp_spin_y + (1 + G_spin) * B_par_spin_y);
-            double const Omega_BMT_z = -1/brho_part * (
-                (1 + G_spin*gamma) * B_perp_spin_z + (1 + G_spin) * B_par_spin_z);
-
-            double Omega_BMT_mod = sqrt(Omega_BMT_x * Omega_BMT_x +
-                Omega_BMT_y * Omega_BMT_y + Omega_BMT_z * Omega_BMT_z);
-
-            double spin_x_2 = spin_x_1;
-            double spin_y_2 = spin_y_1;
-            double spin_z_2 = spin_z_1;
-
-            if (Omega_BMT_mod > 0.){
-
-                double const omega_x = Omega_BMT_x / Omega_BMT_mod;
-                double const omega_y = Omega_BMT_y / Omega_BMT_mod;
-                double const omega_z = Omega_BMT_z / Omega_BMT_mod;
-
-                double const phi = Omega_BMT_mod * l_path;
-
-                double const sin_phi_2 = sin(phi/2);
-                double const cos_phi_2 = cos(phi/2);
-
-                // Quaternion rotation
-                double const t0 = cos_phi_2;
-                double const tx = omega_x * sin_phi_2;
-                double const ty = omega_y * sin_phi_2;
-                double const tz = omega_z * sin_phi_2;
-
-                // Rotation matrix
-                double const M11 = t0 * t0 + tx * tx - ty * ty - tz * tz;
-                double const M12 = 2 * (tx * ty - t0 * tz);
-                double const M13 = 2 * (tx * tz + t0 * ty);
-                double const M21 = 2 * (tx * ty + t0 * tz);
-                double const M22 = t0 * t0 - tx * tx + ty * ty - tz * tz;
-                double const M23 = 2 * (ty * tz - t0 * tx);
-                double const M31 = 2 * (tx * tz - t0 * ty);
-                double const M32 = 2 * (ty * tz + t0 * tx);
-                double const M33 = t0 * t0 - tx * tx - ty * ty + tz * tz;
-
-                // BMT rotation
-                spin_x_2 = M11 * spin_x_1 + M12 * spin_y_1 + M13 * spin_z_1;
-                spin_y_2 = M21 * spin_x_1 + M22 * spin_y_1 + M23 * spin_z_1;
-                spin_z_2 = M31 * spin_x_1 + M32 * spin_y_1 + M33 * spin_z_1;
-
-            }
+            double omega[3];
+            magnet_spin_omega(kin_px_mean, kin_py_mean, delta, gamma,
+                              LocalParticle_get_anomalous_magnetic_moment(part),
+                              1. / brho_part, Bx_T, By_T, Bz_T, omega);
+            double spin[3] = {spin_x_1, spin_y_1, spin_z_1};
+            magnet_rotate_spin(spin, omega, l_path);
 
             // Exit rotation (bend frame)
-            double const spin_x_3 = spin_x_2 * cos_hxl2 + spin_z_2 * sin_hxl2;
-            double const spin_y_3 = spin_y_2;
-            double const spin_z_3 = -spin_x_2 * sin_hxl2 + spin_z_2 * cos_hxl2;
+            double const spin_x_3 = spin[0] * cos_hxl2 + spin[2] * sin_hxl2;
+            double const spin_y_3 = spin[1];
+            double const spin_z_3 = -spin[0] * sin_hxl2 + spin[2] * cos_hxl2;
 
             LocalParticle_set_spin_x(part, spin_x_3);
             LocalParticle_set_spin_y(part, spin_y_3);

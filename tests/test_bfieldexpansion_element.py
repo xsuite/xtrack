@@ -12,7 +12,7 @@ from xtrack.tpsa import COORDS as TPSA_COORDS
 @pytest.mark.parametrize('pkin_const', [False, True])
 def test_bfieldexpansion_gpu_matches_cpu(test_context, h, pkin_const):
     kwargs = dict(length=0.3, h=h, num_phi=5, num_integration_steps=12, s_start=0.1,
-                  pkin_const=pkin_const, kscale=0.7,
+                  pkin_const=pkin_const, scale_polynomial=0.7,
                   ksc=[[0.04, 0.2, 0.], [0.03, 0., 0.]],
                   knc=[[0.05, 0.1, 0.], [0.02, 0., 0.]],
                   ksolc=[0.1, 0.02, 0.], knl=[0.01, 0.003, 0.001],
@@ -42,7 +42,7 @@ def test_bfieldexpansion_gpu_matches_cpu(test_context, h, pkin_const):
                 ee.ksolc[0] += 0.03
                 ee.knl[1] += 0.002
                 ee.ksl[0] -= 0.001
-                ee.kscale = -1.2
+                ee.scale_polynomial = -1.2
         xo.assert_allclose(element._c, reference._c, rtol=0, atol=1e-13)
         field = element.get_field(initial.x, initial.y, [0.1, 0.2, 0.4])
         expected_field = reference.get_field(initial.x, initial.y, [0.1, 0.2, 0.4])
@@ -91,14 +91,17 @@ def test_bfieldexpansion_chi(h, pkin_const, sliced):
                   ksc=[[0.04, 0.2, 0.]], ksolc=[0.1, 0.02, 0.03],
                   knl=[0.01, 0.003], ksl=[0.002], k2=0.02, k3s=0.01)
 
-    def make_line(scale):
-        line = xt.Line(elements=[xt.BFieldExpansion(**kwargs, kscale=scale)])
+    def make_line(chi):
+        strengths = {name: np.asarray(kwargs[name]) * chi
+                     for name in ('knl', 'ksl', 'k2', 'k3s')}
+        element = xt.BFieldExpansion(**(kwargs | strengths), scale_polynomial=scale * chi)
+        line = xt.Line(elements=[element])
         if sliced:
             line.slice_thick_elements([xt.Strategy(xt.Uniform(3, mode='thick'))])
         return line
 
     scale = -0.8
-    line = make_line(scale)
+    line = make_line(1.)
     initial = xt.Particles(
         p0c=1e9, x=[0.003, -0.007, 0.002, 0.001], px=0.001,
         y=[0.007, -0.004, 0.002, 0.003], py=-0.002,
@@ -114,7 +117,7 @@ def test_bfieldexpansion_chi(h, pkin_const, sliced):
         # particle's momentum normalization and must not be scaled again.
         particle = xt.Particles(p0c=1e9, **{
             name: getattr(initial, name)[i] for name in fields if name != 'ptau'})
-        references.append((make_line(scale * chi), particle))
+        references.append((make_line(chi), particle))
 
     for backtrack in (False, True):
         line.track(actual, backtrack=backtrack, _force_no_end_turn_actions=True)
@@ -287,7 +290,7 @@ def test_bfieldexpansion_serialization(h):
 
 @pytest.mark.parametrize('h', [0., 0.3])
 @pytest.mark.parametrize('pkin_const', [False, True])
-def test_bfieldexpansion_kscale(h, pkin_const):
+def test_bfieldexpansion_scale_polynomial(h, pkin_const):
     coefficients = dict(
         knc=np.array([[0.1, 0.02, 0.003], [0.04, 0.001, 0.]]),
         ksc=np.array([[0.01, -0.002, 0.], [0.003, 0., 0.]]),
@@ -295,21 +298,21 @@ def test_bfieldexpansion_kscale(h, pkin_const):
         knl=np.array([0.01, 0.003, 0.001]), ksl=np.array([0.002, 0.001]))
     kwargs = dict(length=0.4, h=h, s_start=0.1, num_integration_steps=20, pkin_const=pkin_const)
     unscaled = xt.BFieldExpansion(**kwargs, **coefficients)
-    assert unscaled.kscale == unscaled._xobject.kscale == 1.
-    element = xt.BFieldExpansion(**kwargs, **coefficients, kscale=0.5)
-    assert element.kscale == element._xobject.kscale == 0.5
+    assert unscaled.scale_polynomial == unscaled._xobject.scale_polynomial == 1.
+    element = xt.BFieldExpansion(**kwargs, **coefficients, scale_polynomial=0.5)
+    assert element.scale_polynomial == element._xobject.scale_polynomial == 0.5
     coordinates = dict(x=[0.01, -0.015], y=[0.007, -0.003], s_local=[0., 0.3])
-    unscaled_field = unscaled.get_field(**coordinates)
+    profiles = ('knc', 'ksc', 'ksolc')
     for scale in (0.5, 0., -0.7, 1.):
         # The first iteration checks scaling at construction, then updates.
         if scale != 0.5:
-            element.kscale = scale
+            element.scale_polynomial = scale
         reference = xt.BFieldExpansion(**kwargs, **{
-            name: values * scale for name, values in coefficients.items()})
+            name: values * scale if name in profiles else values
+            for name, values in coefficients.items()})
         field = element.get_field(**coordinates)
         reference_field = reference.get_field(**coordinates)
         for name in field.dtype.names:
-            xo.assert_allclose(field[name], scale * unscaled_field[name], rtol=0, atol=1e-13)
             xo.assert_allclose(field[name], reference_field[name], rtol=0, atol=1e-13)
         particles = xt.Particles(p0c=1e9, x=0.01, y=0.007, px=0.002, delta=0.01)
         expected = particles.copy()
@@ -325,7 +328,7 @@ def test_bfieldexpansion_kscale(h, pkin_const):
         assert element.angle == h * kwargs['length']
 
     # Every cache rebuild must apply the scale once, after any other update.
-    element.kscale = -0.8
+    element.scale_polynomial = -0.8
     for name in coefficients:
         getattr(element, name)[...] *= 1.1
     element.length = 0.5
@@ -335,11 +338,11 @@ def test_bfieldexpansion_kscale(h, pkin_const):
     reference = xt.BFieldExpansion(
         length=element.length, h=element.h, s_start=element.s_start,
         num_integration_steps=20, pkin_const=pkin_const, **{
-            name: np.asarray(getattr(element, name)) * element.kscale
+            name: np.asarray(getattr(element, name)) * (element.scale_polynomial if name in profiles else 1.)
             for name in coefficients})
     reference_field = reference.get_field(**coordinates)
     for candidate in (element, element.copy(), xt.BFieldExpansion.from_dict(element.to_dict())):
-        assert candidate.kscale == candidate._xobject.kscale == -0.8
+        assert candidate.scale_polynomial == candidate._xobject.scale_polynomial == -0.8
         _check_integrated_bfieldexpansion_strengths(candidate)
         field = candidate.get_field(**coordinates)
         for name in field.dtype.names:
@@ -347,24 +350,24 @@ def test_bfieldexpansion_kscale(h, pkin_const):
 
 
 @pytest.mark.parametrize('h', [0., 0.3])
-def test_bfieldexpansion_kscale_environment(h):
+def test_bfieldexpansion_scale_polynomial_environment(h):
     env = xt.Environment()
     env['scale'] = 0.
-    env.new('source', 'BFieldExpansion', length=0.4, h=h, kscale='scale',
+    env.new('source', 'BFieldExpansion', length=0.4, h=h, scale_polynomial='scale',
             knc=[[0.1, 0.02]], ksc=[[0.01, 0.]], ksolc=[0.05, 0.],
             knl=[0.002], ksl=[0.001])
     env.new('clone', 'source')
-    env.new('linked', 'source', kscale=env.ref['source'].kscale)
-    env.set('source', kscale='2*scale')
+    env.new('linked', 'source', scale_polynomial=env.ref['source'].scale_polynomial)
+    env.set('source', scale_polynomial='2*scale')
     for scale in (0.7, 0., -1.2):
         env['scale'] = scale
         for name, factor in [('source', 2 * scale), ('clone', scale), ('linked', 2 * scale)]:
             element = env.get(name)
-            assert element.kscale == factor
+            assert element.scale_polynomial == factor
             field = element.get_field(0., 0., 0.2)
-            xo.assert_allclose(field['By'], factor * (0.1 + 0.02 * 0.2 + 0.002 / 0.4),
+            xo.assert_allclose(field['By'], factor * (0.1 + 0.02 * 0.2) + 0.002 / 0.4,
                                rtol=0, atol=1e-14)
-            xo.assert_allclose(field['Bx'], factor * (0.01 + 0.001 / 0.4),
+            xo.assert_allclose(field['Bx'], factor * 0.01 + 0.001 / 0.4,
                                rtol=0, atol=1e-14)
             xo.assert_allclose(field['Bs'], factor * 0.05, rtol=0, atol=1e-14)
             _check_integrated_bfieldexpansion_strengths(element)
@@ -609,14 +612,14 @@ def test_bfieldexpansion_survey_matches_sector_bend():
 
 def test_bfieldexpansion_geometry_is_fixed():
     kwargs = dict(length=0.3, ksc=[[0.]], knc=[[0.1]], ksolc=[0.], num_phi=5)
-    for h in (-0.3, 1e-9, 1e-4):
-        with pytest.raises(ValueError, match='requires h > 1e-4'):
+    for h in (-1e-4, -1e-9, 1e-9, 1e-4):
+        with pytest.raises(ValueError, match=r'requires \|h\| > 1e-4'):
             xt.BFieldExpansion(h=h, **kwargs)
 
-    for h in (0., 0.3):
+    for h in (-0.3, 0., 0.3):
         element = xt.BFieldExpansion(h=h, **kwargs)
         coefficients = element._c.copy()
-        with pytest.raises(ValueError, match='requires h'):
+        with pytest.raises(ValueError, match=r'requires (h=0|\|h\| > 1e-4)'):
             element.h = 0. if h else 0.3
         with pytest.raises(AttributeError):
             element.straight = 1 - element.straight
@@ -625,43 +628,6 @@ def test_bfieldexpansion_geometry_is_fixed():
         assert element.angle == pytest.approx(0.3 * h)
         assert element._xobject.angle == element.angle
         xo.assert_allclose(element._c, coefficients, rtol=0, atol=0)
-
-
-@pytest.mark.parametrize('h', [0., 0.3])
-def test_bfieldexpansion_standalone_does_not_radiate(h):
-    element = xt.BFieldExpansion(
-        length=0.2, h=h, ksc=np.array([[0.]]), knc=np.array([[0.1]]),
-        ksolc=np.array([0.]), num_phi=5,
-    )
-    particles = xt.Particles(p0c=1e9, x=0.01)
-    reference = particles.copy()
-    element.radiation_flag = 1
-    element.track(particles)
-    element.radiation_flag = 0
-    element.track(reference)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's'):
-        xo.assert_allclose(getattr(particles, name), getattr(reference, name), rtol=0, atol=0)
-    xo.assert_allclose(particles.s, element.length, rtol=0, atol=1e-14)
-    assert np.all(particles.state > 0)
-
-
-@pytest.mark.parametrize('h', [0., 0.3])
-@pytest.mark.parametrize('model', ['mean', 'quantum', 'quantum-kick'])
-@pytest.mark.parametrize('sliced', [False, True])
-def test_bfieldexpansion_does_not_radiate(h, model, sliced):
-    element = xt.BFieldExpansion(length=0.2, h=h, ksc=[[0.]],
-                                 knc=[[0.1]], ksolc=[0.])
-    line = xt.Line(elements={'e': element})
-    if sliced:
-        line.slice_thick_elements([xt.Strategy(xt.Uniform(2, mode='thick'))])
-    particles = xt.Particles(p0c=5e9, x=0.01, px=0.002, y=0.003, delta=0.01)
-    reference = particles.copy()
-    line.track(reference, _force_no_end_turn_actions=True)
-    line.configure_radiation(model)
-    line.track(particles, _force_no_end_turn_actions=True)
-    for name in ('x', 'px', 'y', 'py', 'zeta', 'delta', 'ptau', 's', 'state'):
-        xo.assert_allclose(getattr(particles, name), getattr(reference, name),
-                           rtol=0, atol=1e-14)
 
 
 def _check_integrated_bfieldexpansion_strengths(element):
@@ -680,13 +646,13 @@ def _check_integrated_bfieldexpansion_strengths(element):
             integral = Polynomial(row).integ()
             expected[order] = (integral(element.s_start + element.length)
                                - integral(element.s_start))
+        expected *= element.scale_polynomial
         if name != 'ksolc':
             hard_edge = getattr(element, integral_name)
             expected[:len(hard_edge)] += np.asarray(hard_edge)
             skew = 's' if name == 'ksc' else ''
             expected[:4] += element.length * np.array([
                 getattr(element, f'k{i}{skew}') for i in range(4)])
-        expected *= element.kscale
         xo.assert_allclose(total, expected, rtol=0, atol=1e-14)
 
 
@@ -811,7 +777,7 @@ def test_bfieldexpansion_env_rejects_invalid_updates(h):
             env.set('e', num_integration_steps=num_integration_steps)
         assert element.num_integration_steps == 10
     if h:
-        with pytest.raises(ValueError, match='h > 1e-4'):
+        with pytest.raises(ValueError, match=r'\|h\| > 1e-4'):
             env.set('e', h=0.)
         assert element.h == h
 
@@ -896,7 +862,7 @@ def test_bfieldexpansion_total_integrals_and_twiss_strengths(h):
     knc = np.arange(1, 19).reshape(6, 3) * 1e-4
     ksc = np.arange(1, 10).reshape(3, 3) * 1e-4
     element = xt.BFieldExpansion(
-        length=0.2, h=h, s_start=0.1, num_phi=5, knc=knc, ksc=ksc, kscale=0.8,
+        length=0.2, h=h, s_start=0.1, num_phi=5, knc=knc, ksc=ksc, scale_polynomial=0.8,
         ksolc=np.array([0.02, 0.01, 0.]),
         knl=[0.001, 0.002], ksl=[0.003, 0., 0., 0.0001],
     )
@@ -938,7 +904,7 @@ def test_bfieldexpansion_total_integrals_and_twiss_strengths(h):
             line.vars['hard_edge'] = 0.004
             line['expansion'].ksl[3] = 0.0002
             line.vars['scale'] = 0.8
-            line.ref['expansion'].kscale = line.vars['scale']
+            line.ref['expansion'].scale_polynomial = line.vars['scale']
             line.vars['scale'] = -0.5
             element.length = 0.3
             element.s_start = 0.2
@@ -1379,12 +1345,12 @@ def test_straighttocurved(ksolc_st):
     assert np.isclose(curved_to_straight(p1, h)["y"], p0.y)
 
 
-@pytest.mark.parametrize('h', [0., 0.3])
+@pytest.mark.parametrize('integrator,h', [('rk4', 0.), ('rk4', .3), ('boris', 0.)])
 @pytest.mark.parametrize('pkin_const', [False, True])
-def test_bfieldexpansion_tpsa(h, pkin_const):
+def test_bfieldexpansion_tpsa(integrator, h, pkin_const):
     import xtrack.tpsa as xtpsa
     element = xt.BFieldExpansion(
-        length=0.3, h=h, num_phi=5, num_integration_steps=12,
+        length=0.3, h=h, integrator=integrator, num_phi=5, num_integration_steps=12,
         pkin_const=pkin_const, ksc=[[0.04, 0.2, 0.], [0.03, 0., 0.]],
         knc=[[0.05, 0.1, 0.], [0.02, 0., 0.], [0.5, 0., -2.]],
         ksolc=[0.1, 0.02, 0.])

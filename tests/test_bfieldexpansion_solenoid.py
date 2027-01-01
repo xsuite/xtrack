@@ -13,7 +13,7 @@ def test_ksolc_retains_highest_coefficient(h, degree):
     coefficients = np.arange(1, degree + 2) / 10
     coefficients[0] = 0.5
     element = xt.BFieldExpansion(length=0.4, h=h, ksolc=coefficients,
-                                s_start=0.13, kscale=0.7)
+                                s_start=0.13, scale_polynomial=0.7)
     # User-visible shapes and degree describe the fields, not their integral.
     assert element.ksolc.shape == (degree + 1,)
     assert element.knc.size == element.ksc.size == 0
@@ -41,7 +41,7 @@ def test_ksolc_retains_highest_coefficient(h, degree):
 
         # Previously valid padded inputs must still give the same off-axis
         # fields, potentials and derivatives at a matched transverse order.
-        padded = xt.BFieldExpansion(length=0.4, h=h, s_start=0.13, kscale=0.7,
+        padded = xt.BFieldExpansion(length=0.4, h=h, s_start=0.13, scale_polynomial=0.7,
             ksolc=np.r_[np.asarray(element.ksolc), 0.], num_phi=element.num_phi)
         actual, expected = element.get_field(x, y, s_local), padded.get_field(x, y, s_local)
         for name in actual.dtype.names:

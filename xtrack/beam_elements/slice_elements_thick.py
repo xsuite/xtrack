@@ -53,7 +53,7 @@ class ThickSliceBFieldExpansion(_ThickSliceElementBase, BeamElement):
     del _xofields['slice_offset']
 
     _extra_c_sources = [
-        '#include "xtrack/beam_elements/elements_src/thick_slice_bfieldexpansion.h"'
+        '#include "xtrack/beam_elements/bfieldexpansion_src/thick_slice_bfieldexpansion.h"'
     ]
 
     def __init__(self, slice_offset=None, **kwargs):
@@ -104,10 +104,6 @@ class ThickSliceBFieldExpansion(_ThickSliceElementBase, BeamElement):
     def get_field(self, x, y, s_local):
         """Evaluate the field at distances s_local from this slice's entrance."""
         return self._parent.get_field(x, y, np.asarray(s_local) + self.slice_offset)
-
-    def track(self, particles=None, increment_at_element=False):
-        self._parent._check_spin_tracking(particles)
-        return super().track(particles, increment_at_element=increment_at_element)
 
 
 class ThickSliceSplineBoris(_ThickSliceElementBase, BeamElement):

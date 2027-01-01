@@ -9,7 +9,7 @@ from xtrack.prebuilt_kernel_definitions import ONLY_XTRACK_ELEMENTS
 def make_element(h=0.3, pkin_const=False):
     return xt.BFieldExpansion(
         length=0.8, h=h, s_start=0.17, num_integration_steps=160, num_phi=5,
-        pkin_const=pkin_const, kscale=0.7,
+        pkin_const=pkin_const, scale_polynomial=0.7,
         knc=[[0.1, 0.08, -0.03], [0.04, -0.02, 0.01]],
         ksc=[[0.02, -0.01, 0.02]], ksolc=[0.15, 0.03, 0.02],
         knl=[0.01, 0.002, 0.003], ksl=[0.003, 0.004])
@@ -40,10 +40,10 @@ def check_strengths(line):
                     continue
                 integral = Polynomial(row).integ()
                 expected[order] = integral(element.s_start + length) - integral(element.s_start)
+            expected *= parent.scale_polynomial
             if source != 'ksolc':
                 hard_edge = np.asarray(getattr(parent, integrated_name))
                 expected[:len(hard_edge)] += hard_edge * element.weight
-            expected *= parent.kscale
             for order, strength in enumerate(expected):
                 column = ('ksoll' if source == 'ksolc' else
                           f'k{order}{"s" if source == "ksc" else ""}l')
@@ -112,7 +112,7 @@ def test_bfieldexpansion_slice_parent_updates_and_serialization(h):
     # Populate the attribute readers before changing the shared parent.
     check_strengths(line)
     env['scale'] = 0.7
-    env.set('e', kscale='scale')
+    env.set('e', scale_polynomial='scale')
     for scale in (0., -0.6, 1.4):
         env['scale'] = scale
         check_strengths(line)
@@ -178,19 +178,6 @@ def test_bfieldexpansion_rejects_thin_slicing():
     assert line.element_names == ['e']
 
 
-def test_bfieldexpansion_standalone_slice_does_not_radiate():
-    line = xt.Line(elements={'e': make_element()})
-    line.slice_thick_elements([xt.Strategy(xt.Uniform(4, mode='thick'))])
-    particles = xt.Particles(p0c=1e9, x=0.01)
-    line.build_tracker(compile=False)
-    element = line.get(slice_names(line)[0])
-    element.radiation_flag = 1
-    element.track(particles)
-    xo.assert_allclose(particles.s, element.weight * element._parent.length,
-                       rtol=0, atol=1e-14)
-    xo.assert_allclose(particles.delta, 0., rtol=0, atol=0)
-
-
 def test_bfieldexpansion_slice_has_at_least_one_step():
     parent = make_element()
     parent.num_integration_steps = 1
@@ -202,3 +189,26 @@ def test_bfieldexpansion_slice_has_at_least_one_step():
     line.track(particles, _force_no_end_turn_actions=True)
     assert particles.s[0] == pytest.approx(parent.length)
     assert np.all(np.isfinite(particles.x))
+
+
+def test_bfieldexpansion_sliced_spin_and_radiation():
+    parent = make_element(h=-0.3, pkin_const=True)
+    line = xt.Line(elements={'e': parent})
+    line.slice_thick_elements([xt.Strategy(xt.Uniform(4, mode='thick'))])
+    line.configure_spin(True)
+    line.configure_radiation(model='mean')
+    initial = xt.Particles('positron', p0c=5e9, x=[1e-3, -1e-3], y=2e-3,
+                           spin_z=1., delta=[0., 0.01])
+    reference = initial.copy()
+    whole = parent.copy()
+    whole.radiation_flag = 1
+    whole.track(reference)
+    sliced = initial.copy()
+    line.track(sliced, _force_no_end_turn_actions=True)
+    assert np.all(sliced.state == 1)
+    assert np.all(sliced.delta < initial.delta)
+    assert np.all(np.abs(sliced.spin_x) > 0.)
+    for coord in ('x', 'px', 'y', 'py', 'zeta', 'delta', 's',
+                  'ax', 'ay', 'spin_x', 'spin_y', 'spin_z'):
+        xo.assert_allclose(getattr(sliced, coord), getattr(reference, coord),
+                           rtol=0, atol=2e-13)
