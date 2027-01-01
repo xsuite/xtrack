@@ -539,6 +539,8 @@ class MadxLoader:
         elif parent_name == 'dipedge':
             if edge_angle := params.pop('edge_entry_angle', None):
                 params['e1'] = edge_angle
+            if 'edge_entry_fint' in params:
+                params['fint'] = params.pop('edge_entry_fint')
             if h := params.pop('h', None):
                 params['k'] = h
 
