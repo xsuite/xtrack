@@ -196,6 +196,43 @@ def test_partial_tracking_with_collective(test_context):
     _ele_start_to_ele_stop_with_overflow(line, particles_init)
 
 
+@pytest.mark.parametrize('collective', [False, True])
+def test_tracking_from_particle_start(collective):
+    elements = [xt.Drift(length=1.), xt.Drift(length=2.), xt.Drift(length=3.)]
+    elements[1].iscollective = collective
+    line = xt.Line(elements=elements, element_names=['a', 'b', 'c'])
+    line.build_tracker()
+    particles = xt.Particles(p0c=1e9, px=1e-4, at_element=1,
+                             start_tracking_at_element=1, s=1.)
+
+    for start in (None, 0, 1, 'b'):
+        p = particles.copy()
+        line.track(p, ele_start=start, num_elements=1)
+        assert p.x[0] == pytest.approx(2e-4)
+        assert p.at_element[0] == 2
+
+        line.track(p, ele_start='c', num_elements=1)
+        assert p.x[0] == pytest.approx(5e-4)
+        assert p.at_turn[0] == 1
+
+    for start, monitor in [(2, None), ('a', None), ('b', 'invalid')]:
+        p = particles.copy()
+        with pytest.raises(ValueError):
+            line.track(p, ele_start=start, num_elements=1,
+                       turn_by_turn_monitor=monitor)
+
+        line.track(p, num_elements=1)
+        assert p.x[0] == pytest.approx(2e-4)
+        assert p.at_element[0] == 2
+
+    for start, stop, distance, element in [('b', 'a', 17., 0), (None, 'b', 18., 1)]:
+        p = particles.copy()
+        line.track(p, ele_start=start, ele_stop=stop, num_turns=3, with_progress=1)
+        assert p.x[0] == pytest.approx(distance * 1e-4)
+        assert p.at_turn[0] == 3
+        assert p.at_element[0] == element
+
+
 # Track from the start until the end of the first, second, and tenth turn
 def _default_track(line, particles_init):
     n_elem = len(line.element_names)
