@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import xobjects as xo
 import xtrack as xt
-from xobjects.test_helpers import fix_random_seed
+from xobjects.test_helpers import fix_random_seed, skip_if_forbid_compile
 
 p0c = 5e9
 
@@ -204,8 +204,20 @@ def test_bfieldexpansion_radiation_stochastic_models(knc, ksc, h, n_particles, r
                        atol=0, rtol=rtol)
 
 
+@pytest.fixture
+def reference_radiation_kernel(method):
+    if method == 'scale_as_co':
+        # XTRACK_SYNRAD_SCALE_SAME_AS_FIRST is not in the prebuilt kernels.
+        skip_if_forbid_compile()
+        with xo.settings.override(allow_kernel_compilation=True):
+            yield
+    else:
+        yield
+
+
 @pytest.mark.parametrize('method', ['kick_as_co', 'scale_as_co'])
 @pytest.mark.parametrize('integrator', ['rk4', 'boris'])
+@pytest.mark.usefixtures('reference_radiation_kernel')
 def test_bfieldexpansion_reference_radiation(method, integrator):
     # A ramp makes the last kick very different from the first.
     line = xt.Line(elements=[
