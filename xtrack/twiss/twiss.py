@@ -360,7 +360,9 @@ def twiss_line(line, particle_ref=None, method=None,
         - `R_matrix_ebe`: element-by-element transfer matrices, from the start of
           the line to the selected element. (ebe)
         - `eigenvalues`, `rotation_matrix`: additional linear-normal-form data
-        - `dmux`, `dmuy`: phase-advance derivatives vs delta
+        - `dmux`, `dmuy`: phase-advance derivatives with respect to local delta
+        - `delta_chrom_local`: half the local difference in delta between the
+          two off-momentum orbits used to compute chromatic functions
         - `dzeta`: longitudinal dispersion vs delta
     Output fields present when `strengths=True` (or `radiation_integrals=True`):
         - `k0l`–`k5l`, `k0sl`–`k5sl`: normal/skew multipole integrated strengths
