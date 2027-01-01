@@ -809,7 +809,8 @@ def load_madx_lattice(file=None, string=None, reverse_lines=None, s_tol=1e-6,
             ll = env.lines[nn]
             llr = ll.copy()
 
-            for enn in llr.element_names:
+            # Reverse each element once, not each occurrence
+            for enn in set(llr.element_names):
                 _reverse_element(llr, enn)
 
             llr.discard_tracker()
