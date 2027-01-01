@@ -728,3 +728,27 @@ def test_multispecies_cavity():
     xo.assert_allclose(p1_ref2.charge, p1.charge, atol=0, rtol=1e-14)
     xo.assert_allclose(p1_ref2.energy, p1.energy, atol=0, rtol=1e-14)
     xo.assert_allclose(p1_ref2.rvv * p1_ref2.beta0, p1.rvv * p1.beta0, atol=0, rtol=1e-14)
+
+
+@pytest.mark.parametrize('charge_ratio, mass_ratio', [(1, 1), (1, 2), (2, 1)])
+def test_multispecies_simple_thin_bend(charge_ratio, mass_ratio):
+
+    k0l = 0.02
+    hxl = 0.03
+    length = 1.
+
+    p0 = xt.Particles(p0c=1e9, x=4e-3, px=1e-4, y=2e-3, delta=1e-3,
+                      charge_ratio=charge_ratio, mass_ratio=mass_ratio)
+
+    # Same element with the general magnet kernel
+    p_ref = p0.copy()
+    xt.Multipole(knl=[k0l], hxl=hxl, length=length).track(p_ref)
+
+    p = p0.copy()
+    xt.SimpleThinBend(knl=[k0l], hxl=hxl, length=length).track(p)
+
+    # The additional path length hxl * x does not depend on the species
+    xo.assert_allclose(p.zeta, p0.zeta - hxl * p0.x / p0.rvv, atol=1e-16, rtol=0)
+
+    for nn in ['x', 'px', 'y', 'py', 'zeta', 'delta']:
+        xo.assert_allclose(getattr(p, nn), getattr(p_ref, nn), atol=1e-16, rtol=0)

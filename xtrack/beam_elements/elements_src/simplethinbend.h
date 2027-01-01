@@ -37,7 +37,7 @@ void SimpleThinBend_track_local_particle(SimpleThinBendData el, LocalParticle* p
 
                 double const rv0v = 1./LocalParticle_get_rvv(part);
 
-                LocalParticle_add_to_zeta(part, rv0v*chi * (-hxlx));
+                LocalParticle_add_to_zeta(part, rv0v * (-hxlx));
 
                 dpx += hxl + hxl * delta;
 
