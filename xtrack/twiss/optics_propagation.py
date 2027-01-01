@@ -275,7 +275,8 @@ def _propagate_twiss_from_init(
     twiss_res = TwissTable(data=twiss_res_element_by_element)
     twiss_res._data.update(extra_data)
 
-    twiss_res._data['particle_on_co'] = particle_on_co.copy(_context=xo.context_default)
+    twiss_res._add_particle_on_co(
+        particle_on_co.copy(_context=xo.context_default))
 
     line_length = line.tracker._tracker_data_base.line_length
     twiss_res._data['line_length'] = float(line_length)

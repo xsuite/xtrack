@@ -78,9 +78,6 @@ def _add_periodic_solution_data_to_twiss_result(twiss_config, twiss_res):
         'T_rev0': float(t_rev0),  # deprecated
         't_rev0': float(t_rev0),
         'particle_on_co': part_on_co.copy(_context=xo.context_default),
-        'gamma0': float(gamma0),
-        'beta0': float(beta0),
-        'p0c': float(part_on_co._xobject.p0c[0]),
         'slip_factor': float(slip_factor),
         'momentum_compaction_factor': float(momentum_compaction_factor),
         'slip_factor_dz_ddelta': float(slip_factor_dzeta_ddelta),  # deprecated
